@@ -323,9 +323,13 @@ pub struct MockApp {
     pending: Option<Instant>,
     searches: usize,
     shot: Option<Shot>,
+    regex: crate::regex_ui::RegexUi,
+    regex_view: bool,
 }
 
-/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`] [`POEX2_STALE=1`].
+/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`] [`POEX2_STALE=1`]
+/// [`POEX2_HOVER=<row>`]; Regex view: `POEX2_VIEW=regex` [`POEX2_REGEX_CAT=0..3`]
+/// [`POEX2_REGEX_PICK=id,id!,id>=70`] (picks are also saved as an in-memory preset).
 struct Shot {
     path: String,
     frame: u32,
@@ -392,7 +396,20 @@ impl MockApp {
         let data = Data::load(&dir).map_err(|e| format!("cannot load parser data from {}: {e}", dir.display()));
         let shot = std::env::var("POEX2_SCREENSHOT").ok().map(|path| Shot { path, frame: 0, asked: false });
         let stale = std::env::var("POEX2_STALE").is_ok();
-        let mut app = Self { data, pasted: String::new(), selected: 0, stale, state: None, pending: None, searches: 0, shot };
+        let mut regex = crate::regex_ui::RegexUi::new();
+        let regex_view = std::env::var("POEX2_VIEW").as_deref() == Ok("regex");
+        if shot.is_some() {
+            regex = regex.without_storage();
+            if let Some(c) = env_usize("POEX2_REGEX_CAT").and_then(|i| poex2_regex::Category::ALL.get(i)) {
+                regex.set_category(*c);
+            }
+            if let Ok(picks) = std::env::var("POEX2_REGEX_PICK") {
+                let _ = regex.save_preset("Safe");
+                picks.split(',').for_each(|p| regex.pick(p));
+                let _ = regex.save_preset("Juicy T15");
+            }
+        }
+        let mut app = Self { data, pasted: String::new(), selected: 0, stale, state: None, pending: None, searches: 0, shot, regex, regex_view };
         app.select(env_usize("POEX2_SAMPLE").filter(|i| *i < SAMPLES.len()).unwrap_or(0));
         if app.shot.is_some()
             && let Some(s) = &mut app.state
@@ -452,47 +469,65 @@ impl eframe::App for MockApp {
                 })));
             }
         }
-        // Dev chrome: one quiet line of sample links, toggles on the right.
+        // Dev chrome: view switch, then sample links; toggles on the right.
+        let link = |ui: &mut egui::Ui, text: &str, on: bool, size: f32| {
+            let r = ui.add(egui::Button::new(egui::RichText::new(text).size(size).color(if on { panel::TEXT } else { panel::FAINT })).frame(false));
+            if on {
+                ui.painter().hline(r.rect.x_range(), r.rect.bottom() + 1.0, egui::Stroke::new(1.5, panel::ACCENT));
+            }
+            r.clicked()
+        };
         egui::Panel::top("bar").frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 6 })).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                for (i, (label, _)) in SAMPLES.iter().enumerate() {
-                    let on = self.selected == i;
-                    let r = ui.add(egui::Button::new(egui::RichText::new(*label).size(11.5).color(if on { panel::TEXT } else { panel::FAINT })).frame(false));
-                    if on {
-                        let rc = r.rect;
-                        ui.painter().hline(rc.x_range(), rc.bottom() + 1.0, egui::Stroke::new(1.5, panel::ACCENT));
-                    }
-                    if r.clicked() {
-                        self.select(i);
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let paste_id = ui.make_persistent_id("paste");
-                    let mut cs = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), paste_id, false);
-                    let c = |on: bool| if on { panel::TEXT } else { panel::FAINT };
-                    if ui.add(egui::Button::new(egui::RichText::new("paste").size(11.5).color(c(cs.is_open()))).frame(false)).clicked() {
-                        cs.toggle(ui);
-                        cs.store(ui.ctx());
-                    }
-                    if ui.add(egui::Button::new(egui::RichText::new("stale").size(11.5).color(c(self.stale))).frame(false)).clicked() {
-                        self.stale = !self.stale;
-                    }
-                });
-            });
             let paste_id = ui.make_persistent_id("paste");
             let mut cs = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), paste_id, false);
-            cs.show_body_unindented(ui, |ui| {
-                ui.add(egui::TextEdit::multiline(&mut self.pasted).hint_text("Paste item text").desired_rows(4).desired_width(f32::INFINITY));
-                if ui.button("Parse").clicked() {
-                    let t = self.pasted.clone();
-                    self.selected = usize::MAX;
-                    self.load(&t);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                if link(ui, "Price check", !self.regex_view, 12.0) {
+                    self.regex_view = false;
+                }
+                if link(ui, "Regex", self.regex_view, 12.0) {
+                    self.regex_view = true;
+                }
+                if !self.regex_view {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if link(ui, "paste", cs.is_open(), 11.5) {
+                            cs.toggle(ui);
+                            cs.store(ui.ctx());
+                        }
+                        if link(ui, "stale", self.stale, 11.5) {
+                            self.stale = !self.stale;
+                        }
+                    });
                 }
             });
+            if !self.regex_view {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    for (i, (label, _)) in SAMPLES.iter().enumerate() {
+                        if link(ui, label, self.selected == i, 11.5) {
+                            self.select(i);
+                        }
+                    }
+                });
+                cs.show_body_unindented(ui, |ui| {
+                    ui.add(egui::TextEdit::multiline(&mut self.pasted).hint_text("Paste item text").desired_rows(4).desired_width(f32::INFINITY));
+                    if ui.button("Parse").clicked() {
+                        let t = self.pasted.clone();
+                        self.selected = usize::MAX;
+                        self.load(&t);
+                    }
+                });
+            }
             let r = ui.available_rect_before_wrap();
             ui.painter().hline(r.x_range(), r.top() + 2.0, egui::Stroke::new(1.0, panel::LINE));
         });
+        if self.regex_view {
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 10 })).show(ui, |ui| {
+                let list_h = (ui.available_height() - 190.0).max(160.0);
+                self.regex.show(ui, list_h);
+            });
+            return;
+        }
         let snap = snapshot(self.stale);
         let mut search = false;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 4 })).show(ui, |ui| {

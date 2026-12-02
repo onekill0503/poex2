@@ -2,6 +2,7 @@ mod config;
 mod copy;
 mod mock;
 mod panel;
+mod regex_ui;
 mod win;
 
 use eframe::egui;
@@ -13,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
 
 static ESC_PRESSED: AtomicBool = AtomicBool::new(false);
+static REGEX_TOGGLE: AtomicBool = AtomicBool::new(false);
 
 struct Panel {
     state: panel::PanelState,
@@ -31,6 +33,9 @@ struct App {
     league: String,
     data: Result<Data, String>,
     panel: Option<Panel>,
+    /// The Regex window keeps its picks while hidden.
+    regex: regex_ui::RegexUi,
+    regex_open: bool,
     passthrough: bool,
     rx: Receiver<copy::Copied>,
     hotkeys: GlobalHotKeyManager,
@@ -39,10 +44,18 @@ struct App {
 
 impl App {
     fn close(&mut self) {
-        if self.panel.take().is_some() {
+        let was_open = self.panel.take().is_some() | std::mem::take(&mut self.regex_open);
+        if was_open {
             let _ = self.hotkeys.unregister(self.esc);
             win::return_focus_to_game();
         }
+    }
+
+    fn open_regex(&mut self) {
+        if self.panel.take().is_none() {
+            let _ = self.hotkeys.register(self.esc);
+        }
+        self.regex_open = true;
     }
 }
 
@@ -51,7 +64,15 @@ impl eframe::App for App {
         if win::CLOSE_PANEL.swap(false, Relaxed) || ESC_PRESSED.swap(false, Relaxed) {
             self.close();
         }
+        if REGEX_TOGGLE.swap(false, Relaxed) {
+            if self.regex_open {
+                self.close();
+            } else if win::game_foreground() || self.panel.is_some() {
+                self.open_regex();
+            }
+        }
         while let Ok(c) = self.rx.try_recv() {
+            self.regex_open = false;
             if self.panel.is_none() {
                 let _ = self.hotkeys.register(self.esc);
             }
@@ -61,7 +82,7 @@ impl eframe::App for App {
             };
             self.panel = Some(Panel { state, cursor: c.cursor, advanced: c.advanced });
         }
-        let want = self.panel.is_none();
+        let want = self.panel.is_none() && !self.regex_open;
         if want != self.passthrough {
             self.passthrough = want;
             ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want));
@@ -70,6 +91,19 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.regex_open {
+            let screen = ctx.content_rect();
+            let pos = egui::pos2(screen.center().x - 210.0, screen.top() + 60.0);
+            egui::Area::new(egui::Id::unique("regex")).fixed_pos(pos).constrain(true).show(&ctx, |ui| {
+                egui::Frame::popup(ui.style()).fill(panel::BG).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+                    ui.set_width(396.0);
+                    let list_h = (screen.height() - 360.0).clamp(160.0, 420.0);
+                    self.regex.show(ui, list_h);
+                });
+            });
+            // Esc arrives through the global hotkey; returning to the game also closes it.
+            return;
+        }
         let Some(panel) = &mut self.panel else { return };
         let ppp = ctx.pixels_per_point();
         let pos = egui::pos2(panel.cursor.0 as f32 / ppp + 12.0, panel.cursor.1 as f32 / ppp + 12.0);
@@ -149,13 +183,14 @@ fn main() -> eframe::Result {
         let hotkeys = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
         let price = parse(&cfg.price_check_hotkey, "ctrl+d");
         let adv = parse(&cfg.advanced_hotkey, "ctrl+alt+d");
-        for hk in [price, adv] {
+        let regex = parse(&cfg.regex_hotkey, "ctrl+shift+r");
+        for hk in [price, adv, regex] {
             if let Err(e) = hotkeys.register(hk) {
                 eprintln!("poex2: cannot register hotkey: {e}");
             }
         }
         let esc = HotKey::new(None, Code::Escape);
-        let (price_id, adv_id, esc_id) = (price.id(), adv.id(), esc.id());
+        let (price_id, adv_id, esc_id, regex_id) = (price.id(), adv.id(), esc.id(), regex.id());
         let handler_ctx = ctx.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
             if e.state != HotKeyState::Pressed {
@@ -163,6 +198,10 @@ fn main() -> eframe::Result {
             }
             if e.id == esc_id {
                 ESC_PRESSED.store(true, Relaxed);
+                handler_ctx.request_repaint();
+            } else if e.id == regex_id {
+                // Opens or closes the window only; never sends input to the game.
+                REGEX_TOGGLE.store(true, Relaxed);
                 handler_ctx.request_repaint();
             } else if e.id == price_id || e.id == adv_id {
                 copy::on_hotkey(e.id == adv_id, tx.clone(), handler_ctx.clone());
@@ -173,6 +212,8 @@ fn main() -> eframe::Result {
             league: cfg.league,
             data: Data::load(data_dir()).map_err(|e| format!("cannot load parser data: {e}")),
             panel: None,
+            regex: regex_ui::RegexUi::new(),
+            regex_open: false,
             passthrough: true,
             rx,
             hotkeys,

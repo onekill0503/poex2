@@ -21,14 +21,14 @@ pub const RAISED: Color32 = Color32::from_rgb(0x18, 0x1A, 0x1F);
 pub const WELL: Color32 = Color32::from_rgb(0x08, 0x09, 0x0B);
 /// Hairline: ~7% white.
 pub const LINE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
-const LINE_HI: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
+pub const LINE_HI: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
 pub const ACCENT: Color32 = Color32::from_rgb(0xE3, 0xB8, 0x61);
 pub const TEXT: Color32 = Color32::from_rgb(0xE8, 0xE4, 0xDA);
 pub const MUTED: Color32 = Color32::from_rgb(0x8E, 0x8B, 0x83);
 pub const FAINT: Color32 = Color32::from_rgb(0x5C, 0x5A, 0x55);
-const GREEN: Color32 = Color32::from_rgb(0x6C, 0xC0, 0x84);
-const RED: Color32 = Color32::from_rgb(0xE0, 0x6C, 0x66);
-const AMBER: Color32 = Color32::from_rgb(0xE6, 0x9E, 0x48);
+pub const GREEN: Color32 = Color32::from_rgb(0x6C, 0xC0, 0x84);
+pub const RED: Color32 = Color32::from_rgb(0xE0, 0x6C, 0x66);
+pub const AMBER: Color32 = Color32::from_rgb(0xE6, 0x9E, 0x48);
 
 const SEMIBOLD: &str = "semibold";
 
@@ -69,15 +69,15 @@ fn icon_tex(full: &str) -> Option<&'static egui::TextureHandle> {
     ICONS.get()?.iter().find(|(n, _)| *n == full).map(|(_, t)| t)
 }
 
-fn semi(size: f32) -> FontId {
+pub(crate) fn semi(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
 }
 
-fn txt(s: impl Into<String>, size: f32, c: Color32) -> RichText {
+pub(crate) fn txt(s: impl Into<String>, size: f32, c: Color32) -> RichText {
     RichText::new(s).size(size).color(c)
 }
 
-fn bold(s: impl Into<String>, size: f32, c: Color32) -> RichText {
+pub(crate) fn bold(s: impl Into<String>, size: f32, c: Color32) -> RichText {
     RichText::new(s).font(semi(size)).color(c)
 }
 
@@ -462,7 +462,7 @@ fn plural(n: usize) -> &'static str {
 }
 
 /// One tinted line for search status and errors.
-fn status(ui: &mut egui::Ui, color: Color32, text: &str) {
+pub(crate) fn status(ui: &mut egui::Ui, color: Color32, text: &str) {
     egui::Frame::new().fill(color.gamma_multiply(0.09)).corner_radius(6).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -634,7 +634,7 @@ fn market(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
 }
 
 /// Inline editable number: an inset chip that only shows an edge on hover or focus.
-fn value_chip(ui: &mut egui::Ui, s: &mut String, id: Id, hint: &str, on: f32) -> egui::Response {
+pub(crate) fn value_chip(ui: &mut egui::Ui, s: &mut String, id: Id, hint: &str, on: f32) -> egui::Response {
     let focused = ui.memory(|m| m.has_focus(id));
     let hovered = ui.ctx().read_response(id).is_some_and(|r| r.hovered());
     let stroke = if focused {
@@ -663,7 +663,7 @@ fn value_chip(ui: &mut egui::Ui, s: &mut String, id: Id, hint: &str, on: f32) ->
 }
 
 /// Small uppercase tag; clickable when `cycle` (cycles how the mod is matched).
-fn tag(ui: &mut egui::Ui, text: &str, color: Color32, dim: f32, cycle: bool) -> egui::Response {
+pub(crate) fn tag(ui: &mut egui::Ui, text: &str, color: Color32, dim: f32, cycle: bool) -> egui::Response {
     let c = color.gamma_multiply(0.45 + 0.55 * dim);
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = vec2(5.0, 1.0);
@@ -688,7 +688,7 @@ fn match_label(m: MatchAs) -> (&'static str, Color32) {
 }
 
 /// Hover fade for a row whose rect is remembered from the previous frame.
-fn row_hover(ui: &egui::Ui, id: Id) -> f32 {
+pub(crate) fn row_hover(ui: &egui::Ui, id: Id) -> f32 {
     let prev: Option<Rect> = ui.ctx().data(|d| d.get_temp(id));
     let hov = prev.is_some_and(|r| ui.rect_contains_pointer(r));
     ui.ctx().animate_bool_with_time(id.with("hover"), hov, 0.1)

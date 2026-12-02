@@ -25,6 +25,7 @@ Cross-check from another OS: `cargo check --target x86_64-pc-windows-gnu`.
 | --- | --- |
 | Ctrl+D | Price check: sends Ctrl+C to the game |
 | Ctrl+Alt+D | Advanced: sends Ctrl+Alt+C to the game |
+| Ctrl+Shift+R | Open or close the Regex window (stash / vendor search strings) |
 | Esc, click outside the panel, or return to the game | Close the panel |
 
 Hotkeys work only while the game is the foreground window. One key press sends one copy command; nothing is automated.
@@ -38,7 +39,16 @@ Optional `config.toml` next to the exe, or `%APPDATA%\poex2\config.toml`. Missin
 league = "Standard"
 price_check_hotkey = "ctrl+d"
 advanced_hotkey = "ctrl+alt+d"
+regex_hotkey = "ctrl+shift+r"
 ```
+
+## Regex window
+
+Pick mods per category (Waystone, Vendor, Tablet, Relic): click a row once to want it, again to
+avoid it, a third time to clear it. Rows with a number take a minimum ("≥ 70"). Copy puts the
+string on the clipboard; paste it into the game's search box yourself. Nothing is typed into the
+game. Presets are saved to `%APPDATA%\poex2\regex_presets.json`; right-click a preset to rename or
+delete it.
 
 ## Measuring idle memory
 

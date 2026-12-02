@@ -1527,6 +1527,7 @@ dependencies = [
  "global-hotkey",
  "png",
  "poex2-parser",
+ "poex2-regex",
  "poex2-types",
  "serde",
  "toml",

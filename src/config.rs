@@ -7,6 +7,7 @@ pub struct Config {
     pub league: String,
     pub price_check_hotkey: String,
     pub advanced_hotkey: String,
+    pub regex_hotkey: String,
 }
 
 impl Default for Config {
@@ -15,6 +16,7 @@ impl Default for Config {
             league: "Standard".into(),
             price_check_hotkey: "ctrl+d".into(),
             advanced_hotkey: "ctrl+alt+d".into(),
+            regex_hotkey: "ctrl+shift+r".into(),
         }
     }
 }
