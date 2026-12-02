@@ -1,0 +1,9 @@
+PoEx2
+Copyright PoEx2 contributors. Licensed under MIT OR Apache-2.0.
+
+The window tracking, hotkey and copy-item behaviour (clipboard save and
+restore, Ctrl+C / Ctrl+Alt+C, polling for item text, overlay focus handling)
+is modelled on Exiled Exchange 2 (https://github.com/Kvan7/Exiled-Exchange-2),
+MIT License, Copyright (c) 2020 Alexander Drozdov. No source code was copied.
+
+This product isn't affiliated with or endorsed by Grinding Gear Games in any way.

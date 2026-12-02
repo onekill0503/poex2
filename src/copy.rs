@@ -1,0 +1,67 @@
+//! Copy-item flow: save clipboard, send Ctrl+C / Ctrl+Alt+C once, poll for item text, restore.
+use crate::win;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
+
+const POLL: Duration = Duration::from_millis(48);
+const LIMIT: Duration = Duration::from_millis(500);
+
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+pub struct Copied {
+    pub text: String,
+    /// Cursor position in game client pixels at the time of the key press.
+    pub cursor: (i32, i32),
+    pub advanced: bool,
+}
+
+fn is_item(text: &str) -> bool {
+    text.starts_with("Item Class:")
+}
+
+/// Called per hotkey press; does the blocking work on its own thread. Ignored while a copy is running.
+pub fn on_hotkey(advanced: bool, tx: Sender<Copied>, ctx: eframe::egui::Context) {
+    if !win::game_foreground() || BUSY.swap(true, SeqCst) {
+        return;
+    }
+    let cursor = win::cursor_in_game().unwrap_or((0, 0));
+    std::thread::spawn(move || {
+        if let Some(text) = run(advanced) {
+            let _ = tx.send(Copied { text, cursor, advanced });
+            ctx.request_repaint();
+        }
+        BUSY.store(false, SeqCst);
+    });
+}
+
+fn run(advanced: bool) -> Option<String> {
+    let mut cb = arboard::Clipboard::new().ok()?;
+    // Previous text; item text left over from an earlier copy counts as empty (as EE2 does).
+    // ponytail: non-text clipboard content (images, files) is not preserved.
+    let before = cb.get_text().ok().filter(|t| !is_item(t));
+    let _ = cb.clear();
+
+    win::send_copy(advanced);
+
+    let start = Instant::now();
+    let mut found = None;
+    while start.elapsed() < LIMIT {
+        std::thread::sleep(POLL);
+        if let Ok(t) = cb.get_text()
+            && is_item(&t)
+        {
+            found = Some(t);
+            break;
+        }
+    }
+    match before {
+        Some(t) => {
+            let _ = cb.set_text(t);
+        }
+        None => {
+            let _ = cb.clear();
+        }
+    }
+    found
+}
