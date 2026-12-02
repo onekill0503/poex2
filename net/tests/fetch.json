@@ -1,0 +1,392 @@
+{
+ "result": [
+  {
+   "id": "65c7c4e8e6df387c2749f1c7b726b23b52f0400b945175939236711f628111bb",
+   "listing": {
+    "indexed": "2026-01-06T18:47:51Z",
+    "price": {
+     "type": "~b/o",
+     "amount": 2,
+     "currency": "regal"
+    },
+    "fee": 2476,
+    "account": {
+     "name": "joukerone#4206",
+     "online": null
+    }
+   },
+   "item": {
+    "name": "",
+    "typeLine": "Collector's Corsair Cap of Curvation",
+    "baseType": "Corsair Cap",
+    "rarity": "Magic",
+    "ilvl": 50,
+    "identified": true,
+    "note": "~b/o 2 regal",
+    "properties": [
+     {
+      "name": "Helmet",
+      "values": [],
+      "displayMode": 0
+     },
+     {
+      "name": "[Evasion|Evasion Rating]",
+      "values": [
+       [
+        "158",
+        0
+       ]
+      ],
+      "displayMode": 0,
+      "type": 17
+     }
+    ],
+    "requirements": [
+     {
+      "name": "Level",
+      "values": [
+       [
+        "45",
+        0
+       ]
+      ],
+      "displayMode": 0,
+      "type": 62
+     },
+     {
+      "name": "[Dexterity|Dex]",
+      "values": [
+       [
+        "64",
+        0
+       ]
+      ],
+      "displayMode": 1,
+      "type": 64
+     }
+    ],
+    "explicitMods": [
+     "14% increased [ItemRarity|Rarity of Items] found",
+     "Gain [Deflect|Deflection Rating] equal to 17% of [Evasion|Evasion Rating]"
+    ],
+    "frameType": 1,
+    "extended": {
+     "ev": 190,
+     "ev_aug": true,
+     "mods": {
+      "explicit": [
+       {
+        "name": "of Curvation",
+        "tier": "S3",
+        "level": 36,
+        "magnitudes": [
+         {
+          "hash": "explicit.stat_3033371881",
+          "min": "15",
+          "max": "17"
+         }
+        ]
+       },
+       {
+        "name": "Collector's",
+        "tier": "P2",
+        "level": 29,
+        "magnitudes": [
+         {
+          "hash": "explicit.stat_3917489142",
+          "min": "12",
+          "max": "15"
+         }
+        ]
+       }
+      ]
+     },
+     "hashes": {
+      "explicit": [
+       [
+        "explicit.stat_3917489142",
+        [
+         1
+        ]
+       ],
+       [
+        "explicit.stat_3033371881",
+        [
+         0
+        ]
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "2fa2f1ee71c3ed3e396180c3b5ef60a8948e1d09a76dbb3e3a7d85651a88cc43",
+   "listing": {
+    "indexed": "2026-06-13T19:42:46Z",
+    "price": {
+     "type": "~b/o",
+     "amount": 3,
+     "currency": "divine"
+    },
+    "fee": 75269,
+    "account": {
+     "name": "Claazy#1164",
+     "online": null
+    }
+   },
+   "item": {
+    "name": "Brood Pillar",
+    "typeLine": "Dreaming Quarterstaff",
+    "baseType": "Dreaming Quarterstaff",
+    "rarity": "Rare",
+    "ilvl": 81,
+    "identified": true,
+    "note": "~b/o 3 divine",
+    "properties": [
+     {
+      "name": "[Quarterstaff]",
+      "values": [],
+      "displayMode": 0,
+      "type": 109
+     },
+     {
+      "name": "[Quality]",
+      "values": [
+       [
+        "+20%",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 6
+     },
+     {
+      "name": "[Physical] Damage",
+      "values": [
+       [
+        "454-639",
+        1
+       ]
+      ],
+      "displayMode": 0,
+      "type": 9
+     },
+     {
+      "name": "[Critical|Critical Hit] Chance",
+      "values": [
+       [
+        "0.00%",
+        0
+       ]
+      ],
+      "displayMode": 0,
+      "type": 12
+     },
+     {
+      "name": "Attacks per Second",
+      "values": [
+       [
+        "1.50",
+        0
+       ]
+      ],
+      "displayMode": 0,
+      "type": 13
+     }
+    ],
+    "requirements": [
+     {
+      "name": "Level",
+      "values": [
+       [
+        "78",
+        0
+       ]
+      ],
+      "displayMode": 0,
+      "type": 62
+     },
+     {
+      "name": "[Dexterity|Dex]",
+      "values": [
+       [
+        "127",
+        0
+       ]
+      ],
+      "displayMode": 1,
+      "type": 64
+     },
+     {
+      "name": "[Intelligence|Int]",
+      "values": [
+       [
+        "50",
+        0
+       ]
+      ],
+      "displayMode": 1,
+      "type": 65
+     }
+    ],
+    "runeMods": [
+     "36% increased [Physical] Damage",
+     "[ShamanOnlyMods|Bonded]: 40% increased effect of [ArmourBreak|Fully Broken Armour]"
+    ],
+    "explicitMods": [
+     "199% increased [Physical] Damage",
+     "Adds 14 to 26 [Physical|Physical] Damage",
+     "+77 to [Accuracy|Accuracy] Rating",
+     "Gain 35 Life per enemy killed",
+     "Causes 43% increased [Stun|Stun] Buildup",
+     "18% increased [Stun|Stun] Duration"
+    ],
+    "frameType": 2,
+    "extended": {
+     "dps": 819.75,
+     "pdps": 819.75,
+     "edps": 0,
+     "mods": {
+      "explicit": [
+       {
+        "name": "Honed",
+        "tier": "P6",
+        "level": 33,
+        "magnitudes": [
+         {
+          "hash": "explicit.stat_1940865751",
+          "min": "11",
+          "max": "17"
+         },
+         {
+          "hash": "explicit.stat_1940865751",
+          "min": "20",
+          "max": "30"
+         }
+        ]
+       },
+       {
+        "name": "Tyrannical",
+        "tier": "P2",
+        "level": 75,
+        "magnitudes": [
+         {
+          "hash": "explicit.stat_1509134228",
+          "min": "155",
+          "max": "169"
+         }
+        ]
+       },
+       {
+        "name": "Mercenary's",
+        "tier": "P5",
+        "level": 38,
+        "magnitudes": [
+         {
+          "hash": "explicit.stat_1509134228",
+          "min": "35",
+          "max": "44"
+         },
+         {
+          "hash": "explicit.stat_691932474",
+          "min": "73",
+          "max": "97"
+         }
+        ]
+       },
+       {
+        "name": "of Vanquishing",
+        "tier": "S4",
+        "level": 44,
+        "magnitudes": [
+         {
+          "hash": "explicit.stat_3695891184",
+          "min": "29",
+          "max": "40"
+         }
+        ]
+       },
+       {
+        "name": "of the Boxer",
+        "tier": "S4",
+        "level": 30,
+        "magnitudes": [
+         {
+          "hash": "explicit.stat_791928121",
+          "min": "41",
+          "max": "50"
+         }
+        ]
+       },
+       {
+        "name": "of Stunning",
+        "tier": "S4",
+        "level": 30,
+        "magnitudes": [
+         {
+          "hash": "explicit.stat_748522257",
+          "min": "17",
+          "max": "19"
+         }
+        ]
+       }
+      ]
+     },
+     "hashes": {
+      "explicit": [
+       [
+        "explicit.stat_1509134228",
+        [
+         1,
+         2
+        ]
+       ],
+       [
+        "explicit.stat_1940865751",
+        [
+         0
+        ]
+       ],
+       [
+        "explicit.stat_691932474",
+        [
+         2
+        ]
+       ],
+       [
+        "explicit.stat_3695891184",
+        [
+         3
+        ]
+       ],
+       [
+        "explicit.stat_791928121",
+        [
+         4
+        ]
+       ],
+       [
+        "explicit.stat_748522257",
+        [
+         5
+        ]
+       ]
+      ],
+      "rune": [
+       [
+        "rune.stat_1509134228",
+        null
+       ],
+       [
+        "rune.stat_1039491398",
+        null
+       ]
+      ]
+     }
+    }
+   }
+  },
+  null
+ ]
+}

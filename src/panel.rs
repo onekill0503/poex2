@@ -4,8 +4,10 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Id, Layout, Margin, Rect, RichText, Sense, Shape,
     Stroke, TextStyle, TextWrapMode, UiBuilder, WidgetText, collapsing_header::CollapsingState, pos2, vec2,
 };
-use poex2_parser::{Data, ModKind, ParsedItem, Rarity};
-use poex2_types::{PriceEntry, PriceSnapshot};
+use poex2_net::{Query, StatQuery};
+use poex2_parser::{Data, ModKind, Ns, ParsedItem, Rarity, StatId};
+use poex2_types::{Kind, PriceEntry, PriceSnapshot};
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -199,57 +201,7 @@ pub fn apply_theme(ctx: &egui::Context) {
     });
 }
 
-pub struct Listing {
-    pub amount: f64,
-    pub currency: String,
-    pub account: String,
-    pub listed_secs_ago: u64,
-    pub item_level: u32,
-    /// Price converted to exalted, for summaries and sorting.
-    pub value_exalted: f64,
-    /// Full details of the listed item, shown on hover.
-    pub item: Option<ListedItem>,
-}
-
-/// A listed item as the trade fetch endpoint describes it (`result[].item`), reduced to what
-/// the hover card draws.
-pub struct ListedItem {
-    /// `name`; empty for items without one (then `type_line` is the title).
-    pub name: String,
-    /// `typeLine` / `baseType`.
-    pub type_line: String,
-    /// Item class, e.g. "Bows".
-    pub item_class: String,
-    /// From `rarity` / `frameType`.
-    pub rarity: Rarity,
-    pub item_level: Option<u32>,
-    /// `requirements[]` as (name, value), e.g. ("Level", "54"), ("Int", "77").
-    pub requirements: Vec<(String, String)>,
-    /// `properties[]`: name and first value; `augmented` when the value type is 1.
-    pub properties: Vec<ListedProperty>,
-    /// `enchantMods`, `runeMods`, `implicitMods`, then `fracturedMods`, `explicitMods`,
-    /// `desecratedMods`, `craftedMods`, in display order. Tiers come from
-    /// `extended.mods` matched through `extended.hashes`.
-    pub mods: Vec<ListedMod>,
-    pub corrupted: bool,
-    pub unidentified: bool,
-    pub mirrored: bool,
-    /// The seller's price note, e.g. "~price 6 exalted".
-    pub note: Option<String>,
-}
-
-pub struct ListedProperty {
-    pub name: String,
-    pub value: String,
-    pub augmented: bool,
-}
-
-pub struct ListedMod {
-    pub kind: ModKind,
-    /// e.g. "P1" (prefix tier 1) or "S3" (suffix tier 3).
-    pub tier: Option<String>,
-    pub text: String,
-}
+pub use poex2_net::{ListedItem, ListedMod, ListedProperty, Listing};
 
 pub enum Search {
     Idle,
@@ -284,6 +236,9 @@ pub struct StatFilter {
     pub info: String,
     pub min: String,
     pub max: String,
+    stat: StatId,
+    /// Option value for stats like "Allocates X"; searched as `id|option`.
+    option: Option<f64>,
     has_roll: bool,
     show_max: bool,
     /// The roll can vary between copies (always true for rares; for uniques see `PanelState::new`).
@@ -379,6 +334,8 @@ impl PanelState {
                         info: info.join(" \u{b7} "),
                         min,
                         max: String::new(),
+                        stat: s.stat,
+                        option: s.roll.as_ref().and_then(|r| r.option),
                         has_roll,
                         show_max: false,
                     });
@@ -468,6 +425,69 @@ fn kind_tag(k: ModKind) -> Option<(&'static str, Color32)> {
 
 pub fn find_price<'a>(snap: &'a PriceSnapshot, item: &ParsedItem) -> Option<&'a PriceEntry> {
     snap.entries.iter().find(|e| e.name == item.name)
+}
+
+/// Exalted value of every trade currency id the snapshot prices, e.g. "divine" -> 380.
+pub fn exalted_rates(snap: Option<&PriceSnapshot>, data: &Data) -> HashMap<String, f64> {
+    let mut rates = HashMap::from([("exalted".to_string(), 1.0)]);
+    let Some(s) = snap else { return rates };
+    if let Some(r) = s.divine_in_exalted {
+        rates.insert("divine".into(), r);
+    }
+    for e in s.entries.iter().filter(|e| e.kind == Kind::Currency) {
+        let value = e.value_exalted.or(s.divine_in_exalted.map(|r| e.value_divine * r));
+        let tag = data.item(Ns::Item, &e.name).and_then(|i| i.trade_tag.as_deref());
+        if let (Some(v), Some(t)) = (value, tag) {
+            rates.entry(t.into()).or_insert(v);
+        }
+    }
+    rates
+}
+
+impl PanelState {
+    /// The trade query for the current filters.
+    pub fn trade_query(&self, data: &Data) -> Result<Query, String> {
+        let it = self.item.as_ref().map_err(|e| format!("Cannot search: {e}"))?;
+        let mut q = Query::default();
+        match it.rarity {
+            Rarity::Unique => {
+                q.name = Some(it.info.as_ref().map_or(it.name.clone(), |i| i.name.to_string()));
+                q.base = it.base.as_ref().map(|b| b.name.to_string()).or(it.base_line.clone());
+            }
+            Rarity::Normal | Rarity::Magic | Rarity::Rare => {
+                q.base = it.info.as_ref().map(|b| b.name.to_string()).or(it.base_line.clone());
+                q.non_unique = true;
+                q.ilvl_min = self.ilvl_on.then(|| self.ilvl_min.trim().parse().ok()).flatten();
+            }
+            _ => return Err("Trade search covers gear only.".into()),
+        }
+        let num = |s: &str| s.trim().parse::<f64>().ok();
+        for f in self.filters.iter().filter(|f| f.enabled) {
+            let stat = data.stat(f.stat);
+            let mut ids: Vec<String> = match f.match_as {
+                MatchAs::Kind(k) => stat.trade_ids(k).iter().map(|i| i.to_string()).collect(),
+                MatchAs::Any => [ModKind::Explicit, f.kind].iter().flat_map(|k| stat.trade_ids(*k)).map(|i| i.to_string()).collect(),
+            };
+            ids.dedup();
+            if ids.is_empty() {
+                return Err(format!("\u{201c}{}\u{201d} has no trade stat; turn it off to search.", f.text));
+            }
+            let (mut min, mut max) = (num(&f.min), num(&f.max));
+            if let Some(o) = f.option {
+                ids.iter_mut().for_each(|i| *i = format!("{i}|{o}"));
+                (min, max) = (None, None);
+            } else if stat.inverted {
+                (min, max) = (max.map(|v| -v), min.map(|v| -v));
+            }
+            q.stats.push(StatQuery { ids, min, max });
+        }
+        q.corrupted = match self.corrupted {
+            Tri::Any => None,
+            Tri::Yes => Some(true),
+            Tri::No => Some(false),
+        };
+        Ok(q)
+    }
 }
 
 pub(crate) fn ago(secs: u64) -> String {
@@ -933,7 +953,7 @@ fn unknown_lines(ui: &mut egui::Ui, st: &PanelState) {
 /// Cheapest and median listing value, in exalted.
 fn spread(search: &Search) -> Option<(f64, f64)> {
     let Search::Done { rows, .. } = search else { return None };
-    let mut vals: Vec<f64> = rows.iter().map(|r| r.value_exalted).collect();
+    let mut vals: Vec<f64> = rows.iter().filter_map(|r| r.value_exalted).collect();
     vals.sort_by(f64::total_cmp);
     Some((*vals.first()?, vals[vals.len() / 2]))
 }
@@ -1336,6 +1356,35 @@ pub fn overlay(
 
 #[cfg(test)]
 mod tests {
+    #[allow(dead_code)]
+    mod fixtures {
+        include!("../parser/tests/fixtures/mod.rs");
+    }
+
+    fn query(text: &str, edit: impl FnOnce(&mut super::PanelState)) -> String {
+        let data = poex2_parser::Data::load(crate::data_dir()).unwrap();
+        let mut st = super::PanelState::from_text(text.into(), &data);
+        edit(&mut st);
+        st.trade_query(&data).unwrap().to_json().to_string()
+    }
+
+    #[test]
+    fn rare_query() {
+        let q = query(fixtures::RARE_ITEM, |st| {
+            st.ilvl_on = true;
+            st.corrupted = super::Tri::No;
+        });
+        // Accuracy has a local and a global id, so it becomes a "count >= 1" group (as EE2).
+        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"},"mirrored":{"option":"false"},"sanctified":{"option":"false"}}},"type_filters":{"filters":{"ilvl":{"min":80},"rarity":{"option":"nonunique"}}}},"stats":[{"filters":[{"id":"explicit.stat_3336890334","value":{"min":39.0}},{"id":"explicit.stat_709508406","value":{"min":28.0}},{"id":"explicit.stat_1037193709","value":{"min":10.0}},{"id":"explicit.stat_1263695895","value":{"min":14.0}}],"type":"and"},{"filters":[{"id":"explicit.stat_691932474","value":{"min":51.0}},{"id":"explicit.stat_803737631","value":{"min":51.0}}],"type":"count","value":{"min":1}}],"status":{"option":"online"},"type":"Rider Bow"},"sort":{"price":"asc"}}"#);
+    }
+
+    #[test]
+    fn unique_query() {
+        // Only the variable rolls are on by default; fixed unique mods add nothing to a search.
+        let q = query(fixtures::UNIQUE_ITEM, |_| {});
+        assert_eq!(q, r#"{"query":{"filters":{},"name":"The Eternal Spark","stats":[{"filters":[{"id":"explicit.stat_4015621042","value":{"min":56.0}},{"id":"explicit.stat_1671376347","value":{"min":26.0}}],"type":"and"}],"status":{"option":"online"},"type":"Crystal Focus"},"sort":{"price":"asc"}}"#);
+    }
+
     #[test]
     fn shape_ignores_numbers() {
         assert_eq!(super::shape("+4.4% to Critical Hit Chance"), "+#% to Critical Hit Chance");

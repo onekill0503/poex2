@@ -6,6 +6,7 @@ use crate::regex_ui::RegexUi;
 use eframe::egui::{self, Align, Color32, Id, Key, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 use global_hotkey::hotkey::HotKey;
 use poex2_types::PriceSnapshot;
+use std::sync::Arc;
 
 pub const SIDEBAR_W: f32 = 176.0;
 
@@ -20,7 +21,7 @@ pub struct MainUi {
     pub page: Page,
     pub market: Market,
     pub regex: RegexUi,
-    pub snapshot: Option<PriceSnapshot>,
+    pub snapshot: Option<Arc<PriceSnapshot>>,
     /// The saved configuration; Settings edits a copy.
     pub config: Config,
     /// One line about the overlay at the foot of the sidebar: dot colour, text, hover detail.
@@ -71,7 +72,7 @@ impl MainUi {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 18, bottom: 16 }))
             .show(ui, |ui| match self.page {
-                Page::Currency => self.market.show(ui, self.snapshot.as_ref()),
+                Page::Currency => self.market.show(ui, self.snapshot.as_deref()),
                 Page::Regex => {
                     title(ui, "Regex", "Search strings for the stash and vendor windows. Copy, then paste into the game's search box.");
                     self.regex.show(ui);
@@ -131,7 +132,7 @@ impl MainUi {
     }
 
     fn settings(&mut self, ui: &mut egui::Ui) {
-        title(ui, "Settings", "Saved to config.toml. Hotkey changes apply the next time PoEx2 starts.");
+        title(ui, "Settings", "Saved to config.toml. Hotkey and price service changes apply the next time PoEx2 starts.");
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(520.0);
             let s = &mut self.settings;
@@ -149,13 +150,22 @@ impl MainUi {
             for (k, (name, help)) in rows.into_iter().enumerate() {
                 hotkey_row(ui, s, k, name, help);
             }
+
+            section(ui, "Price service");
+            ui.add(egui::TextEdit::singleline(&mut s.draft.price_service_url).frame(frame).font(egui::FontId::proportional(13.0)).desired_width(320.0));
+            ui.label(txt("PoEx2 Price Service address for currency and unique prices.", 11.5, FAINT));
+            ui.add_space(8.0);
+            ui.add(egui::TextEdit::singleline(&mut s.draft.contact).frame(frame).font(egui::FontId::proportional(13.0)).desired_width(320.0));
+            ui.label(txt("Contact sent in the User-Agent to the price service and the trade site.", 11.5, FAINT));
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 let dirty = s.draft != self.config;
                 let (fg, fill) = if dirty { (BG, ACCENT) } else { (FAINT, RAISED) };
                 let b = egui::Button::new(bold("Save", 13.0, fg)).fill(fill).corner_radius(6).min_size(vec2(76.0, 28.0));
                 if ui.add_enabled(dirty, b).clicked() {
-                    s.draft.league = s.draft.league.trim().to_string();
+                    for v in [&mut s.draft.league, &mut s.draft.price_service_url, &mut s.draft.contact] {
+                        *v = v.trim().to_string();
+                    }
                     match config::save(&s.draft) {
                         Ok(path) => {
                             self.config = s.draft.clone();

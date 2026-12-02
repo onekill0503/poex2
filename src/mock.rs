@@ -4,6 +4,7 @@ use crate::panel::{self, ListedItem, ListedMod, ListedProperty, Listing, PanelSt
 use eframe::egui;
 use poex2_parser::{Data, ModKind, Rarity};
 use poex2_types::{Kind, PriceEntry, PriceSnapshot};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DIVINE_IN_EXALTED: f64 = 160.0;
@@ -362,12 +363,12 @@ fn listings(n: usize, sample: usize) -> Search {
                 account: ACC[(i + n) % 5].into(),
                 listed_secs_ago: 90 * (i as u64 + 1).pow(2),
                 item_level: 78 + (i as u32 % 5),
-                value_exalted: amount * rate,
+                value_exalted: Some(amount * rate),
                 item: Some(listed_item(sample, i)),
             }
         })
         .collect();
-    rows.sort_by(|a, b| a.value_exalted.total_cmp(&b.value_exalted));
+    rows.sort_by(|a, b| a.value_exalted.unwrap_or(0.0).total_cmp(&b.value_exalted.unwrap_or(0.0)));
     Search::Done { total: 137, rows }
 }
 
@@ -479,7 +480,7 @@ impl MockApp {
             }
         }
         let mut main = MainUi::new(crate::config::load(), regex);
-        main.snapshot = Some(snapshot(stale));
+        main.snapshot = Some(Arc::new(snapshot(stale)));
         main.status = (panel::AMBER, "Mock mode".into(), "No game hooks: use the Dev samples below to open the price panel.".into());
         main.page = match view.as_str() {
             "regex" => Page::Regex,
@@ -594,7 +595,7 @@ impl eframe::App for MockApp {
         let dev = &mut self.dev;
         self.main.show(ui, Some(&mut |ui: &mut egui::Ui| dev.show(ui)));
         if self.dev.stale != was_stale {
-            self.main.snapshot = Some(snapshot(self.dev.stale));
+            self.main.snapshot = Some(Arc::new(snapshot(self.dev.stale)));
         }
         if let Some(i) = self.dev.pick.take() {
             self.select(i);
@@ -617,7 +618,7 @@ impl eframe::App for MockApp {
         }
         // The simulated overlay: where the panel would open beside the cursor in game.
         let Some(st) = &mut self.state else { return };
-        let snap = self.main.snapshot.as_ref();
+        let snap = self.main.snapshot.as_deref();
         let pos = egui::pos2(crate::main_ui::SIDEBAR_W + 12.0, 12.0);
         let (rect, search) = panel::overlay(&ctx, pos, st, snap, &self.main.config.league, false);
         if search {

@@ -1,0 +1,13 @@
+[package]
+name = "poex2-net"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Price service and trade API clients for PoEx2"
+
+[dependencies]
+poex2-parser = { path = "../parser" }
+poex2-types = { path = "../../service/types" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3.4", default-features = false, features = ["rustls", "gzip"] }

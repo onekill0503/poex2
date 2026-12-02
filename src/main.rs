@@ -10,6 +10,7 @@ mod win;
 use eframe::egui;
 use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use poex2_net::{Prices, Trade, TradeError};
 use poex2_parser::Data;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -24,6 +25,8 @@ struct Panel {
     /// Window-local position in physical pixels.
     cursor: (i32, i32),
     advanced: bool,
+    /// Filled by the trade search thread.
+    result: Arc<Mutex<Option<panel::Search>>>,
 }
 
 /// Parser data: `data` next to the executable, else the one in the source tree.
@@ -59,6 +62,10 @@ struct App {
     rx: Receiver<copy::Copied>,
     hotkeys: GlobalHotKeyManager,
     esc: HotKey,
+    prices: Prices,
+    trade: Arc<Trade>,
+    /// League the price thread was last told about.
+    league: String,
 }
 
 impl App {
@@ -91,7 +98,18 @@ impl eframe::App for App {
                 Ok(d) => panel::PanelState::from_text(c.text, d),
                 Err(e) => panel::PanelState::error(c.text, e.clone()),
             };
-            self.panel = Some(Panel { state, cursor: c.cursor, advanced: c.advanced });
+            self.prices.touch();
+            self.panel = Some(Panel { state, cursor: c.cursor, advanced: c.advanced, result: Default::default() });
+        }
+        if let Some(p) = &mut self.panel
+            && let Some(s) = p.result.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            p.state.search = s;
+        }
+        let league = lock(&self.main).config.league.clone();
+        if league != self.league {
+            self.prices.set_league(league.clone());
+            self.league = league;
         }
         let want = self.panel.is_none();
         if want != self.passthrough {
@@ -103,21 +121,47 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let main = self.main.clone();
+        let prices = self.prices.clone();
         ctx.show_viewport_deferred(main_viewport(), main_window("PoEx2"), move |ui, _| {
             // ponytail: closing the main window quits; no tray to bring it back from.
             if ui.input(|i| i.viewport().close_requested()) {
                 ui.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
             }
-            lock(&main).show(ui, None);
+            let mut m = lock(&main);
+            m.snapshot = prices.snapshot();
+            // Parser trouble (red) outranks the price service's state.
+            if m.status.0 != panel::RED {
+                m.status = match prices.status().error {
+                    Some(e) => (panel::AMBER, "Price service offline".into(), format!("{e}. Showing the last saved prices.")),
+                    None => ready(&m.config),
+                };
+            }
+            m.show(ui, None);
         });
         let Some(panel) = &mut self.panel else { return };
         let league = lock(&self.main).config.league.clone();
         let ppp = ctx.pixels_per_point();
         let pos = egui::pos2(panel.cursor.0 as f32 / ppp + 12.0, panel.cursor.1 as f32 / ppp + 12.0);
-        let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, None, &league, panel.advanced);
+        let snap = self.prices.snapshot();
+        let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), &league, panel.advanced);
         if search {
-            // ponytail: no price client yet; Search reports that instead of querying.
-            panel.state.search = panel::Search::Failed("Trade search is not connected yet.".into());
+            match self.data.as_ref().map_err(Clone::clone).and_then(|d| Ok((panel.state.trade_query(d)?, d))) {
+                Err(e) => panel.state.search = panel::Search::Failed(e),
+                Ok((query, data)) => {
+                    panel.state.search = panel::Search::Searching;
+                    let rates = panel::exalted_rates(snap.as_deref(), data);
+                    let (trade, slot, ctx) = (self.trade.clone(), panel.result.clone(), ctx.clone());
+                    std::thread::spawn(move || {
+                        let s = match trade.search(&query, &league, "exalted", &rates) {
+                            Ok((total, rows)) => panel::Search::Done { total, rows },
+                            Err(TradeError::RateLimited(n)) => panel::Search::RateLimited(n),
+                            Err(TradeError::Failed(e)) => panel::Search::Failed(e),
+                        };
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+                        ctx.request_repaint_of(egui::ViewportId::ROOT);
+                    });
+                }
+            }
         }
         let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
         if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -130,6 +174,10 @@ impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0; 4]
     }
+}
+
+fn ready(cfg: &config::Config) -> (egui::Color32, String, String) {
+    (panel::GREEN, "Overlay ready".into(), format!("{} on an item in game", main_ui::pretty(&cfg.price_check_hotkey)))
 }
 
 fn parse(s: &str, fallback: &str) -> HotKey {
@@ -197,13 +245,22 @@ fn main() -> eframe::Result {
         }));
         win::install(ctx);
         let data = Data::load(data_dir()).map_err(|e| format!("cannot load parser data: {e}"));
+        let ua = poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &cfg.contact);
+        let repaint = cc.egui_ctx.clone();
+        let prices = Prices::start(
+            cfg.price_service_url.clone(),
+            cfg.league.clone(),
+            ua.clone(),
+            config::path().and_then(|p| Some(p.parent()?.join("prices.json"))),
+            move || {
+                repaint.request_repaint_of(egui::ViewportId::ROOT);
+                repaint.request_repaint_of(main_viewport());
+            },
+        );
+        let league = cfg.league.clone();
         let mut main = main_ui::MainUi::new(cfg, regex_ui::RegexUi::new());
         main.status = match &data {
-            Ok(_) => (
-                panel::GREEN,
-                "Overlay ready".into(),
-                format!("{} on an item in game", main_ui::pretty(&main.config.price_check_hotkey)),
-            ),
+            Ok(_) => ready(&main.config),
             Err(e) => (panel::RED, "Parser data missing".into(), e.clone()),
         };
         Ok(Box::new(App {
@@ -214,6 +271,9 @@ fn main() -> eframe::Result {
             rx,
             hotkeys,
             esc,
+            prices,
+            trade: Arc::new(Trade::new(&ua)),
+            league,
         }))
     }))
 }

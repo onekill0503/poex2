@@ -5,6 +5,8 @@ The window tracking, hotkey and copy-item behaviour (clipboard save and
 restore, Ctrl+C / Ctrl+Alt+C, polling for item text, overlay focus handling)
 is modelled on Exiled Exchange 2 (https://github.com/Kvan7/Exiled-Exchange-2),
 MIT License, Copyright (c) 2020 Alexander Drozdov. No source code was copied.
+The trade search flow and rate limiting in net/ follow the same project's behaviour;
+net/tests/fetch.json is trimmed from its test data (same license).
 
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
 
