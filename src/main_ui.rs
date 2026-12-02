@@ -1,7 +1,7 @@
 //! The main window: sidebar navigation with the Currency, Regex and Settings pages.
 use crate::config::{self, Config};
 use crate::market::Market;
-use crate::panel::{ABOUT, ACCENT, BG, FAINT, LINE, LINE_HI, MUTED, RAISED, RED, TEXT, WELL, bold, logo_tex, row_hover, semi, txt, LOGO_HERO, LOGO_LOCKUP};
+use crate::panel::{ABOUT, ACCENT, BG, FAINT, LINE, LINE_HI, MUTED, RAISED, RED, TEXT, WELL, bold, logo_tex, row_hover, semi, txt, LOGO_GOLD, LOGO_HERO};
 use crate::regex_ui::RegexUi;
 use eframe::egui::{self, Align, Color32, Id, Key, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 use global_hotkey::hotkey::HotKey;
@@ -81,14 +81,19 @@ impl MainUi {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, dev: Option<&mut dyn FnMut(&mut egui::Ui)>) {
-        if let Some(t) = logo_tex(ui, "poex2-lockup", LOGO_LOCKUP) {
-            // Clear space: a quarter of the symbol height on every side (the file's own margin is 0).
-            let w = 140.0;
-            let h = w * t.resolution_vec2().y / t.resolution_vec2().x;
+        // Symbol plus the name as plain text; clear space is a quarter of the symbol height.
+        let h = 40.0;
+        ui.add_space(h / 4.0);
+        ui.horizontal(|ui| {
             ui.add_space(h / 4.0);
-            ui.add(egui::Image::new(&t).fit_to_exact_size(vec2(w, h)));
+            if let Some(t) = logo_tex(ui, "poex2-symbol-gold", LOGO_GOLD) {
+                let w = h * t.resolution_vec2().x / t.resolution_vec2().y;
+                ui.add(egui::Image::new(&t).fit_to_exact_size(vec2(w, h)));
+            }
             ui.add_space(h / 4.0);
-        }
+            ui.label(bold("PoEx2", 20.0, TEXT));
+        });
+        ui.add_space(h / 4.0);
         ui.add_space(18.0);
         ui.spacing_mut().item_spacing.y = 2.0;
         for (page, label) in [(Page::Currency, "Currency"), (Page::Regex, "Regex"), (Page::Settings, "Settings")] {

@@ -1,4 +1,4 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo/poex2-lockup-horizontal-hero.png"><img src="assets/logo/poex2-lockup-horizontal-black.png" alt="PoEx2" width="480"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo/poex2-symbol-hero.png"><img src="assets/logo/poex2-symbol-black.png" alt="PoEx2 logo" height="140"></picture></p>
 
 # PoEx2
 

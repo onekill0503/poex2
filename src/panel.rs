@@ -61,7 +61,7 @@ fn load_icons(ctx: &egui::Context) -> Vec<(&'static str, egui::TextureHandle)> {
         .collect()
 }
 
-pub(crate) const LOGO_LOCKUP: &[u8] = include_bytes!("../assets/logo/poex2-lockup-horizontal-gold.png");
+pub(crate) const LOGO_GOLD: &[u8] = include_bytes!("../assets/logo/poex2-symbol-gold.png");
 pub(crate) const LOGO_HERO: &[u8] = include_bytes!("../assets/logo/poex2-symbol-hero.png");
 
 /// Window icon from the 256 px logo render.
