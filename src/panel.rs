@@ -3,6 +3,7 @@
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, RichText, Stroke, TextStyle, vec2};
 use poex2_parser::{Data, ModKind, ParsedItem, Rarity};
 use poex2_types::{PriceEntry, PriceSnapshot};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const ABOUT: &str =
@@ -20,8 +21,64 @@ const GREEN: Color32 = Color32::from_rgb(0x5C, 0xCB, 0x7F);
 const RED: Color32 = Color32::from_rgb(0xF0, 0x6A, 0x6A);
 const AMBER: Color32 = Color32::from_rgb(0xF0, 0xA0, 0x3C);
 
+const ICON_BYTES: [(&str, &[u8]); 3] = [
+    ("Exalted Orb", include_bytes!("../assets/currency/exalted.png")),
+    ("Divine Orb", include_bytes!("../assets/currency/divine.png")),
+    ("Chaos Orb", include_bytes!("../assets/currency/chaos.png")),
+];
+static ICONS: OnceLock<Vec<(&'static str, egui::TextureHandle)>> = OnceLock::new();
+
+fn load_icons(ctx: &egui::Context) -> Vec<(&'static str, egui::TextureHandle)> {
+    ICON_BYTES
+        .iter()
+        .filter_map(|(name, bytes)| {
+            let mut r = png::Decoder::new(std::io::Cursor::new(*bytes)).read_info().ok()?;
+            let mut buf = vec![0; r.output_buffer_size()?];
+            let info = r.next_frame(&mut buf).ok()?;
+            if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+                return None;
+            }
+            let img = egui::ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &buf[..info.buffer_size()]);
+            Some((*name, ctx.load_texture(*name, img, egui::TextureOptions::LINEAR)))
+        })
+        .collect()
+}
+
+/// Canonical (full name, short label) for a currency name or trade id.
+fn currency(name: &str) -> (&str, &str) {
+    match name.to_lowercase().trim_end_matches(" orb") {
+        "exalted" | "ex" => ("Exalted Orb", "ex"),
+        "divine" | "div" => ("Divine Orb", "div"),
+        "chaos" => ("Chaos Orb", "chaos"),
+        _ => (name, name),
+    }
+}
+
+fn icon_tex(full: &str) -> Option<&'static egui::TextureHandle> {
+    ICONS.get()?.iter().find(|(n, _)| *n == full).map(|(_, t)| t)
+}
+
+/// `number` followed by the currency icon (text label when there is no icon). Icon is square, `px` high.
+fn amount(ui: &mut egui::Ui, value: RichText, cur: &str, px: f32, text_size: f32, color: Color32) {
+    let (full, short) = currency(cur);
+    let tex = icon_tex(full);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(value);
+        match tex {
+            Some(t) => {
+                ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), vec2(px, px)))).on_hover_text(full);
+            }
+            None => {
+                ui.label(RichText::new(short).size(text_size).color(color));
+            }
+        }
+    });
+}
+
 /// Dark theme and type scale; call once at startup.
 pub fn apply_theme(ctx: &egui::Context) {
+    ICONS.get_or_init(|| load_icons(ctx));
     ctx.set_theme(egui::Theme::Dark);
     let mut v = egui::Visuals::dark();
     let r = CornerRadius::same(6);
@@ -428,18 +485,26 @@ fn price_card(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>) 
             ui.spacing_mut().item_spacing.x = 10.0;
             match exalted {
                 Some(x) => {
-                    ui.label(RichText::new(format!("{} ex", num(x))).size(28.0).strong().color(ACCENT));
-                    ui.label(RichText::new(format!("= {} div", num(e.value_divine))).size(15.0).color(MUTED));
+                    amount(ui, RichText::new(num(x)).size(28.0).strong().color(ACCENT), "ex", 30.0, 20.0, ACCENT);
+                    ui.label(RichText::new("=").size(15.0).color(MUTED));
+                    amount(ui, RichText::new(num(e.value_divine)).size(15.0).color(MUTED), "div", 20.0, 15.0, MUTED);
                 }
                 None => {
-                    ui.label(RichText::new(format!("{} div", num(e.value_divine))).size(28.0).strong().color(ACCENT));
+                    amount(ui, RichText::new(num(e.value_divine)).size(28.0).strong().color(ACCENT), "div", 30.0, 20.0, ACCENT);
                 }
             }
         });
         if let Some(s) = stack {
             let n = s.value as f64;
-            let tail = exalted.map(|x| format!("  ({} ex)", num(x * n))).unwrap_or_default();
-            ui.label(RichText::new(format!("Stack of {}: {} div{tail}", s.value, num(e.value_divine * n))).size(14.0).strong().color(TEXT));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(RichText::new(format!("Stack of {}:", s.value)).size(14.0).color(MUTED));
+                amount(ui, RichText::new(num(e.value_divine * n)).size(14.0).strong().color(TEXT), "div", 18.0, 14.0, TEXT);
+                if let Some(x) = exalted {
+                    ui.label(RichText::new("\u{b7}").color(MUTED));
+                    amount(ui, RichText::new(num(x * n)).size(14.0).strong().color(TEXT), "ex", 18.0, 14.0, TEXT);
+                }
+            });
         }
         ui.add_space(2.0);
         trend(ui, &e.sparkline);
@@ -513,13 +578,15 @@ fn stat_row(ui: &mut egui::Ui, f: &mut StatFilter) {
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let c = if f.enabled { TEXT } else { MUTED };
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
+                if f.caption.is_empty() {
                     ui.add(egui::Label::new(RichText::new(&f.text).color(c)).wrap());
-                    if !f.caption.is_empty() {
+                } else {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.add(egui::Label::new(RichText::new(&f.text).color(c)).wrap());
                         ui.label(RichText::new(&f.caption).size(11.0).color(MUTED));
-                    }
-                });
+                    });
+                }
             });
         });
     });
@@ -629,10 +696,13 @@ fn results(ui: &mut egui::Ui, search: &Search) {
             vals.sort_by(f64::total_cmp);
             if let (Some(first), Some(mid)) = (vals.first(), vals.get(vals.len() / 2)) {
                 ui.label(RichText::new(format!("{total} listed")).size(15.0).strong().color(TEXT));
-                ui.label(
-                    RichText::new(format!("cheapest {} ex \u{b7} median of first {}: {} ex", num(*first), rows.len(), num(*mid)))
-                        .color(MUTED),
-                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(RichText::new("cheapest").color(MUTED));
+                    amount(ui, RichText::new(num(*first)).color(TEXT).strong(), "ex", 16.0, 13.5, TEXT);
+                    ui.label(RichText::new(format!("\u{b7} median of first {}:", rows.len())).color(MUTED));
+                    amount(ui, RichText::new(num(*mid)).color(TEXT).strong(), "ex", 16.0, 13.5, TEXT);
+                });
             } else {
                 ui.label(RichText::new("No listings found").size(15.0).strong().color(TEXT));
             }
@@ -653,8 +723,18 @@ fn results(ui: &mut egui::Ui, search: &Search) {
                     p.rect_filled(rect, 6, c);
                 }
                 let y = rect.center().y;
-                let amount = p.text(egui::pos2(rect.left() + 10.0, y), Align2::LEFT_CENTER, r.amount.to_string(), FontId::proportional(15.0), ACCENT);
-                p.text(egui::pos2(amount.right() + 5.0, y), Align2::LEFT_CENTER, &r.currency, FontId::proportional(13.0), TEXT);
+                let amount = p.text(egui::pos2(rect.left() + 10.0, y), Align2::LEFT_CENTER, num(r.amount), FontId::proportional(15.0), ACCENT);
+                let (full, short) = currency(&r.currency);
+                match icon_tex(full) {
+                    Some(t) => {
+                        let ir = egui::Rect::from_center_size(egui::pos2(amount.right() + 14.0, y), vec2(22.0, 22.0));
+                        p.image(t.id(), ir, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                        ui.interact(ir, ui.make_persistent_id(("cur", i)), egui::Sense::hover()).on_hover_text(full);
+                    }
+                    None => {
+                        p.text(egui::pos2(amount.right() + 5.0, y), Align2::LEFT_CENTER, short, FontId::proportional(13.0), TEXT);
+                    }
+                }
                 p.text(
                     egui::pos2(rect.right() - 10.0, y),
                     Align2::RIGHT_CENTER,
