@@ -74,10 +74,10 @@ impl eframe::App for App {
         let ppp = ctx.pixels_per_point();
         let pos = egui::pos2(panel.cursor.0 as f32 / ppp + 12.0, panel.cursor.1 as f32 / ppp + 12.0);
         let shown = egui::Area::new(egui::Id::unique("panel")).fixed_pos(pos).show(&ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_max_width(460.0);
+            egui::Frame::popup(ui.style()).fill(panel::BG).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+                ui.set_width(420.0);
                 let mode = if panel.advanced { "advanced" } else { "price check" };
-                ui.label(format!("PoEx2 - {mode}"));
+                ui.label(egui::RichText::new(format!("PoEx2 \u{b7} {mode}")).size(11.0).color(panel::MUTED));
                 egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
                     if panel::show(ui, &mut panel.state, None, &self.league, true) {
                         // ponytail: no price client yet; Search reports that instead of querying.
@@ -111,13 +111,23 @@ fn parse(s: &str, fallback: &str) -> HotKey {
 
 fn main() -> eframe::Result {
     if std::env::args().any(|a| a == "--mock") || !cfg!(windows) {
+        let h = if std::env::var("POEX2_SCREENSHOT").is_ok() { 1100.0 } else { 760.0 };
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title("poex2 (mock)")
-                .with_inner_size([460.0, 640.0]),
+                .with_inner_size([420.0, h])
+                .with_min_inner_size([420.0, 400.0])
+                .with_max_inner_size([420.0, 4000.0]),
             ..Default::default()
         };
-        return eframe::run_native("poex2", options, Box::new(|_| Ok(Box::new(mock::MockApp::new()))));
+        return eframe::run_native(
+            "poex2",
+            options,
+            Box::new(|cc| {
+                panel::apply_theme(&cc.egui_ctx);
+                Ok(Box::new(mock::MockApp::new()))
+            }),
+        );
     }
     let cfg = config::load();
     let options = eframe::NativeOptions {
@@ -133,6 +143,7 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("poex2", options, Box::new(move |cc| {
         let ctx = cc.egui_ctx.clone();
+        panel::apply_theme(&ctx);
         let (tx, rx) = channel();
         let hotkeys = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
         let price = parse(&cfg.price_check_hotkey, "ctrl+d");

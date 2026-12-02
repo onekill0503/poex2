@@ -128,11 +128,11 @@ Fractured Item
 "##;
 
 const SAMPLES: [(&str, &str); 5] = [
-    ("Currency stack", CURRENCY),
+    ("Currency", CURRENCY),
     ("Unique", UNIQUE),
-    ("Rare (Ctrl+C)", RARE_PLAIN),
-    ("Rare (Ctrl+Alt+C)", RARE_ADVANCED),
-    ("Corrupted rare", CORRUPTED),
+    ("Rare", RARE_PLAIN),
+    ("Rare adv.", RARE_ADVANCED),
+    ("Corrupted", CORRUPTED),
 ];
 
 fn now() -> u64 {
@@ -172,15 +172,25 @@ pub fn snapshot(stale: bool) -> PriceSnapshot {
 fn listings(n: usize) -> Search {
     const CUR: [&str; 3] = ["exalted", "divine", "chaos"];
     const ACC: [&str; 5] = ["Maraketh#1234", "Vaal_Trader#8812", "ZizArc#4021", "exiled_one#7777", "Karui#3030"];
-    let rows = (0..10)
-        .map(|i| Listing {
-            amount: (3 + i * 2 + n) as f64,
-            currency: CUR[(i / 4) % 3].into(),
-            account: ACC[(i + n) % 5].into(),
-            listed_secs_ago: 90 * (i as u64 + 1).pow(2),
-            item_level: 78 + (i as u32 % 5),
+    let mut rows: Vec<Listing> = (0..10)
+        .map(|i| {
+            let (amount, currency) = ((3 + i * 2 + n) as f64, CUR[(i / 4) % 3]);
+            let rate = match currency {
+                "divine" => DIVINE_IN_EXALTED,
+                "chaos" => 0.4,
+                _ => 1.0,
+            };
+            Listing {
+                amount,
+                currency: currency.into(),
+                account: ACC[(i + n) % 5].into(),
+                listed_secs_ago: 90 * (i as u64 + 1).pow(2),
+                item_level: 78 + (i as u32 % 5),
+                value_exalted: amount * rate,
+            }
         })
         .collect();
+    rows.sort_by(|a, b| a.value_exalted.total_cmp(&b.value_exalted));
     Search::Done { total: 137, rows }
 }
 
@@ -192,14 +202,89 @@ pub struct MockApp {
     state: Option<PanelState>,
     pending: Option<Instant>,
     searches: usize,
+    shot: Option<Shot>,
+}
+
+/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`] [`POEX2_STALE=1`].
+struct Shot {
+    path: String,
+    frame: u32,
+    asked: bool,
+}
+
+fn crc32(data: &[u8], mut c: u32) -> u32 {
+    for &b in data {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = (c >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(c & 1));
+        }
+    }
+    c
+}
+
+fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
+    out.extend((body.len() as u32).to_be_bytes());
+    out.extend(kind);
+    out.extend(body);
+    out.extend((!crc32(body, crc32(kind, !0))).to_be_bytes());
+}
+
+/// Uncompressed (stored-deflate) RGBA PNG.
+fn write_png(path: &str, img: &egui::ColorImage) -> std::io::Result<()> {
+    let [w, h] = img.resolution();
+    let mut raw = Vec::with_capacity((w * 4 + 1) * h);
+    for row in img.pixels().chunks(w) {
+        raw.push(0);
+        raw.extend(row.iter().flat_map(|c| c.to_array()));
+    }
+    let mut z = vec![0x78, 0x01];
+    let n = raw.chunks(65535).count();
+    for (i, c) in raw.chunks(65535).enumerate() {
+        z.push((i + 1 == n) as u8);
+        z.extend((c.len() as u16).to_le_bytes());
+        z.extend((!(c.len() as u16)).to_le_bytes());
+        z.extend(c);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &x in &raw {
+        a = (a + x as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    z.extend(((b << 16) | a).to_be_bytes());
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::new();
+    ihdr.extend((w as u32).to_be_bytes());
+    ihdr.extend((h as u32).to_be_bytes());
+    ihdr.extend([8, 6, 0, 0, 0]);
+    png_chunk(&mut out, b"IHDR", &ihdr);
+    png_chunk(&mut out, b"IDAT", &z);
+    png_chunk(&mut out, b"IEND", &[]);
+    std::fs::write(path, out)
+}
+
+fn env_usize(k: &str) -> Option<usize> {
+    std::env::var(k).ok()?.parse().ok()
 }
 
 impl MockApp {
     pub fn new() -> Self {
         let dir = crate::data_dir();
         let data = Data::load(&dir).map_err(|e| format!("cannot load parser data from {}: {e}", dir.display()));
-        let mut app = Self { data, pasted: String::new(), selected: 0, stale: false, state: None, pending: None, searches: 0 };
-        app.select(0);
+        let shot = std::env::var("POEX2_SCREENSHOT").ok().map(|path| Shot { path, frame: 0, asked: false });
+        let stale = std::env::var("POEX2_STALE").is_ok();
+        let mut app = Self { data, pasted: String::new(), selected: 0, stale, state: None, pending: None, searches: 0, shot };
+        app.select(env_usize("POEX2_SAMPLE").filter(|i| *i < SAMPLES.len()).unwrap_or(0));
+        if app.shot.is_some()
+            && let Some(s) = &mut app.state
+        {
+            s.search = match std::env::var("POEX2_SEARCH").as_deref() {
+                Ok("done") => listings(1),
+                Ok("loading") => Search::Searching,
+                Ok("limit") => Search::RateLimited(12),
+                Ok("error") => Search::Failed("Trade search failed: upstream returned 502.".into()),
+                _ => Search::Idle,
+            };
+        }
         app
     }
 
@@ -232,31 +317,73 @@ impl eframe::App for MockApp {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
         }
-        egui::Panel::top("bar").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (i, (label, _)) in SAMPLES.iter().enumerate() {
-                    if ui.selectable_label(self.selected == i, *label).clicked() {
-                        self.select(i);
+        if let Some(sh) = &mut self.shot {
+            sh.frame += 1;
+            ctx.request_repaint();
+            if sh.frame > 5 && !sh.asked {
+                sh.asked = true;
+                let path = sh.path.clone();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
+                    if let Err(e) = write_png(&path, &img) {
+                        eprintln!("poex2: screenshot failed: {e}");
                     }
-                }
-                ui.checkbox(&mut self.stale, "stale prices");
+                    std::process::exit(0);
+                })));
+            }
+        }
+        egui::Panel::top("bar").frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin::symmetric(14, 12))).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            egui::Frame::new()
+                .fill(panel::CARD)
+                .stroke(egui::Stroke::new(1.0, panel::BORDER))
+                .corner_radius(8)
+                .inner_margin(egui::Margin::same(3))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.horizontal(|ui| {
+                        let w = (ui.available_width() - 2.0 * (SAMPLES.len() - 1) as f32) / SAMPLES.len() as f32;
+                        for (i, (label, _)) in SAMPLES.iter().enumerate() {
+                            let on = self.selected == i;
+                            let t = egui::RichText::new(*label).size(12.5);
+                            let b = egui::Button::new(if on { t.strong().color(panel::ACCENT) } else { t.color(panel::MUTED) })
+                                .fill(if on { panel::CARD_HI } else { egui::Color32::TRANSPARENT })
+                                .stroke(egui::Stroke::NONE)
+                                .corner_radius(6)
+                                .min_size(egui::vec2(w, 26.0));
+                            if ui.add(b).clicked() {
+                                self.select(i);
+                            }
+                        }
+                    });
+                });
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.stale, egui::RichText::new("Stale prices").size(12.0).color(panel::MUTED));
             });
-            ui.collapsing("Paste item text", |ui| {
-                ui.add(egui::TextEdit::multiline(&mut self.pasted).desired_rows(4).desired_width(f32::INFINITY));
-                if ui.button("Parse").clicked() {
-                    let t = self.pasted.clone();
-                    self.selected = usize::MAX;
-                    self.load(&t);
-                }
-            });
+            egui::Frame::new()
+                .fill(panel::CARD)
+                .stroke(egui::Stroke::new(1.0, panel::BORDER))
+                .corner_radius(8)
+                .inner_margin(egui::Margin::symmetric(10, 4))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::CollapsingHeader::new(egui::RichText::new("Paste item text").size(12.5).color(panel::MUTED)).show(ui, |ui| {
+                        ui.add(egui::TextEdit::multiline(&mut self.pasted).desired_rows(4).desired_width(f32::INFINITY));
+                        if ui.button("Parse").clicked() {
+                            let t = self.pasted.clone();
+                            self.selected = usize::MAX;
+                            self.load(&t);
+                        }
+                    });
+                });
         });
         let snap = snapshot(self.stale);
         let mut search = false;
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin::symmetric(14, 4))).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 if let Some(st) = &mut self.state {
                     search = panel::show(ui, st, Some(&snap), &snap.league, true);
                 }
+                ui.add_space(12.0);
             });
         });
         if search {
@@ -281,7 +408,7 @@ mod tests {
             let st = PanelState::from_text(text.to_string(), &data);
             let it = st.item.as_ref().unwrap_or_else(|e| panic!("{name}: {e}"));
             match name {
-                "Currency stack" | "Unique" => assert!(panel::find_price(&snap, it).is_some(), "{name}"),
+                "Currency" | "Unique" => assert!(panel::find_price(&snap, it).is_some(), "{name}"),
                 _ => assert!(!st.filters.is_empty(), "{name}"),
             }
         }
