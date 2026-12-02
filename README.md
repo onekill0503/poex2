@@ -15,6 +15,8 @@ cargo run --release
 
 Cross-check from another OS: `cargo check --target x86_64-pc-windows-gnu`.
 
+Packaging: ship the `assets/items` folder (item icons and `index.tsv`) next to the exe; icons are read from it on demand, and missing ones fall back to a dot or short text.
+
 The Windows exe icon is `assets/logo/poex2.ico`; it is to be embedded later with `winresource` or `embed-resource`. The window icon is already set from `assets/logo/poex2-256.png`.
 
 ## Requirements
