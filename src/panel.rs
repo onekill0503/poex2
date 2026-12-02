@@ -180,6 +180,48 @@ pub struct Listing {
     pub item_level: u32,
     /// Price converted to exalted, for summaries and sorting.
     pub value_exalted: f64,
+    /// Full details of the listed item, shown on hover.
+    pub item: Option<ListedItem>,
+}
+
+/// A listed item as the trade fetch endpoint describes it (`result[].item`), reduced to what
+/// the hover card draws.
+pub struct ListedItem {
+    /// `name`; empty for items without one (then `type_line` is the title).
+    pub name: String,
+    /// `typeLine` / `baseType`.
+    pub type_line: String,
+    /// Item class, e.g. "Bows".
+    pub item_class: String,
+    /// From `rarity` / `frameType`.
+    pub rarity: Rarity,
+    pub item_level: Option<u32>,
+    /// `requirements[]` as (name, value), e.g. ("Level", "54"), ("Int", "77").
+    pub requirements: Vec<(String, String)>,
+    /// `properties[]`: name and first value; `augmented` when the value type is 1.
+    pub properties: Vec<ListedProperty>,
+    /// `enchantMods`, `runeMods`, `implicitMods`, then `fracturedMods`, `explicitMods`,
+    /// `desecratedMods`, `craftedMods`, in display order. Tiers come from
+    /// `extended.mods` matched through `extended.hashes`.
+    pub mods: Vec<ListedMod>,
+    pub corrupted: bool,
+    pub unidentified: bool,
+    pub mirrored: bool,
+    /// The seller's price note, e.g. "~price 6 exalted".
+    pub note: Option<String>,
+}
+
+pub struct ListedProperty {
+    pub name: String,
+    pub value: String,
+    pub augmented: bool,
+}
+
+pub struct ListedMod {
+    pub kind: ModKind,
+    /// e.g. "P1" (prefix tier 1) or "S3" (suffix tier 3).
+    pub tier: Option<String>,
+    pub text: String,
 }
 
 pub enum Search {
@@ -233,6 +275,8 @@ pub struct PanelState {
     ilvl_min: String,
     pub corrupted: Tri,
     pub search: Search,
+    /// Listing row whose details are shown regardless of hover (screenshots).
+    pub pinned_listing: Option<usize>,
 }
 
 fn fmt(v: f64, dp: bool) -> String {
@@ -322,6 +366,7 @@ impl PanelState {
             ilvl_min,
             corrupted: Tri::Any,
             search: Search::Idle,
+            pinned_listing: None,
         }
     }
 }
@@ -866,7 +911,9 @@ fn spread(search: &Search) -> Option<(f64, f64)> {
     Some((*vals.first()?, vals[vals.len() / 2]))
 }
 
-fn results(ui: &mut egui::Ui, search: &Search, summary: bool) {
+fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool) {
+    let search = &st.search;
+    let wanted: Vec<(ModKind, String)> = st.filters.iter().filter(|f| f.enabled).map(|f| (f.kind, shape(&f.text))).collect();
     match search {
         Search::Idle => {}
         Search::Searching => {
@@ -909,18 +956,26 @@ fn results(ui: &mut egui::Ui, search: &Search, summary: bool) {
             ui.spacing_mut().item_spacing.y = 0.0;
             let base = ui.make_persistent_id("listings");
             for (i, r) in rows.iter().enumerate() {
-                listing(ui, r, base.with(i));
+                listing(ui, r, base.with(i), st.pinned_listing == Some(i), &wanted);
             }
         }
     }
 }
 
 /// One listing: price right-aligned in its own column so amounts line up.
-fn listing(ui: &mut egui::Ui, r: &Listing, id: Id) {
+fn listing(ui: &mut egui::Ui, r: &Listing, id: Id, pinned: bool, wanted: &[(ModKind, String)]) {
     let hov = row_hover(ui, id);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     ui.ctx().data_mut(|d| d.insert_temp(id, rect));
-    resp.on_hover_text(format!("Item level {}", r.item_level));
+    let hov = if pinned { 1.0 } else { hov };
+    if resp.hovered() || pinned {
+        match &r.item {
+            Some(it) => item_card(ui, rect, id, r, it, wanted),
+            None => {
+                resp.on_hover_text(format!("Item level {}", r.item_level));
+            }
+        }
+    }
     let p = ui.painter();
     if hov > 0.0 {
         p.rect_filled(rect, 5, Color32::from_white_alpha((hov * 9.0) as u8));
@@ -940,6 +995,232 @@ fn listing(ui: &mut egui::Ui, r: &Listing, id: Id) {
     }
     p.text(pos2(col + 34.0, y), Align2::LEFT_CENTER, &r.account, FontId::proportional(12.0), MUTED);
     p.text(pos2(rect.right() - 10.0, y), Align2::RIGHT_CENTER, ago(r.listed_secs_ago), FontId::proportional(11.5), FAINT);
+}
+
+/// Mod text with every number replaced by `#`, to match a listed line against a filter.
+fn shape(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_num = false;
+    for c in text.chars() {
+        if c.is_ascii_digit() || (in_num && c == '.') {
+            if !in_num {
+                out.push('#');
+            }
+            in_num = true;
+        } else {
+            in_num = false;
+            out.push(c);
+        }
+    }
+    out
+}
+
+// The hover card follows the in-game tooltip's colour language (drawn with plain primitives).
+const POE_GREY: Color32 = Color32::from_rgb(0x7F, 0x7F, 0x7F);
+const POE_BLUE: Color32 = Color32::from_rgb(0x88, 0x88, 0xFF);
+const POE_RED: Color32 = Color32::from_rgb(0xD2, 0x00, 0x00);
+const POE_RULE: Color32 = Color32::from_rgb(0x9C, 0x84, 0x52);
+const PREFIX: Color32 = Color32::from_rgb(0xE0, 0x6C, 0x60);
+const SUFFIX: Color32 = Color32::from_rgb(0x6F, 0xA8, 0xDC);
+const CARD_W: f32 = 320.0;
+
+fn poe_rarity(r: Rarity) -> Color32 {
+    match r {
+        Rarity::Normal => Color32::from_rgb(0xC8, 0xC8, 0xC8),
+        Rarity::Magic => POE_BLUE,
+        Rarity::Rare => Color32::from_rgb(0xFF, 0xFF, 0x77),
+        Rarity::Unique => Color32::from_rgb(0xAF, 0x60, 0x25),
+        Rarity::Currency => Color32::from_rgb(0xAA, 0x9E, 0x82),
+        Rarity::Gem => Color32::from_rgb(0x1B, 0xA2, 0x9B),
+    }
+}
+
+fn poe_mod_color(k: ModKind) -> Color32 {
+    match k {
+        ModKind::Fractured => Color32::from_rgb(0xA2, 0x91, 0x62),
+        ModKind::Crafted => Color32::from_rgb(0xB4, 0xB4, 0xFF),
+        ModKind::Desecrated | ModKind::Veiled => Color32::from_rgb(0x7C, 0xC8, 0x8C),
+        ModKind::Scourge | ModKind::Sanctum => Color32::from_rgb(0xFF, 0x6E, 0x25),
+        _ => POE_BLUE,
+    }
+}
+
+/// Hover card with the listed item's full details, placed beside the panel when there is room,
+/// else just below the row.
+fn item_card(ui: &egui::Ui, row: Rect, id: Id, l: &Listing, it: &ListedItem, wanted: &[(ModKind, String)]) {
+    let screen = ui.ctx().content_rect();
+    let panel = ui.max_rect();
+    let (pos, pivot) = if panel.left() - 10.0 - CARD_W >= screen.left() {
+        (pos2(panel.left() - 10.0, row.top()), Align2::RIGHT_TOP)
+    } else if panel.right() + 10.0 + CARD_W <= screen.right() {
+        (pos2(panel.right() + 10.0, row.top()), Align2::LEFT_TOP)
+    } else {
+        (pos2(row.right(), row.bottom() + 4.0), Align2::RIGHT_TOP)
+    };
+    egui::Area::new(id.with("card"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(pos)
+        .pivot(pivot)
+        .constrain(true)
+        .interactable(false)
+        .fade_in(false)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(Color32::from_rgb(6, 6, 8))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(0x2E, 0x2A, 0x24)))
+                .corner_radius(3)
+                .shadow(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(140) })
+                .show(ui, |ui| {
+                    ui.set_width(CARD_W);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    card_body(ui, l, it, wanted);
+                });
+        });
+}
+
+/// One centered line built from coloured parts; optional tier tag at the left edge and a
+/// "matches your filter" dot at the right edge.
+fn poe_line(ui: &mut egui::Ui, parts: &[(&str, Color32)], font: FontId, tier: Option<&str>, hit: bool) {
+    let w = ui.available_width();
+    let mut job = egui::text::LayoutJob { halign: Align::Center, ..Default::default() };
+    job.wrap.max_width = w - 64.0;
+    for (t, c) in parts {
+        job.append(t, 0.0, egui::TextFormat::simple(font.clone(), *c));
+    }
+    let g = ui.painter().layout_job(job);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, g.size().y + 3.0), Sense::hover());
+    let first = rect.top() + font.size * 0.62;
+    let p = ui.painter();
+    p.galley(pos2(rect.center().x, rect.top()), g, TEXT);
+    if let Some(t) = tier {
+        let c = match t.chars().next() {
+            Some('P') => PREFIX,
+            Some('S') => SUFFIX,
+            _ => POE_GREY,
+        };
+        p.text(pos2(rect.left() + 10.0, first), Align2::LEFT_CENTER, t, semi(10.0), c);
+    }
+    if hit {
+        p.circle_filled(pos2(rect.right() - 12.0, first), 2.5, ACCENT);
+    }
+}
+
+fn poe_rule(ui: &mut egui::Ui) {
+    ui.add_space(5.0);
+    let r = ui.available_rect_before_wrap();
+    glow_rule(ui, r.left() + 24.0, r.right() - 24.0, r.top(), POE_RULE);
+    ui.add_space(7.0);
+}
+
+fn card_body(ui: &mut egui::Ui, l: &Listing, it: &ListedItem, wanted: &[(ModKind, String)]) {
+    // Header band in the rarity colour family: name and base on two centered lines.
+    let color = poe_rarity(it.rarity);
+    let title = if it.name.is_empty() { it.type_line.as_str() } else { it.name.as_str() };
+    let lines: Vec<&str> = if it.name.is_empty() { vec![title] } else { vec![title, &it.type_line] };
+    let fmt = |c| egui::TextFormat { font_id: semi(15.0), color: c, extra_letter_spacing: 0.4, ..Default::default() };
+    let galleys: Vec<_> = lines
+        .iter()
+        .map(|t| {
+            let mut job = egui::text::LayoutJob::single_section(t.to_string(), fmt(color));
+            job.halign = Align::Center;
+            ui.painter().layout_job(job)
+        })
+        .collect();
+    let h = 14.0 + galleys.iter().map(|g| g.size().y).sum::<f32>();
+    let (band, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let p = ui.painter();
+    let shade = |f: f32| Color32::from_rgb((color.r() as f32 * f) as u8, (color.g() as f32 * f) as u8, (color.b() as f32 * f) as u8);
+    let (top, bot) = (shade(0.22), shade(0.08));
+    let mut m = egui::Mesh::default();
+    for (pt, c) in [(band.left_top(), top), (band.right_top(), top), (band.right_bottom(), bot), (band.left_bottom(), bot)] {
+        m.colored_vertex(pt, c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(Shape::mesh(m));
+    for y in [band.top() + 0.5, band.bottom() - 0.5] {
+        p.hline(band.x_range(), y, Stroke::new(1.0, color.gamma_multiply(0.45)));
+    }
+    let mut y = band.top() + 7.0;
+    for g in galleys {
+        let gh = g.size().y;
+        p.galley(pos2(band.center().x, y), g, color);
+        y += gh;
+    }
+
+    ui.add_space(8.0);
+    let label = |t: &str| format!("{t}: ");
+    if !it.item_class.is_empty() {
+        poe_line(ui, &[(&it.item_class, POE_GREY)], FontId::proportional(12.5), None, false);
+    }
+    for pr in &it.properties {
+        let name = label(&pr.name);
+        poe_line(ui, &[(&name, POE_GREY), (&pr.value, if pr.augmented { POE_BLUE } else { TEXT })], FontId::proportional(12.5), None, false);
+    }
+    let ilvl = it.item_level.map(|v| v.to_string());
+    let req = (!it.requirements.is_empty()).then(|| {
+        it.requirements.iter().map(|(n, v)| if n == "Level" { format!("Level {v}") } else { format!("{v} {n}") }).collect::<Vec<_>>().join(", ")
+    });
+    if ilvl.is_some() || req.is_some() {
+        poe_rule(ui);
+        if let Some(v) = &ilvl {
+            poe_line(ui, &[("Item Level: ", POE_GREY), (v, TEXT)], FontId::proportional(12.5), None, false);
+        }
+        if let Some(r) = &req {
+            poe_line(ui, &[("Requires: ", POE_GREY), (r, TEXT)], FontId::proportional(12.5), None, false);
+        }
+    }
+    let group = |k: ModKind| match k {
+        ModKind::Enchant | ModKind::Rune | ModKind::AddedRune => 0,
+        ModKind::Implicit => 1,
+        _ => 2,
+    };
+    let mut last = None;
+    for m in &it.mods {
+        let g = group(m.kind);
+        if last != Some(g) {
+            poe_rule(ui);
+        }
+        last = Some(g);
+        let sh = shape(&m.text);
+        let hit = wanted.iter().any(|(k, w)| *w == sh && (*k == m.kind || (k.is_explicit_like() && m.kind.is_explicit_like())));
+        poe_line(ui, &[(&m.text, poe_mod_color(m.kind))], FontId::proportional(12.5), m.tier.as_deref(), hit);
+    }
+    let flags: Vec<(&str, Color32)> = [
+        (it.corrupted, "Corrupted", POE_RED),
+        (it.unidentified, "Unidentified", POE_RED),
+        (it.mirrored, "Mirrored", POE_BLUE),
+    ]
+    .into_iter()
+    .filter(|f| f.0)
+    .map(|f| (f.1, f.2))
+    .collect();
+    if !flags.is_empty() {
+        poe_rule(ui);
+        for (t, c) in flags {
+            poe_line(ui, &[(t, c)], FontId::proportional(12.5), None, false);
+        }
+    }
+    ui.add_space(9.0);
+
+    // Listing footer, in the panel's own style.
+    let r = ui.available_rect_before_wrap();
+    ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, LINE_HI));
+    egui::Frame::new().fill(BG).corner_radius(CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.horizontal(|ui| {
+            amount(ui, bold(num(l.amount), 13.0, ACCENT), &l.currency, 16.0);
+            ui.add_space(4.0);
+            ui.label(txt(&l.account, 11.5, MUTED));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(txt(format!("{} ago", ago(l.listed_secs_ago)), 11.0, FAINT));
+            });
+        });
+        if let Some(n) = &it.note {
+            ui.label(txt(n, 11.0, FAINT));
+        }
+    });
 }
 
 /// Draws the whole panel. Returns true when the user asked for a trade search.
@@ -962,7 +1243,7 @@ pub fn show(
     {
         ui.add_space(2.0);
         search = mods(ui, st, searchable, r == Rarity::Unique);
-        results(ui, &st.search, r == Rarity::Unique);
+        results(ui, st, r == Rarity::Unique);
     } else {
         unknown_lines(ui, st);
     }
@@ -989,4 +1270,13 @@ pub fn show(
     });
     ui.add(egui::Label::new(txt(ABOUT, 9.5, FAINT)).wrap());
     search
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shape_ignores_numbers() {
+        assert_eq!(super::shape("+4.4% to Critical Hit Chance"), "+#% to Critical Hit Chance");
+        assert_eq!(super::shape("Adds 32 to 59 Physical Damage"), super::shape("Adds 1 to 2 Physical Damage"));
+    }
 }

@@ -1,7 +1,7 @@
 //! Sample items, a fake price snapshot and fake trade listings for `--mock`. No network.
-use crate::panel::{self, Listing, PanelState, Search};
+use crate::panel::{self, ListedItem, ListedMod, ListedProperty, Listing, PanelState, Search};
 use eframe::egui;
-use poex2_parser::Data;
+use poex2_parser::{Data, ModKind, Rarity};
 use poex2_types::{Kind, PriceEntry, PriceSnapshot};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -172,7 +172,123 @@ pub fn snapshot(stale: bool) -> PriceSnapshot {
     }
 }
 
-fn listings(n: usize) -> Search {
+fn md(kind: ModKind, tier: &str, text: String) -> ListedMod {
+    ListedMod { kind, tier: (!tier.is_empty()).then(|| tier.into()), text }
+}
+
+fn prop(name: &str, value: String, augmented: bool) -> ListedProperty {
+    ListedProperty { name: name.into(), value, augmented }
+}
+
+/// A plausible listed item for the selected sample; `i` varies rolls, tiers and flags.
+fn listed_item(sample: usize, i: usize) -> ListedItem {
+    use ModKind::*;
+    const NAMES: [&str; 10] =
+        ["Doom Bane", "Storm Song", "Gale Thirst", "Blight Arc", "Kraken Wing", "Rune Fletch", "Death Mark", "Eagle Strike", "Cloud Spire", "Wrath Loom"];
+    let (p, s) = (|best: usize| format!("P{}", best + i % 3), |best: usize| format!("S{}", best + (i + 1) % 3));
+    let n = i as u32;
+    let req = |lv: u32, v: u32, stat: &str| vec![("Level".to_string(), lv.to_string()), (stat.to_string(), v.to_string())];
+    let mut it = match sample {
+        1 | 2 => ListedItem {
+            name: "The Eternal Spark".into(),
+            type_line: "Crystal Focus".into(),
+            item_class: "Foci".into(),
+            rarity: Rarity::Unique,
+            item_level: Some(64 + n * 2),
+            requirements: req(26, 43, "Int"),
+            properties: vec![prop("Energy Shield", format!("{}", 40 + n * 3), true)],
+            mods: vec![
+                md(Explicit, "", format!("{}% increased Energy Shield", 50 + n * 2)),
+                md(Explicit, "", "40% increased Mana Regeneration Rate while stationary".into()),
+                md(Explicit, "", format!("+{}% to Lightning Resistance", 20 + n)),
+                md(Explicit, "", "+5% to Maximum Lightning Resistance".into()),
+                md(Explicit, "", "40% increased Mana Regeneration Rate".into()),
+            ],
+            corrupted: false,
+            unidentified: false,
+            mirrored: false,
+            note: None,
+        },
+        5 => ListedItem {
+            name: NAMES[i % 10].into(),
+            type_line: "Gemini Crossbow".into(),
+            item_class: "Crossbows".into(),
+            rarity: Rarity::Rare,
+            item_level: Some(79 + n % 3),
+            requirements: vec![("Level".into(), "78".into()), ("Str".into(), "89".into()), ("Dex".into(), "89".into())],
+            properties: vec![
+                prop("Quality", "+20%".into(), true),
+                prop("Physical Damage", format!("{}-{}", 70 + n * 3, 220 + n * 5), true),
+                prop("Lightning Damage", format!("{}-{}", 5 + n, 250 + n * 4), false),
+                prop("Critical Hit Chance", "5.00%".into(), false),
+                prop("Attacks per Second", format!("1.{}", 80 + n), true),
+            ],
+            mods: vec![
+                md(Rune, "", "18% increased Physical Damage".into()),
+                md(Implicit, "", "Loads an additional bolt".into()),
+                md(Fractured, &p(1), format!("Adds {} to {} Lightning Damage", 8 + n, 260 + n * 3)),
+                md(Explicit, &p(2), format!("Adds {} to {} Physical Damage", 22 + n, 48 + n)),
+                md(Explicit, &p(1), format!("{}% increased Elemental Damage with Attacks", 100 + n * 2)),
+                md(Explicit, &s(1), format!("Leeches {}.{}% of Physical Damage as Mana", 7, n)),
+                md(Desecrated, &s(2), format!("Gain {} Mana per enemy killed", 20 + n)),
+                md(Explicit, &s(1), format!("{}% increased Attack Speed", 16 + n % 4)),
+            ],
+            corrupted: true,
+            unidentified: false,
+            mirrored: false,
+            note: None,
+        },
+        _ => {
+            let mut mods = vec![md(Rune, "", "36% increased Physical Damage".into()), md(Implicit, "", "50% reduced Projectile Range".into())];
+            if sample == 3 {
+                mods.extend([
+                    md(Explicit, &p(2), format!("Adds {} to {} Lightning Damage", 4 + n, 78 + n * 2)),
+                    md(Explicit, &p(3), format!("Adds {} to {} Fire Damage", 25 + n, 34 + n)),
+                    md(Explicit, &p(4), format!("+{} to Accuracy Rating", 52 + n * 3)),
+                    md(Explicit, &s(2), format!("{}% increased Light Radius", 14 + n % 3)),
+                    md(Explicit, &s(3), format!("+{}% to Fire Resistance", 22 + n)),
+                ]);
+            } else {
+                mods.extend([
+                    md(if i.is_multiple_of(3) { Fractured } else { Explicit }, &p(1), format!("Adds {} to {} Physical Damage", 28 + n, 52 + n * 2)),
+                    md(Explicit, &p(2), format!("{}% increased Physical Damage", 115 + n * 3)),
+                    md(Explicit, &p(4), format!("+{} to Accuracy Rating", 95 + n * 4)),
+                    md(Explicit, &s(1), format!("+{}.{}% to Critical Hit Chance", 3 + n % 2, 8 - n % 5)),
+                    md(Explicit, &s(2), format!("{}% increased Attack Speed", 14 + n % 5)),
+                ]);
+                if i == 4 {
+                    mods.push(md(Crafted, "S2", "+3 to Level of all Attack Skills".into()));
+                }
+            }
+            ListedItem {
+                name: NAMES[i % 10].into(),
+                type_line: if sample == 3 { "Rider Bow" } else { "Obliterator Bow" }.into(),
+                item_class: "Bows".into(),
+                rarity: Rarity::Rare,
+                item_level: Some(75 + n % 7),
+                requirements: req(if sample == 3 { 51 } else { 78 }, if sample == 3 { 103 } else { 163 }, "Dex"),
+                properties: vec![
+                    prop("Quality", format!("+{}%", 10 + n), true),
+                    prop("Physical Damage", format!("{}-{}", 160 + n * 9, 300 + n * 15), true),
+                    prop("Critical Hit Chance", "5.00%".into(), false),
+                    prop("Attacks per Second", format!("1.{}", 15 + n % 5), i.is_multiple_of(2)),
+                ],
+                mods,
+                corrupted: false,
+                unidentified: false,
+                mirrored: false,
+                note: None,
+            }
+        }
+    };
+    it.corrupted |= i == 3;
+    if i == 1 {
+        it.note = Some("~price 6 exalted".into());
+    }
+    it
+}
+
+fn listings(n: usize, sample: usize) -> Search {
     const CUR: [&str; 3] = ["exalted", "divine", "chaos"];
     const ACC: [&str; 5] = ["Maraketh#1234", "Vaal_Trader#8812", "ZizArc#4021", "exiled_one#7777", "Karui#3030"];
     let mut rows: Vec<Listing> = (0..10)
@@ -190,6 +306,7 @@ fn listings(n: usize) -> Search {
                 listed_secs_ago: 90 * (i as u64 + 1).pow(2),
                 item_level: 78 + (i as u32 % 5),
                 value_exalted: amount * rate,
+                item: Some(listed_item(sample, i)),
             }
         })
         .collect();
@@ -281,12 +398,13 @@ impl MockApp {
             && let Some(s) = &mut app.state
         {
             s.search = match std::env::var("POEX2_SEARCH").as_deref() {
-                Ok("done") => listings(1),
+                Ok("done") => listings(1, app.selected),
                 Ok("loading") => Search::Searching,
                 Ok("limit") => Search::RateLimited(12),
                 Ok("error") => Search::Failed("Trade search failed: upstream returned 502.".into()),
                 _ => Search::Idle,
             };
+            s.pinned_listing = env_usize("POEX2_HOVER");
         }
         app
     }
@@ -314,7 +432,7 @@ impl eframe::App for MockApp {
                 self.searches += 1;
                 if let Some(s) = &mut self.state {
                     // Every third search hits the mock rate limit.
-                    s.search = if self.searches.is_multiple_of(3) { Search::RateLimited(12) } else { listings(self.searches) };
+                    s.search = if self.searches.is_multiple_of(3) { Search::RateLimited(12) } else { listings(self.searches, self.selected) };
                 }
             } else {
                 ctx.request_repaint_after(Duration::from_millis(100));
