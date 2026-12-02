@@ -1,4 +1,4 @@
-//! Regex window: pick mods to want / avoid and copy the generated stash or vendor search string.
+//! Regex page: pick mods to want / avoid and copy the generated stash or vendor search string.
 //! Copying writes to the clipboard only; nothing is sent to the game.
 use crate::panel::{
     ACCENT, AMBER, BG, FAINT, GREEN, LINE, LINE_HI, MUTED, RAISED, RED, TEXT, WELL, bold, row_hover, semi, txt,
@@ -176,17 +176,33 @@ impl RegexUi {
         self.changed();
     }
 
-    /// Draws the window body. `list_height` is the height of the scrolling mod list; the
-    /// result bar below it is always visible.
-    pub fn show(&mut self, ui: &mut egui::Ui, list_height: f32) {
+    /// Draws the page: categories and presets across the top, the mod list on the left and the
+    /// result, always visible, on the right.
+    pub fn show(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 6.0;
         self.tabs(ui);
         self.preset_strip(ui);
-        self.filter_row(ui);
-        egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, true]).show(ui, |ui| {
-            self.mod_list(ui);
+        ui.add_space(4.0);
+        let avail = ui.available_rect_before_wrap();
+        let side = (avail.width() * 0.4).clamp(240.0, 320.0);
+        let left = Rect::from_min_max(avail.min, pos2(avail.right() - side - 20.0, avail.bottom()));
+        let right = Rect::from_min_max(pos2(avail.right() - side, avail.top()), avail.max);
+        ui.scope_builder(UiBuilder::new().max_rect(left), |ui| {
+            self.filter_row(ui);
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.mod_list(ui));
         });
-        self.result_bar(ui);
+        ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
+            self.result_bar(ui);
+            ui.add_space(6.0);
+            for tip in [
+                "Click a mod once to want it, again to avoid it, a third time to clear it.",
+                "Rows with a number take a minimum.",
+                "Right-click a preset to rename or delete it.",
+            ] {
+                ui.add(egui::Label::new(txt(tip, 11.5, FAINT)).wrap());
+            }
+        });
+        ui.advance_cursor_after_rect(avail);
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
@@ -390,7 +406,7 @@ impl RegexUi {
                 ui.set_width(ui.available_width());
                 ui.set_min_height(34.0);
                 if out.regex.is_empty() {
-                    ui.label(txt("Click mods above: once to want, twice to avoid.", 12.0, FAINT));
+                    ui.label(txt("Click a mod once to want it, twice to avoid it.", 12.0, FAINT));
                 } else {
                     ui.add(egui::Label::new(egui::RichText::new(&out.regex).monospace().color(TEXT)).wrap());
                 }

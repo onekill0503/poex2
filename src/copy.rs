@@ -29,7 +29,7 @@ pub fn on_hotkey(advanced: bool, tx: Sender<Copied>, ctx: eframe::egui::Context)
     std::thread::spawn(move || {
         if let Some(text) = run(advanced) {
             let _ = tx.send(Copied { text, cursor, advanced });
-            ctx.request_repaint();
+            ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
         }
         BUSY.store(false, SeqCst);
     });

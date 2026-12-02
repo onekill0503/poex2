@@ -1,7 +1,7 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Config {
     pub league: String,
@@ -34,6 +34,23 @@ fn candidates() -> Vec<PathBuf> {
     v
 }
 
+/// Where `save` writes: the file `load` would read, else `%APPDATA%\poex2\config.toml`, else
+/// beside the executable.
+pub fn path() -> Option<PathBuf> {
+    let c = candidates();
+    c.iter().find(|p| p.is_file()).or(c.last()).cloned()
+}
+
+pub fn save(cfg: &Config) -> Result<PathBuf, String> {
+    let path = path().ok_or("no place to save config.toml")?;
+    let text = toml::to_string(cfg).map_err(|e| e.to_string())?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
 /// First existing config.toml wins; missing or invalid file falls back to defaults.
 pub fn load() -> Config {
     for path in candidates() {
@@ -45,4 +62,14 @@ pub fn load() -> Config {
         }
     }
     Config::default()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn round_trips() {
+        let c = super::Config { league: "Dawn".into(), ..Default::default() };
+        let back: super::Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert!(back == c);
+    }
 }

@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const ABOUT: &str =
     "This product isn't affiliated with or endorsed by Grinding Gear Games in any way.";
-const STALE_SECS: u64 = 3 * 3600;
+pub(crate) const STALE_SECS: u64 = 3 * 3600;
 
 // Obsidian surfaces, warm ivory text, one exalted-gold accent. Surfaces differ by a few
 // points of lightness only; structure comes from spacing, not boxes.
@@ -56,7 +56,7 @@ fn load_icons(ctx: &egui::Context) -> Vec<(&'static str, egui::TextureHandle)> {
 }
 
 /// Canonical (full name, short label) for a currency name or trade id.
-fn currency(name: &str) -> (&str, &str) {
+pub(crate) fn currency(name: &str) -> (&str, &str) {
     match name.to_lowercase().trim_end_matches(" orb") {
         "exalted" | "ex" => ("Exalted Orb", "ex"),
         "divine" | "div" => ("Divine Orb", "div"),
@@ -65,7 +65,7 @@ fn currency(name: &str) -> (&str, &str) {
     }
 }
 
-fn icon_tex(full: &str) -> Option<&'static egui::TextureHandle> {
+pub(crate) fn icon_tex(full: &str) -> Option<&'static egui::TextureHandle> {
     ICONS.get()?.iter().find(|(n, _)| *n == full).map(|(_, t)| t)
 }
 
@@ -87,7 +87,7 @@ fn galley(ui: &egui::Ui, t: RichText) -> Arc<egui::Galley> {
 
 /// `number` followed by the currency icon (short name when there is no icon), as one widget so
 /// it sits correctly in any layout. Icon is square, `px` high.
-fn amount(ui: &mut egui::Ui, value: RichText, cur: &str, px: f32) -> egui::Response {
+pub(crate) fn amount(ui: &mut egui::Ui, value: RichText, cur: &str, px: f32) -> egui::Response {
     let (full, short) = currency(cur);
     let tex = icon_tex(full);
     let g = galley(ui, value);
@@ -408,7 +408,7 @@ fn roll_ranges(text: &str) -> String {
     v.join(" / ")
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -443,7 +443,7 @@ pub fn find_price<'a>(snap: &'a PriceSnapshot, item: &ParsedItem) -> Option<&'a 
     snap.entries.iter().find(|e| e.name == item.name)
 }
 
-fn ago(secs: u64) -> String {
+pub(crate) fn ago(secs: u64) -> String {
     match secs {
         0..=59 => format!("{secs}s"),
         60..=3599 => format!("{}m", secs / 60),
@@ -452,7 +452,7 @@ fn ago(secs: u64) -> String {
     }
 }
 
-fn num(v: f64) -> String {
+pub(crate) fn num(v: f64) -> String {
     let s = if v >= 100.0 { format!("{v:.0}") } else if v >= 10.0 { format!("{v:.1}") } else { format!("{v:.2}") };
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
 }
@@ -474,7 +474,7 @@ pub(crate) fn status(ui: &mut egui::Ui, color: Color32, text: &str) {
 }
 
 /// A line that fades out at both ends, like the rule under an in-game tooltip header.
-fn glow_rule(ui: &egui::Ui, left: f32, right: f32, y: f32, color: Color32) {
+pub(crate) fn glow_rule(ui: &egui::Ui, left: f32, right: f32, y: f32, color: Color32) {
     let mut m = egui::Mesh::default();
     let mid = (left + right) / 2.0;
     for (i, x) in [left, mid, right].into_iter().enumerate() {
@@ -968,6 +968,10 @@ fn listing(ui: &mut egui::Ui, r: &Listing, id: Id, pinned: bool, wanted: &[(ModK
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     ui.ctx().data_mut(|d| d.insert_temp(id, rect));
     let hov = if pinned { 1.0 } else { hov };
+    // A pinned row is brought into view once, so its card sits beside it.
+    if pinned && !ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(id.with("shown")), true)) {
+        ui.scroll_to_rect(rect, Some(Align::Center));
+    }
     if resp.hovered() || pinned {
         match &r.item {
             Some(it) => item_card(ui, rect, id, r, it, wanted),
@@ -1270,6 +1274,37 @@ pub fn show(
     });
     ui.add(egui::Label::new(txt(ABOUT, 9.5, FAINT)).wrap());
     search
+}
+
+/// The panel as the overlay shows it: a popup at `pos` with its own scroll limit. Returns the
+/// popup's rect and whether the user asked for a trade search.
+pub fn overlay(
+    ctx: &egui::Context,
+    pos: egui::Pos2,
+    st: &mut PanelState,
+    snap: Option<&PriceSnapshot>,
+    league: &str,
+    advanced: bool,
+) -> (Rect, bool) {
+    let mut search = false;
+    let shown = egui::Area::new(Id::unique("price_panel")).fixed_pos(pos).constrain(true).fade_in(false).show(ctx, |ui| {
+        egui::Frame::popup(ui.style()).fill(BG).inner_margin(Margin::same(10)).show(ui, |ui| {
+            ui.set_width(372.0);
+            if advanced {
+                ui.label(txt("advanced", 10.5, FAINT));
+            }
+            // The scroll region gets its own max rect: the area's would be last frame's size,
+            // which would keep a short panel short after its content grows.
+            let h = (ctx.content_rect().bottom() - ui.cursor().top() - 24.0).clamp(160.0, 520.0);
+            let r = Rect::from_min_size(ui.cursor().min, vec2(372.0, h));
+            ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
+                egui::ScrollArea::vertical().max_height(h).show(ui, |ui| {
+                    search = show(ui, st, snap, league, true);
+                });
+            });
+        });
+    });
+    (shown.response.rect, search)
 }
 
 #[cfg(test)]

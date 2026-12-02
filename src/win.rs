@@ -93,7 +93,7 @@ mod imp {
             CLOSE_PANEL.store(true, Relaxed);
         }
         if let Some(ctx) = CTX.get() {
-            ctx.request_repaint();
+            ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
         }
     }
 

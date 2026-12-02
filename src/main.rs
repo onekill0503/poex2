@@ -1,5 +1,7 @@
 mod config;
 mod copy;
+mod main_ui;
+mod market;
 mod mock;
 mod panel;
 mod regex_ui;
@@ -12,9 +14,10 @@ use poex2_parser::Data;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 static ESC_PRESSED: AtomicBool = AtomicBool::new(false);
-static REGEX_TOGGLE: AtomicBool = AtomicBool::new(false);
+static REGEX_OPEN: AtomicBool = AtomicBool::new(false);
 
 struct Panel {
     state: panel::PanelState,
@@ -29,13 +32,28 @@ pub fn data_dir() -> PathBuf {
     beside.filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("parser/data"))
 }
 
+/// The main window, a second viewport next to the overlay (the root viewport).
+fn main_viewport() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("poex2 main")
+}
+
+pub fn main_window(title: &str) -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title(title)
+        .with_inner_size([900.0, 600.0])
+        .with_min_inner_size([760.0, 460.0])
+        .with_transparent(false)
+}
+
+fn lock(m: &Mutex<main_ui::MainUi>) -> MutexGuard<'_, main_ui::MainUi> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 struct App {
-    league: String,
     data: Result<Data, String>,
     panel: Option<Panel>,
-    /// The Regex window keeps its picks while hidden.
-    regex: regex_ui::RegexUi,
-    regex_open: bool,
+    /// Shared with the main window's viewport, which paints on its own schedule.
+    main: Arc<Mutex<main_ui::MainUi>>,
     passthrough: bool,
     rx: Receiver<copy::Copied>,
     hotkeys: GlobalHotKeyManager,
@@ -44,18 +62,10 @@ struct App {
 
 impl App {
     fn close(&mut self) {
-        let was_open = self.panel.take().is_some() | std::mem::take(&mut self.regex_open);
-        if was_open {
+        if self.panel.take().is_some() {
             let _ = self.hotkeys.unregister(self.esc);
             win::return_focus_to_game();
         }
-    }
-
-    fn open_regex(&mut self) {
-        if self.panel.take().is_none() {
-            let _ = self.hotkeys.register(self.esc);
-        }
-        self.regex_open = true;
     }
 }
 
@@ -64,15 +74,15 @@ impl eframe::App for App {
         if win::CLOSE_PANEL.swap(false, Relaxed) || ESC_PRESSED.swap(false, Relaxed) {
             self.close();
         }
-        if REGEX_TOGGLE.swap(false, Relaxed) {
-            if self.regex_open {
-                self.close();
-            } else if win::game_foreground() || self.panel.is_some() {
-                self.open_regex();
-            }
+        if REGEX_OPEN.swap(false, Relaxed) {
+            self.close();
+            lock(&self.main).page = main_ui::Page::Regex;
+            let id = main_viewport();
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
+            ctx.request_repaint_of(id);
         }
         while let Ok(c) = self.rx.try_recv() {
-            self.regex_open = false;
             if self.panel.is_none() {
                 let _ = self.hotkeys.register(self.esc);
             }
@@ -82,7 +92,7 @@ impl eframe::App for App {
             };
             self.panel = Some(Panel { state, cursor: c.cursor, advanced: c.advanced });
         }
-        let want = self.panel.is_none() && !self.regex_open;
+        let want = self.panel.is_none();
         if want != self.passthrough {
             self.passthrough = want;
             ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want));
@@ -91,40 +101,24 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if self.regex_open {
-            let screen = ctx.content_rect();
-            let pos = egui::pos2(screen.center().x - 210.0, screen.top() + 60.0);
-            egui::Area::new(egui::Id::unique("regex")).fixed_pos(pos).constrain(true).show(&ctx, |ui| {
-                egui::Frame::popup(ui.style()).fill(panel::BG).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-                    ui.set_width(396.0);
-                    let list_h = (screen.height() - 360.0).clamp(160.0, 420.0);
-                    self.regex.show(ui, list_h);
-                });
-            });
-            // Esc arrives through the global hotkey; returning to the game also closes it.
-            return;
-        }
+        let main = self.main.clone();
+        ctx.show_viewport_deferred(main_viewport(), main_window("PoEx2"), move |ui, _| {
+            // ponytail: closing the main window quits; no tray to bring it back from.
+            if ui.input(|i| i.viewport().close_requested()) {
+                ui.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+            }
+            lock(&main).show(ui, None);
+        });
         let Some(panel) = &mut self.panel else { return };
+        let league = lock(&self.main).config.league.clone();
         let ppp = ctx.pixels_per_point();
         let pos = egui::pos2(panel.cursor.0 as f32 / ppp + 12.0, panel.cursor.1 as f32 / ppp + 12.0);
-        let shown = egui::Area::new(egui::Id::unique("panel")).fixed_pos(pos).show(&ctx, |ui| {
-            egui::Frame::popup(ui.style()).fill(panel::BG).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-                ui.set_width(372.0);
-                if panel.advanced {
-                    ui.label(egui::RichText::new("advanced").size(10.5).color(panel::FAINT));
-                }
-                egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
-                    if panel::show(ui, &mut panel.state, None, &self.league, true) {
-                        // ponytail: no price client yet; Search reports that instead of querying.
-                        panel.state.search = panel::Search::Failed("Trade search is not connected yet.".into());
-                    }
-                });
-            });
-        });
-        let outside = ctx.input(|i| {
-            i.pointer.any_pressed()
-                && i.pointer.interact_pos().is_some_and(|p| !shown.response.rect.contains(p))
-        });
+        let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, None, &league, panel.advanced);
+        if search {
+            // ponytail: no price client yet; Search reports that instead of querying.
+            panel.state.search = panel::Search::Failed("Trade search is not connected yet.".into());
+        }
+        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
         if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.close();
             // MousePassthrough(true) is sent from logic() on the next pass.
@@ -146,15 +140,7 @@ fn parse(s: &str, fallback: &str) -> HotKey {
 
 fn main() -> eframe::Result {
     if std::env::args().any(|a| a == "--mock") || !cfg!(windows) {
-        let h = if std::env::var("POEX2_SCREENSHOT").is_ok() { 1000.0 } else { 760.0 };
-        let options = eframe::NativeOptions {
-            viewport: egui::ViewportBuilder::default()
-                .with_title("poex2 (mock)")
-                .with_inner_size([396.0, h])
-                .with_min_inner_size([396.0, 400.0])
-                .with_max_inner_size([396.0, 4000.0]),
-            ..Default::default()
-        };
+        let options = eframe::NativeOptions { viewport: main_window("PoEx2 (mock)"), ..Default::default() };
         return eframe::run_native(
             "poex2",
             options,
@@ -198,22 +184,30 @@ fn main() -> eframe::Result {
             }
             if e.id == esc_id {
                 ESC_PRESSED.store(true, Relaxed);
-                handler_ctx.request_repaint();
+                handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
             } else if e.id == regex_id {
-                // Opens or closes the window only; never sends input to the game.
-                REGEX_TOGGLE.store(true, Relaxed);
-                handler_ctx.request_repaint();
+                // Brings the main window forward only; never sends input to the game.
+                REGEX_OPEN.store(true, Relaxed);
+                handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
             } else if e.id == price_id || e.id == adv_id {
                 copy::on_hotkey(e.id == adv_id, tx.clone(), handler_ctx.clone());
             }
         }));
         win::install(ctx);
+        let data = Data::load(data_dir()).map_err(|e| format!("cannot load parser data: {e}"));
+        let mut main = main_ui::MainUi::new(cfg, regex_ui::RegexUi::new());
+        main.status = match &data {
+            Ok(_) => (
+                panel::GREEN,
+                "Overlay ready".into(),
+                format!("{} on an item in game", main_ui::pretty(&main.config.price_check_hotkey)),
+            ),
+            Err(e) => (panel::RED, "Parser data missing".into(), e.clone()),
+        };
         Ok(Box::new(App {
-            league: cfg.league,
-            data: Data::load(data_dir()).map_err(|e| format!("cannot load parser data: {e}")),
+            data,
             panel: None,
-            regex: regex_ui::RegexUi::new(),
-            regex_open: false,
+            main: Arc::new(Mutex::new(main)),
             passthrough: true,
             rx,
             hotkeys,

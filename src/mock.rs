@@ -1,4 +1,5 @@
 //! Sample items, a fake price snapshot and fake trade listings for `--mock`. No network.
+use crate::main_ui::{MainUi, Page};
 use crate::panel::{self, ListedItem, ListedMod, ListedProperty, Listing, PanelState, Search};
 use eframe::egui;
 use poex2_parser::{Data, ModKind, Rarity};
@@ -142,33 +143,89 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn entry(kind: Kind, name: &str, base: Option<&str>, div: f64, spark: [f64; 7]) -> PriceEntry {
+/// Seven daily % changes, varied but stable per name; `drift` tilts the week up or down.
+fn week(name: &str, drift: f64) -> Vec<Option<f64>> {
+    let mut x = name.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    (0..7)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            let noise = (x % 1000) as f64 / 1000.0 - 0.5;
+            Some(((drift + noise * 5.0) * 10.0).round() / 10.0)
+        })
+        .collect()
+}
+
+fn entry(kind: Kind, category: &str, name: &str, div: f64, volume: f64, drift: f64) -> PriceEntry {
     PriceEntry {
         kind,
-        category: if kind == Kind::Currency { "Currency" } else { "UniqueFoci" }.into(),
+        category: category.into(),
         id: name.to_lowercase().replace(' ', "-"),
         name: name.into(),
-        base_type: base.map(Into::into),
+        base_type: None,
         value_divine: div,
         value_exalted: Some(div * DIVINE_IN_EXALTED),
-        volume: (kind == Kind::Currency).then_some(1840.0),
-        listings: (kind == Kind::Unique).then_some(23),
-        sparkline: spark.iter().map(|v| Some(*v)).collect(),
+        volume: (kind == Kind::Currency).then_some(volume),
+        listings: (kind == Kind::Unique).then_some(volume as u32),
+        sparkline: week(name, drift),
     }
 }
 
 pub fn snapshot(stale: bool) -> PriceSnapshot {
     let age = if stale { 5 * 3600 } else { 420 };
+    let ex = 1.0 / DIVINE_IN_EXALTED;
+    #[rustfmt::skip]
+    let currency: [(&str, &str, f64, f64, f64); 34] = [
+        ("Currency", "Divine Orb", 1.0, 48200.0, 0.4),
+        ("Currency", "Exalted Orb", ex, 61500.0, -0.2),
+        ("Currency", "Chaos Orb", 8.0 * ex, 9200.0, 0.9),
+        ("Currency", "Mirror of Kalandra", 2350.0, 41.0, 1.6),
+        ("Currency", "Orb of Annulment", 0.11, 3100.0, -1.1),
+        ("Currency", "Fracturing Orb", 0.42, 2650.0, 2.4),
+        ("Currency", "Perfect Jeweller's Orb", 0.6, 1900.0, -0.6),
+        ("Currency", "Greater Jeweller's Orb", 0.07, 740.0, 0.2),
+        ("Currency", "Vaal Orb", 0.012, 1400.0, -0.3),
+        ("Currency", "Orb of Chance", 0.009, 310.0, 0.0),
+        ("Currency", "Gemcutter's Prism", 0.004, 260.0, -0.8),
+        ("Currency", "Orb of Alchemy", 0.0025, 880.0, 0.1),
+        ("Currency", "Glassblower's Bauble", 0.0021, 95.0, 0.6),
+        ("Currency", "Regal Orb", 0.0019, 620.0, -0.4),
+        ("Currency", "Arcanist's Etcher", 0.0016, 120.0, 0.3),
+        ("Currency", "Artificer's Orb", 0.0011, 150.0, -0.1),
+        ("Omens", "Omen of Whittling", 1.6, 820.0, 1.9),
+        ("Omens", "Omen of Light", 0.9, 240.0, -1.4),
+        ("Omens", "Omen of Dextral Exaltation", 0.24, 510.0, 0.7),
+        ("Omens", "Omen of Corruption", 0.18, 330.0, -2.2),
+        ("Essences", "Essence of Hysteria", 0.38, 190.0, 1.2),
+        ("Essences", "Greater Essence of Haste", 0.03, 420.0, -0.5),
+        ("Essences", "Greater Essence of Electricity", 0.012, 260.0, 0.4),
+        ("Essences", "Essence of the Body", 0.002, 300.0, -0.2),
+        ("Runes", "Greater Iron Rune", 0.005, 380.0, 0.9),
+        ("Runes", "Glacial Rune", 0.0013, 170.0, -0.7),
+        ("Runes", "Storm Rune", 0.0013, 160.0, 0.0),
+        ("Runes", "Desert Rune", 0.0011, 140.0, -0.3),
+        ("Runes", "Iron Rune", 0.0007, 210.0, -1.0),
+        ("Fragments", "Ancient Crisis Fragment", 0.09, 130.0, 2.8),
+        ("Fragments", "Simulacrum Splinter", 0.006, 410.0, -0.9),
+        ("Fragments", "Breach Splinter", 0.0008, 340.0, 0.5),
+        ("Catalysts", "Neural Catalyst", 0.009, 75.0, -0.4),
+        ("Catalysts", "Flesh Catalyst", 0.006, 88.0, 0.6),
+    ];
+    let mut entries: Vec<PriceEntry> = currency.iter().map(|(c, n, d, v, t)| entry(Kind::Currency, c, n, *d, *v, *t)).collect();
+    // A missing day, as poe.ninja reports for thinly traded items.
+    if let Some(m) = entries.iter_mut().find(|e| e.name == "Mirror of Kalandra") {
+        m.sparkline[2] = None;
+    }
+    let mut spark = entry(Kind::Unique, "UniqueFoci", "The Eternal Spark", 0.35, 23.0, 1.5);
+    spark.base_type = Some("Crystal Focus".into());
+    entries.push(spark);
     PriceSnapshot {
         league: "Mock League".into(),
         source: "poe.ninja (mock)".into(),
         fetched_at: now().saturating_sub(age),
         divine_in_exalted: Some(DIVINE_IN_EXALTED),
-        entries: vec![
-            entry(Kind::Currency, "Divine Orb", None, 1.0, [0.0, 1.2, -0.4, 2.0, 0.8, -1.1, 1.5]),
-            entry(Kind::Currency, "Exalted Orb", None, 1.0 / DIVINE_IN_EXALTED, [0.3, -0.2, 0.1, 0.0, -0.5, -0.3, -0.8]),
-            entry(Kind::Unique, "The Eternal Spark", Some("Crystal Focus"), 0.35, [2.0, 3.5, -1.0, 4.2, 6.0, 1.5, 2.5]),
-        ],
+        entries,
     }
 }
 
@@ -315,21 +372,32 @@ fn listings(n: usize, sample: usize) -> Search {
 }
 
 pub struct MockApp {
+    main: MainUi,
+    dev: Dev,
     data: Result<Data, String>,
-    pasted: String,
-    selected: usize,
-    stale: bool,
+    /// The simulated overlay's panel.
     state: Option<PanelState>,
     pending: Option<Instant>,
     searches: usize,
     shot: Option<Shot>,
-    regex: crate::regex_ui::RegexUi,
-    regex_view: bool,
 }
 
-/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`] [`POEX2_STALE=1`]
-/// [`POEX2_HOVER=<row>`]; Regex view: `POEX2_VIEW=regex` [`POEX2_REGEX_CAT=0..3`]
-/// [`POEX2_REGEX_PICK=id,id!,id>=70`] (picks are also saved as an in-memory preset).
+/// The sidebar's Dev section: stands in for the price-check hotkey.
+struct Dev {
+    selected: Option<usize>,
+    stale: bool,
+    paste_open: bool,
+    pasted: String,
+    /// Set by the section, handled after the frame's UI.
+    pick: Option<usize>,
+    parse: bool,
+}
+
+/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price`] [`POEX2_STALE=1`].
+/// Currency: [`POEX2_ROW=<entry index>`]. Price (the simulated overlay; also the default when
+/// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`]
+/// [`POEX2_HOVER=<row>`]. Regex: [`POEX2_REGEX_CAT=0..3`] [`POEX2_REGEX_PICK=id,id!,id>=70`]
+/// (picks are also saved as an in-memory preset).
 struct Shot {
     path: String,
     frame: u32,
@@ -397,7 +465,8 @@ impl MockApp {
         let shot = std::env::var("POEX2_SCREENSHOT").ok().map(|path| Shot { path, frame: 0, asked: false });
         let stale = std::env::var("POEX2_STALE").is_ok();
         let mut regex = crate::regex_ui::RegexUi::new();
-        let regex_view = std::env::var("POEX2_VIEW").as_deref() == Ok("regex");
+        let view = std::env::var("POEX2_VIEW").unwrap_or_default();
+        let sample = env_usize("POEX2_SAMPLE").filter(|i| *i < SAMPLES.len());
         if shot.is_some() {
             regex = regex.without_storage();
             if let Some(c) = env_usize("POEX2_REGEX_CAT").and_then(|i| poex2_regex::Category::ALL.get(i)) {
@@ -409,13 +478,26 @@ impl MockApp {
                 let _ = regex.save_preset("Juicy T15");
             }
         }
-        let mut app = Self { data, pasted: String::new(), selected: 0, stale, state: None, pending: None, searches: 0, shot, regex, regex_view };
-        app.select(env_usize("POEX2_SAMPLE").filter(|i| *i < SAMPLES.len()).unwrap_or(0));
+        let mut main = MainUi::new(crate::config::load(), regex);
+        main.snapshot = Some(snapshot(stale));
+        main.status = (panel::AMBER, "Mock mode".into(), "No game hooks: use the Dev samples below to open the price panel.".into());
+        main.page = match view.as_str() {
+            "regex" => Page::Regex,
+            "settings" => Page::Settings,
+            _ => Page::Currency,
+        };
+        main.market.selected = env_usize("POEX2_ROW");
+        let dev = Dev { selected: None, stale, paste_open: false, pasted: String::new(), pick: None, parse: false };
+        let mut app = Self { main, dev, data, state: None, pending: None, searches: 0, shot };
+        let price = view == "price" || (view.is_empty() && sample.is_some());
+        if price {
+            app.select(sample.unwrap_or(0));
+        }
         if app.shot.is_some()
             && let Some(s) = &mut app.state
         {
             s.search = match std::env::var("POEX2_SEARCH").as_deref() {
-                Ok("done") => listings(1, app.selected),
+                Ok("done") => listings(1, app.dev.selected.unwrap_or(0)),
                 Ok("loading") => Search::Searching,
                 Ok("limit") => Search::RateLimited(12),
                 Ok("error") => Search::Failed("Trade search failed: upstream returned 502.".into()),
@@ -435,8 +517,47 @@ impl MockApp {
     }
 
     fn select(&mut self, i: usize) {
-        self.selected = i;
+        self.dev.selected = Some(i);
         self.load(SAMPLES[i].1);
+    }
+}
+
+fn link(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
+    let r = ui.add(egui::Button::new(panel::txt(text, 11.5, if on { panel::TEXT } else { panel::MUTED })).frame(false));
+    if on {
+        ui.painter().hline(r.rect.x_range(), r.rect.bottom(), egui::Stroke::new(1.0, panel::ACCENT));
+    }
+    r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+impl Dev {
+    fn show(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 0, top: 0, bottom: 0 }).show(ui, |ui| self.links(ui));
+    }
+
+    fn links(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(panel::txt("DEV", 10.5, panel::FAINT)).on_hover_text("Each sample simulates the price-check hotkey on that item.");
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(10.0, 2.0);
+            ui.spacing_mut().button_padding = egui::vec2(0.0, 2.0);
+            for (i, (label, _)) in SAMPLES.iter().enumerate() {
+                if link(ui, label, self.selected == Some(i)) {
+                    self.pick = Some(i);
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.spacing_mut().button_padding = egui::vec2(0.0, 2.0);
+            if link(ui, "Paste\u{2026}", self.paste_open) {
+                self.paste_open = !self.paste_open;
+            }
+            if link(ui, "Stale prices", self.stale) {
+                self.stale = !self.stale;
+            }
+        });
     }
 }
 
@@ -449,7 +570,7 @@ impl eframe::App for MockApp {
                 self.searches += 1;
                 if let Some(s) = &mut self.state {
                     // Every third search hits the mock rate limit.
-                    s.search = if self.searches.is_multiple_of(3) { Search::RateLimited(12) } else { listings(self.searches, self.selected) };
+                    s.search = if self.searches.is_multiple_of(3) { Search::RateLimited(12) } else { listings(self.searches, self.dev.selected.unwrap_or(3)) };
                 }
             } else {
                 ctx.request_repaint_after(Duration::from_millis(100));
@@ -469,81 +590,46 @@ impl eframe::App for MockApp {
                 })));
             }
         }
-        // Dev chrome: view switch, then sample links; toggles on the right.
-        let link = |ui: &mut egui::Ui, text: &str, on: bool, size: f32| {
-            let r = ui.add(egui::Button::new(egui::RichText::new(text).size(size).color(if on { panel::TEXT } else { panel::FAINT })).frame(false));
-            if on {
-                ui.painter().hline(r.rect.x_range(), r.rect.bottom() + 1.0, egui::Stroke::new(1.5, panel::ACCENT));
-            }
-            r.clicked()
-        };
-        egui::Panel::top("bar").frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 6 })).show(ui, |ui| {
-            let paste_id = ui.make_persistent_id("paste");
-            let mut cs = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), paste_id, false);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                if link(ui, "Price check", !self.regex_view, 12.0) {
-                    self.regex_view = false;
-                }
-                if link(ui, "Regex", self.regex_view, 12.0) {
-                    self.regex_view = true;
-                }
-                if !self.regex_view {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if link(ui, "paste", cs.is_open(), 11.5) {
-                            cs.toggle(ui);
-                            cs.store(ui.ctx());
-                        }
-                        if link(ui, "stale", self.stale, 11.5) {
-                            self.stale = !self.stale;
-                        }
-                    });
-                }
-            });
-            if !self.regex_view {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    for (i, (label, _)) in SAMPLES.iter().enumerate() {
-                        if link(ui, label, self.selected == i, 11.5) {
-                            self.select(i);
-                        }
-                    }
-                });
-                cs.show_body_unindented(ui, |ui| {
-                    ui.add(egui::TextEdit::multiline(&mut self.pasted).hint_text("Paste item text").desired_rows(4).desired_width(f32::INFINITY));
-                    if ui.button("Parse").clicked() {
-                        let t = self.pasted.clone();
-                        self.selected = usize::MAX;
-                        self.load(&t);
-                    }
-                });
-            }
-            let r = ui.available_rect_before_wrap();
-            ui.painter().hline(r.x_range(), r.top() + 2.0, egui::Stroke::new(1.0, panel::LINE));
-        });
-        if self.regex_view {
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 10 })).show(ui, |ui| {
-                let list_h = (ui.available_height() - 190.0).max(160.0);
-                self.regex.show(ui, list_h);
-            });
-            return;
+        let was_stale = self.dev.stale;
+        let dev = &mut self.dev;
+        self.main.show(ui, Some(&mut |ui: &mut egui::Ui| dev.show(ui)));
+        if self.dev.stale != was_stale {
+            self.main.snapshot = Some(snapshot(self.dev.stale));
         }
-        let snap = snapshot(self.stale);
-        let mut search = false;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 4 })).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                if let Some(st) = &mut self.state {
-                    search = panel::show(ui, st, Some(&snap), &snap.league, true);
+        if let Some(i) = self.dev.pick.take() {
+            self.select(i);
+        }
+        if self.dev.paste_open {
+            let mut open = true;
+            egui::Window::new("Paste item text").open(&mut open).default_width(360.0).collapsible(false).show(&ctx, |ui| {
+                ui.add(egui::TextEdit::multiline(&mut self.dev.pasted).hint_text("Item text, as Ctrl+C copies it in game").desired_rows(8).desired_width(f32::INFINITY));
+                if ui.button("Price check").clicked() {
+                    self.dev.parse = true;
                 }
-                ui.add_space(12.0);
             });
-        });
+            self.dev.paste_open = open;
+        }
+        if std::mem::take(&mut self.dev.parse) {
+            let t = self.dev.pasted.clone();
+            self.dev.selected = None;
+            self.dev.paste_open = false;
+            self.load(&t);
+        }
+        // The simulated overlay: where the panel would open beside the cursor in game.
+        let Some(st) = &mut self.state else { return };
+        let snap = self.main.snapshot.as_ref();
+        let pos = egui::pos2(crate::main_ui::SIDEBAR_W + 12.0, 12.0);
+        let (rect, search) = panel::overlay(&ctx, pos, st, snap, &self.main.config.league, false);
         if search {
-            if let Some(s) = &mut self.state {
-                s.search = Search::Searching;
-            }
+            st.search = Search::Searching;
             self.pending = Some(Instant::now());
             ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
+        if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.state = None;
+            self.dev.selected = None;
+            self.pending = None;
         }
     }
 }

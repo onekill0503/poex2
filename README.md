@@ -25,15 +25,26 @@ Cross-check from another OS: `cargo check --target x86_64-pc-windows-gnu`.
 | --- | --- |
 | Ctrl+D | Price check: sends Ctrl+C to the game |
 | Ctrl+Alt+D | Advanced: sends Ctrl+Alt+C to the game |
-| Ctrl+Shift+R | Open or close the Regex window (stash / vendor search strings) |
+| Ctrl+Shift+R | Bring the main window forward on the Regex page (stash / vendor search strings) |
 | Esc, click outside the panel, or return to the game | Close the panel |
 
 Hotkeys work only while the game is the foreground window. One key press sends one copy command; nothing is automated.
 The previous clipboard text is restored after the copy (images and files in the clipboard are not preserved).
 
+## Main window
+
+PoEx2 opens a normal window with three pages: **Currency** (exchange prices from the price
+snapshot: search, category filter, sortable columns, 7-day chart for the selected row), **Regex**
+and **Settings** (league, hotkeys, about). The price panel itself only appears in the overlay,
+on the price-check hotkey. Minimize the window while playing; closing it quits PoEx2.
+
+Dev on macOS/Linux (or `--mock` on Windows): the window runs on mock data, and the sidebar's Dev
+section opens the price panel for sample items as the hotkey would.
+
 ## Config
 
 Optional `config.toml` next to the exe, or `%APPDATA%\poex2\config.toml`. Missing file means defaults.
+The Settings page writes the same file; hotkey changes apply on the next start.
 
 ```toml
 league = "Standard"
@@ -42,7 +53,7 @@ advanced_hotkey = "ctrl+alt+d"
 regex_hotkey = "ctrl+shift+r"
 ```
 
-## Regex window
+## Regex page
 
 Pick mods per category (Waystone, Vendor, Tablet, Relic): click a row once to want it, again to
 avoid it, a third time to clear it. Rows with a number take a minimum ("≥ 70"). Copy puts the
