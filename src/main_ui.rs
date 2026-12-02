@@ -1,13 +1,13 @@
 //! The main window: sidebar navigation with the Currency, Regex and Settings pages.
 use crate::config::{self, Config};
 use crate::market::Market;
-use crate::panel::{ABOUT, ACCENT, BG, FAINT, LINE, LINE_HI, MUTED, RAISED, RED, TEXT, WELL, bold, row_hover, semi, txt};
+use crate::panel::{ABOUT, ACCENT, BG, FAINT, LINE, LINE_HI, MUTED, RAISED, RED, TEXT, WELL, bold, logo_tex, row_hover, semi, txt, LOGO_HERO, LOGO_LOCKUP};
 use crate::regex_ui::RegexUi;
 use eframe::egui::{self, Align, Color32, Id, Key, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 use global_hotkey::hotkey::HotKey;
 use poex2_types::PriceSnapshot;
 
-pub const SIDEBAR_W: f32 = 156.0;
+pub const SIDEBAR_W: f32 = 176.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -81,18 +81,14 @@ impl MainUi {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, dev: Option<&mut dyn FnMut(&mut egui::Ui)>) {
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            let (r, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
-            let c = r.center();
-            let d = 4.0;
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![pos2(c.x, c.y - d), pos2(c.x + d, c.y), pos2(c.x, c.y + d), pos2(c.x - d, c.y)],
-                ACCENT,
-                Stroke::NONE,
-            ));
-            ui.label(bold("PoEx2", 15.0, TEXT));
-        });
+        if let Some(t) = logo_tex(ui, "poex2-lockup", LOGO_LOCKUP) {
+            // Clear space: a quarter of the symbol height on every side (the file's own margin is 0).
+            let w = 140.0;
+            let h = w * t.resolution_vec2().y / t.resolution_vec2().x;
+            ui.add_space(h / 4.0);
+            ui.add(egui::Image::new(&t).fit_to_exact_size(vec2(w, h)));
+            ui.add_space(h / 4.0);
+        }
         ui.add_space(18.0);
         ui.spacing_mut().item_spacing.y = 2.0;
         for (page, label) in [(Page::Currency, "Currency"), (Page::Regex, "Regex"), (Page::Settings, "Settings")] {
@@ -174,8 +170,18 @@ impl MainUi {
             });
 
             section(ui, "About");
-            ui.label(bold(format!("PoEx2 {}", env!("CARGO_PKG_VERSION")), 13.0, TEXT));
-            ui.add(egui::Label::new(txt(ABOUT, 12.0, TEXT)).wrap());
+            ui.horizontal(|ui| {
+                if let Some(t) = logo_tex(ui, "poex2-hero", LOGO_HERO) {
+                    let h = 96.0;
+                    ui.add(egui::Image::new(&t).fit_to_exact_size(vec2(h * t.resolution_vec2().x / t.resolution_vec2().y, h)));
+                    ui.add_space(12.0);
+                }
+                ui.vertical(|ui| {
+                    ui.label(bold(format!("PoEx2 {}", env!("CARGO_PKG_VERSION")), 15.0, TEXT));
+                    ui.add_space(2.0);
+                    ui.add(egui::Label::new(txt(ABOUT, 12.0, TEXT)).wrap());
+                });
+            });
             ui.add_space(4.0);
             for line in [
                 "Window tracking and the copy-item flow are modelled on Exiled Exchange 2 (MIT). No source code was copied.",

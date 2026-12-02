@@ -39,20 +39,47 @@ const ICON_BYTES: [(&str, &[u8]); 3] = [
 ];
 static ICONS: OnceLock<Vec<(&'static str, egui::TextureHandle)>> = OnceLock::new();
 
+pub(crate) fn decode_png(bytes: &[u8]) -> Option<([usize; 2], Vec<u8>)> {
+    let mut r = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().ok()?;
+    let mut buf = vec![0; r.output_buffer_size()?];
+    let info = r.next_frame(&mut buf).ok()?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return None;
+    }
+    buf.truncate(info.buffer_size());
+    Some(([info.width as usize, info.height as usize], buf))
+}
+
 fn load_icons(ctx: &egui::Context) -> Vec<(&'static str, egui::TextureHandle)> {
     ICON_BYTES
         .iter()
         .filter_map(|(name, bytes)| {
-            let mut r = png::Decoder::new(std::io::Cursor::new(*bytes)).read_info().ok()?;
-            let mut buf = vec![0; r.output_buffer_size()?];
-            let info = r.next_frame(&mut buf).ok()?;
-            if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
-                return None;
-            }
-            let img = egui::ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &buf[..info.buffer_size()]);
+            let (size, buf) = decode_png(bytes)?;
+            let img = egui::ColorImage::from_rgba_unmultiplied(size, &buf);
             Some((*name, ctx.load_texture(*name, img, egui::TextureOptions::LINEAR)))
         })
         .collect()
+}
+
+pub(crate) const LOGO_LOCKUP: &[u8] = include_bytes!("../assets/logo/poex2-lockup-horizontal-gold.png");
+pub(crate) const LOGO_HERO: &[u8] = include_bytes!("../assets/logo/poex2-symbol-hero.png");
+
+/// Window icon from the 256 px logo render.
+pub fn window_icon() -> Option<egui::IconData> {
+    let (size, rgba) = decode_png(include_bytes!("../assets/logo/poex2-256.png"))?;
+    Some(egui::IconData { rgba, width: size[0] as u32, height: size[1] as u32 })
+}
+
+/// Logo texture, loaded once per context; `id` keys the cache.
+pub(crate) fn logo_tex(ui: &egui::Ui, id: &'static str, bytes: &[u8]) -> Option<egui::TextureHandle> {
+    let key = Id::unique(("logo", id));
+    if let Some(t) = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(key)) {
+        return Some(t);
+    }
+    let (size, buf) = decode_png(bytes)?;
+    let t = ui.ctx().load_texture(id, egui::ColorImage::from_rgba_unmultiplied(size, &buf), egui::TextureOptions::LINEAR);
+    ui.ctx().data_mut(|d| d.insert_temp(key, t.clone()));
+    Some(t)
 }
 
 /// Canonical (full name, short label) for a currency name or trade id.

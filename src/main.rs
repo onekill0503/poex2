@@ -43,6 +43,7 @@ pub fn main_window(title: &str) -> egui::ViewportBuilder {
         .with_inner_size([900.0, 600.0])
         .with_min_inner_size([760.0, 460.0])
         .with_transparent(false)
+        .with_icon(panel::window_icon().unwrap_or_default())
 }
 
 fn lock(m: &Mutex<main_ui::MainUi>) -> MutexGuard<'_, main_ui::MainUi> {
@@ -159,7 +160,8 @@ fn main() -> eframe::Result {
             .with_transparent(true)
             .with_always_on_top()
             .with_taskbar(false)
-            .with_mouse_passthrough(true),
+            .with_mouse_passthrough(true)
+            .with_icon(panel::window_icon().unwrap_or_default()),
         ..Default::default()
     };
     eframe::run_native("poex2", options, Box::new(move |cc| {

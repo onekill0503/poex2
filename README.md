@@ -1,3 +1,5 @@
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo/poex2-lockup-horizontal-hero.png"><img src="assets/logo/poex2-lockup-horizontal-black.png" alt="PoEx2" width="480"></picture></p>
+
 # PoEx2
 
 Native Rust (egui, no webview) price-check overlay for Path of Exile 2 on Windows.
@@ -12,6 +14,8 @@ cargo run --release
 ```
 
 Cross-check from another OS: `cargo check --target x86_64-pc-windows-gnu`.
+
+The Windows exe icon is `assets/logo/poex2.ico`; it is to be embedded later with `winresource` or `embed-resource`. The window icon is already set from `assets/logo/poex2-256.png`.
 
 ## Requirements
 
