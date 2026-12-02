@@ -9,6 +9,8 @@ description = "Native price-check overlay for Path of Exile 2"
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 global-hotkey = "0.10"
 arboard = { version = "3.7", default-features = false }
+poex2-parser = { path = "parser" }
+poex2-types = { path = "../service/types" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 

@@ -1,26 +1,35 @@
 mod config;
 mod copy;
+mod mock;
+mod panel;
 mod win;
 
 use eframe::egui;
 use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use poex2_parser::Data;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
-
-const ABOUT: &str = "This product isn't affiliated with or endorsed by Grinding Gear Games in any way.";
 
 static ESC_PRESSED: AtomicBool = AtomicBool::new(false);
 
 struct Panel {
-    text: String,
+    state: panel::PanelState,
     /// Window-local position in physical pixels.
     cursor: (i32, i32),
     advanced: bool,
 }
 
+/// Parser data: `data` next to the executable, else the one in the source tree.
+pub fn data_dir() -> PathBuf {
+    let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("data")));
+    beside.filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("parser/data"))
+}
+
 struct App {
     league: String,
+    data: Result<Data, String>,
     panel: Option<Panel>,
     passthrough: bool,
     rx: Receiver<copy::Copied>,
@@ -46,7 +55,11 @@ impl eframe::App for App {
             if self.panel.is_none() {
                 let _ = self.hotkeys.register(self.esc);
             }
-            self.panel = Some(Panel { text: c.text, cursor: c.cursor, advanced: c.advanced });
+            let state = match &self.data {
+                Ok(d) => panel::PanelState::from_text(c.text, d),
+                Err(e) => panel::PanelState::error(c.text, e.clone()),
+            };
+            self.panel = Some(Panel { state, cursor: c.cursor, advanced: c.advanced });
         }
         let want = self.panel.is_none();
         if want != self.passthrough {
@@ -57,19 +70,20 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let Some(panel) = &self.panel else { return };
+        let Some(panel) = &mut self.panel else { return };
         let ppp = ctx.pixels_per_point();
         let pos = egui::pos2(panel.cursor.0 as f32 / ppp + 12.0, panel.cursor.1 as f32 / ppp + 12.0);
         let shown = egui::Area::new(egui::Id::unique("panel")).fixed_pos(pos).show(&ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_max_width(420.0);
+                ui.set_max_width(460.0);
                 let mode = if panel.advanced { "advanced" } else { "price check" };
-                ui.heading(format!("PoEx2 - {mode} - {}", self.league));
-                egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
-                    ui.monospace(&panel.text);
+                ui.label(format!("PoEx2 - {mode}"));
+                egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
+                    if panel::show(ui, &mut panel.state, None, &self.league, true) {
+                        // ponytail: no price client yet; Search reports that instead of querying.
+                        panel.state.search = panel::Search::Failed("Trade search is not connected yet.".into());
+                    }
                 });
-                ui.separator();
-                ui.small(ABOUT);
             });
         });
         let outside = ctx.input(|i| {
@@ -96,6 +110,15 @@ fn parse(s: &str, fallback: &str) -> HotKey {
 }
 
 fn main() -> eframe::Result {
+    if std::env::args().any(|a| a == "--mock") || !cfg!(windows) {
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_title("poex2 (mock)")
+                .with_inner_size([460.0, 640.0]),
+            ..Default::default()
+        };
+        return eframe::run_native("poex2", options, Box::new(|_| Ok(Box::new(mock::MockApp::new()))));
+    }
     let cfg = config::load();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -136,6 +159,7 @@ fn main() -> eframe::Result {
         win::install(ctx);
         Ok(Box::new(App {
             league: cfg.league,
+            data: Data::load(data_dir()).map_err(|e| format!("cannot load parser data: {e}")),
             panel: None,
             passthrough: true,
             rx,
