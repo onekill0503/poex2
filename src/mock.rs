@@ -132,9 +132,9 @@ Fractured Item
 const SAMPLES: [(&str, &str); 6] = [
     ("Currency", CURRENCY),
     ("Unique", UNIQUE),
-    ("Unique adv.", UNIQUE_ADV),
+    ("Unique+", UNIQUE_ADV),
     ("Rare", RARE_PLAIN),
-    ("Rare adv.", RARE_ADVANCED),
+    ("Rare+", RARE_ADVANCED),
     ("Corrupted", CORRUPTED),
 ];
 
@@ -334,55 +334,50 @@ impl eframe::App for MockApp {
                 })));
             }
         }
-        egui::Panel::top("bar").frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin::symmetric(14, 12))).show(ui, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-            egui::Frame::new()
-                .fill(panel::CARD)
-                .stroke(egui::Stroke::new(1.0, panel::BORDER))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::same(3))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    ui.spacing_mut().button_padding.x = 2.0;
-                    ui.horizontal(|ui| {
-                        let w = ((ui.available_width() - 2.0 * (SAMPLES.len() - 1) as f32) / SAMPLES.len() as f32).floor() - 1.0;
-                        for (i, (label, _)) in SAMPLES.iter().enumerate() {
-                            let on = self.selected == i;
-                            let t = egui::RichText::new(*label).size(12.0);
-                            let b = egui::Button::new(if on { t.strong().color(panel::ACCENT) } else { t.color(panel::MUTED) })
-                                .fill(if on { panel::CARD_HI } else { egui::Color32::TRANSPARENT })
-                                .stroke(egui::Stroke::NONE)
-                                .corner_radius(6)
-                                .min_size(egui::vec2(w, 26.0));
-                            if ui.add(b).clicked() {
-                                self.select(i);
-                            }
-                        }
-                    });
-                });
+        // Dev chrome: one quiet line of sample links, toggles on the right.
+        egui::Panel::top("bar").frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 6 })).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut self.stale, egui::RichText::new("Stale prices").size(12.0).color(panel::MUTED));
-            });
-            egui::Frame::new()
-                .fill(panel::CARD)
-                .stroke(egui::Stroke::new(1.0, panel::BORDER))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(10, 4))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    egui::CollapsingHeader::new(egui::RichText::new("Paste item text").size(12.5).color(panel::MUTED)).show(ui, |ui| {
-                        ui.add(egui::TextEdit::multiline(&mut self.pasted).desired_rows(4).desired_width(f32::INFINITY));
-                        if ui.button("Parse").clicked() {
-                            let t = self.pasted.clone();
-                            self.selected = usize::MAX;
-                            self.load(&t);
-                        }
-                    });
+                ui.spacing_mut().item_spacing.x = 10.0;
+                for (i, (label, _)) in SAMPLES.iter().enumerate() {
+                    let on = self.selected == i;
+                    let r = ui.add(egui::Button::new(egui::RichText::new(*label).size(11.5).color(if on { panel::TEXT } else { panel::FAINT })).frame(false));
+                    if on {
+                        let rc = r.rect;
+                        ui.painter().hline(rc.x_range(), rc.bottom() + 1.0, egui::Stroke::new(1.5, panel::ACCENT));
+                    }
+                    if r.clicked() {
+                        self.select(i);
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let paste_id = ui.make_persistent_id("paste");
+                    let mut cs = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), paste_id, false);
+                    let c = |on: bool| if on { panel::TEXT } else { panel::FAINT };
+                    if ui.add(egui::Button::new(egui::RichText::new("paste").size(11.5).color(c(cs.is_open()))).frame(false)).clicked() {
+                        cs.toggle(ui);
+                        cs.store(ui.ctx());
+                    }
+                    if ui.add(egui::Button::new(egui::RichText::new("stale").size(11.5).color(c(self.stale))).frame(false)).clicked() {
+                        self.stale = !self.stale;
+                    }
                 });
+            });
+            let paste_id = ui.make_persistent_id("paste");
+            let mut cs = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), paste_id, false);
+            cs.show_body_unindented(ui, |ui| {
+                ui.add(egui::TextEdit::multiline(&mut self.pasted).hint_text("Paste item text").desired_rows(4).desired_width(f32::INFINITY));
+                if ui.button("Parse").clicked() {
+                    let t = self.pasted.clone();
+                    self.selected = usize::MAX;
+                    self.load(&t);
+                }
+            });
+            let r = ui.available_rect_before_wrap();
+            ui.painter().hline(r.x_range(), r.top() + 2.0, egui::Stroke::new(1.0, panel::LINE));
         });
         let snap = snapshot(self.stale);
         let mut search = false;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin::symmetric(14, 4))).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(panel::BG).inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 4 })).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 if let Some(st) = &mut self.state {
                     search = panel::show(ui, st, Some(&snap), &snap.league, true);
@@ -412,7 +407,7 @@ mod tests {
             let st = PanelState::from_text(text.to_string(), &data);
             let it = st.item.as_ref().unwrap_or_else(|e| panic!("{name}: {e}"));
             match name {
-                "Currency" | "Unique" | "Unique adv." => assert!(panel::find_price(&snap, it).is_some(), "{name}"),
+                "Currency" | "Unique" | "Unique+" => assert!(panel::find_price(&snap, it).is_some(), "{name}"),
                 _ => assert!(!st.filters.is_empty(), "{name}"),
             }
         }

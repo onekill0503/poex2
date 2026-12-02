@@ -1,25 +1,36 @@
 //! Price-check panel UI. Takes a parsed item plus price / listing state; knows nothing about
 //! where either comes from.
-use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, RichText, Stroke, TextStyle, vec2};
+use eframe::egui::{
+    self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Id, Layout, Margin, Rect, RichText, Sense, Shape,
+    Stroke, TextStyle, TextWrapMode, UiBuilder, WidgetText, collapsing_header::CollapsingState, pos2, vec2,
+};
 use poex2_parser::{Data, ModKind, ParsedItem, Rarity};
 use poex2_types::{PriceEntry, PriceSnapshot};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const ABOUT: &str =
     "This product isn't affiliated with or endorsed by Grinding Gear Games in any way.";
 const STALE_SECS: u64 = 3 * 3600;
 
-pub const BG: Color32 = Color32::from_rgb(0x11, 0x13, 0x18);
-pub const CARD: Color32 = Color32::from_rgb(0x1A, 0x1D, 0x24);
-pub const CARD_HI: Color32 = Color32::from_rgb(0x23, 0x27, 0x30);
-pub const BORDER: Color32 = Color32::from_rgb(0x2A, 0x2E, 0x37);
-pub const ACCENT: Color32 = Color32::from_rgb(0xE0, 0xB3, 0x54);
-pub const MUTED: Color32 = Color32::from_rgb(0x8A, 0x90, 0x9C);
-pub const TEXT: Color32 = Color32::from_rgb(0xE4, 0xE6, 0xEB);
-const GREEN: Color32 = Color32::from_rgb(0x5C, 0xCB, 0x7F);
-const RED: Color32 = Color32::from_rgb(0xF0, 0x6A, 0x6A);
-const AMBER: Color32 = Color32::from_rgb(0xF0, 0xA0, 0x3C);
+// Obsidian surfaces, warm ivory text, one exalted-gold accent. Surfaces differ by a few
+// points of lightness only; structure comes from spacing, not boxes.
+pub const BG: Color32 = Color32::from_rgb(0x0F, 0x10, 0x13);
+pub const RAISED: Color32 = Color32::from_rgb(0x18, 0x1A, 0x1F);
+/// Inset fill for editable values: darker than the surface it sits on.
+pub const WELL: Color32 = Color32::from_rgb(0x08, 0x09, 0x0B);
+/// Hairline: ~7% white.
+pub const LINE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+const LINE_HI: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
+pub const ACCENT: Color32 = Color32::from_rgb(0xE3, 0xB8, 0x61);
+pub const TEXT: Color32 = Color32::from_rgb(0xE8, 0xE4, 0xDA);
+pub const MUTED: Color32 = Color32::from_rgb(0x8E, 0x8B, 0x83);
+pub const FAINT: Color32 = Color32::from_rgb(0x5C, 0x5A, 0x55);
+const GREEN: Color32 = Color32::from_rgb(0x6C, 0xC0, 0x84);
+const RED: Color32 = Color32::from_rgb(0xE0, 0x6C, 0x66);
+const AMBER: Color32 = Color32::from_rgb(0xE6, 0x9E, 0x48);
+
+const SEMIBOLD: &str = "semibold";
 
 const ICON_BYTES: [(&str, &[u8]); 3] = [
     ("Exalted Orb", include_bytes!("../assets/currency/exalted.png")),
@@ -58,65 +69,101 @@ fn icon_tex(full: &str) -> Option<&'static egui::TextureHandle> {
     ICONS.get()?.iter().find(|(n, _)| *n == full).map(|(_, t)| t)
 }
 
-/// `number` followed by the currency icon (text label when there is no icon). Icon is square, `px` high.
-fn amount(ui: &mut egui::Ui, value: RichText, cur: &str, px: f32, text_size: f32, color: Color32) {
-    let (full, short) = currency(cur);
-    let tex = icon_tex(full);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        ui.label(value);
-        match tex {
-            Some(t) => {
-                ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), vec2(px, px)))).on_hover_text(full);
-            }
-            None => {
-                ui.label(RichText::new(short).size(text_size).color(color));
-            }
-        }
-    });
+fn semi(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
 }
 
-/// Dark theme and type scale; call once at startup.
+fn txt(s: impl Into<String>, size: f32, c: Color32) -> RichText {
+    RichText::new(s).size(size).color(c)
+}
+
+fn bold(s: impl Into<String>, size: f32, c: Color32) -> RichText {
+    RichText::new(s).font(semi(size)).color(c)
+}
+
+fn galley(ui: &egui::Ui, t: RichText) -> Arc<egui::Galley> {
+    WidgetText::from(t).into_galley(ui, Some(TextWrapMode::Extend), f32::INFINITY, TextStyle::Body)
+}
+
+/// `number` followed by the currency icon (short name when there is no icon), as one widget so
+/// it sits correctly in any layout. Icon is square, `px` high.
+fn amount(ui: &mut egui::Ui, value: RichText, cur: &str, px: f32) -> egui::Response {
+    let (full, short) = currency(cur);
+    let tex = icon_tex(full);
+    let g = galley(ui, value);
+    let tail = if tex.is_some() { None } else { Some(galley(ui, txt(short, (px * 0.6).max(11.0), MUTED))) };
+    let gap = 3.0;
+    let tail_w = tail.as_ref().map_or(px, |t| t.size().x);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + gap + tail_w, g.size().y.max(px)), Sense::hover());
+    let p = ui.painter();
+    let y = rect.center().y;
+    let gw = g.size().x;
+    p.galley(pos2(rect.left(), y - g.size().y / 2.0), g, TEXT);
+    let x = rect.left() + gw + gap;
+    match (tex, tail) {
+        (Some(t), _) => {
+            p.image(t.id(), Rect::from_min_size(pos2(x, y - px / 2.0), vec2(px, px)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        (None, Some(t)) => p.galley(pos2(x, y - t.size().y / 2.0), t, MUTED),
+        (None, None) => {}
+    }
+    resp.on_hover_text(full)
+}
+
+/// Fonts, dark theme and type scale; call once at startup.
 pub fn apply_theme(ctx: &egui::Context) {
     ICONS.get_or_init(|| load_icons(ctx));
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("inter".into(), Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf"))));
+    fonts.font_data.insert("inter-semibold".into(), Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-SemiBold.ttf"))));
+    let prop = fonts.families.entry(FontFamily::Proportional).or_default();
+    prop.insert(0, "inter".into());
+    // Same fallbacks (symbols, emoji) as the regular face.
+    let semibold: Vec<String> = std::iter::once("inter-semibold".to_string()).chain(prop.iter().skip(1).cloned()).collect();
+    fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), semibold);
+    ctx.set_fonts(fonts);
+
     ctx.set_theme(egui::Theme::Dark);
     let mut v = egui::Visuals::dark();
-    let r = CornerRadius::same(6);
+    let r = CornerRadius::same(5);
     v.panel_fill = BG;
     v.window_fill = BG;
-    v.extreme_bg_color = BG;
-    v.faint_bg_color = CARD;
+    v.extreme_bg_color = WELL;
+    v.faint_bg_color = RAISED;
     v.window_corner_radius = CornerRadius::same(10);
-    v.window_stroke = Stroke::new(1.0, BORDER);
-    v.selection.bg_fill = ACCENT.gamma_multiply(0.22);
+    v.window_stroke = Stroke::new(1.0, LINE_HI);
+    v.selection.bg_fill = ACCENT.gamma_multiply(0.25);
     v.selection.stroke = Stroke::new(1.0, ACCENT);
+    v.text_cursor.stroke = Stroke::new(1.5, ACCENT);
     v.hyperlink_color = ACCENT;
     let w = &mut v.widgets;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
+    w.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
     w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
-    for (s, fill) in [(&mut w.inactive, CARD_HI), (&mut w.hovered, Color32::from_rgb(0x2C, 0x31, 0x3B)), (&mut w.active, Color32::from_rgb(0x36, 0x3C, 0x48))] {
+    w.noninteractive.corner_radius = r;
+    for (s, fill) in [(&mut w.inactive, RAISED), (&mut w.hovered, Color32::from_rgb(0x22, 0x25, 0x2B)), (&mut w.active, Color32::from_rgb(0x2A, 0x2D, 0x34))] {
         s.bg_fill = fill;
         s.weak_bg_fill = fill;
-        s.bg_stroke = Stroke::new(1.0, BORDER);
+        s.bg_stroke = Stroke::NONE;
         s.fg_stroke = Stroke::new(1.0, TEXT);
         s.corner_radius = r;
+        s.expansion = 0.0;
     }
-    w.noninteractive.corner_radius = r;
+    w.hovered.bg_stroke = Stroke::new(1.0, LINE_HI);
     w.open.corner_radius = r;
-    w.hovered.bg_stroke = Stroke::new(1.0, ACCENT.gamma_multiply(0.6));
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
-        s.spacing.item_spacing = vec2(8.0, 8.0);
-        s.spacing.button_padding = vec2(10.0, 5.0);
-        s.spacing.interact_size.y = 24.0;
+        s.spacing.item_spacing = vec2(6.0, 6.0);
+        s.spacing.button_padding = vec2(8.0, 3.0);
+        s.spacing.interact_size.y = 22.0;
         s.spacing.window_margin = Margin::same(12);
         s.spacing.scroll.floating = true;
+        s.interaction.selectable_labels = false;
         for (t, size) in [
             (TextStyle::Heading, 17.0),
-            (TextStyle::Body, 13.5),
-            (TextStyle::Button, 13.5),
+            (TextStyle::Body, 13.0),
+            (TextStyle::Button, 13.0),
             (TextStyle::Small, 11.0),
-            (TextStyle::Monospace, 12.0),
+            (TextStyle::Monospace, 11.5),
         ] {
             if let Some(f) = s.text_styles.get_mut(&t) {
                 f.size = size;
@@ -164,7 +211,7 @@ pub struct StatFilter {
     /// How the trade query should match this mod; one of `options`.
     pub match_as: MatchAs,
     pub options: Vec<MatchAs>,
-    /// Tier and roll ranges, shown on hover.
+    /// Tier and roll ranges, e.g. "T1 · range 26–39".
     pub info: String,
     pub min: String,
     pub max: String,
@@ -172,8 +219,10 @@ pub struct StatFilter {
     show_max: bool,
     /// The roll can vary between copies (always true for rares; for uniques see `PanelState::new`).
     pub scalable: bool,
-    /// Muted caption under the row, e.g. "range 26–39 · 92% roll".
+    /// Muted caption under the row, e.g. "T1 · 26–39 · 92%".
     caption: String,
+    /// Where the roll sits in its range, 0..=1, when the range is known.
+    quality: Option<f32>,
 }
 
 pub struct PanelState {
@@ -213,16 +262,14 @@ impl PanelState {
                         Some(_) => true,
                         None => false,
                     };
-                    let mut caption = String::new();
+                    let quality = s
+                        .roll
+                        .as_ref()
+                        .filter(|r| scalable && r.max != r.min && r.option.is_none())
+                        .map(|r| ((r.value - r.min) / (r.max - r.min)).clamp(0.0, 1.0) as f32);
                     let (min, has_roll) = match &s.roll {
                         // Uniques: the roll itself is the point.
-                        Some(r) if unique => {
-                            if scalable && r.min != r.max {
-                                let q = ((r.value - r.min) / (r.max - r.min)).clamp(0.0, 1.0) * 100.0;
-                                caption = format!("range {} \u{b7} {q:.0}% roll", roll_ranges(&s.text));
-                            }
-                            (if scalable { fmt(r.value, r.dp) } else { String::new() }, scalable)
-                        }
+                        Some(r) if unique => (if scalable { fmt(r.value, r.dp) } else { String::new() }, scalable),
                         // Default min is 90% of the roll (110% for negative values).
                         Some(r) => (fmt(r.value * if r.value >= 0.0 { 0.9 } else { 1.1 }, r.dp), true),
                         None => (String::new(), false),
@@ -235,18 +282,25 @@ impl PanelState {
                             options.push(MatchAs::Any);
                         }
                     }
+                    let ranges = roll_ranges(&s.text);
                     let mut info = Vec::new();
+                    let mut caption = Vec::new();
                     if let Some(t) = m.tier {
                         info.push(format!("T{t}"));
+                        caption.push(format!("T{t}"));
                     }
-                    let ranges = roll_ranges(&s.text);
                     if !ranges.is_empty() {
                         info.push(format!("range {ranges}"));
+                        caption.push(ranges);
+                    }
+                    if let Some(q) = quality {
+                        caption.push(format!("{:.0}%", q * 100.0));
                     }
                     filters.push(StatFilter {
                         enabled: m.kind.is_explicit_like() && (it.rarity != Rarity::Unique || scalable),
                         scalable,
-                        caption,
+                        caption: caption.join(" \u{b7} "),
+                        quality,
                         text: strip_ranges(&s.text.replace('\n', " / ")),
                         kind: m.kind,
                         match_as: MatchAs::Kind(m.kind),
@@ -358,394 +412,534 @@ fn num(v: f64) -> String {
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
 }
 
-fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
-    egui::Frame::new()
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(10)
-        .inner_margin(Margin::same(14))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui)
-        })
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
-fn pill(ui: &mut egui::Ui, text: &str, color: Color32) {
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.16))
-        .stroke(Stroke::new(1.0, color.gamma_multiply(0.55)))
-        .corner_radius(9)
-        .inner_margin(Margin::symmetric(8, 2))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).size(11.0).strong().color(color));
-        });
-}
-
-fn notice(ui: &mut egui::Ui, color: Color32, add: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.12))
-        .stroke(Stroke::new(1.0, color.gamma_multiply(0.5)))
-        .corner_radius(8)
-        .inner_margin(Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
-}
-
-fn header(ui: &mut egui::Ui, it: &ParsedItem) {
-    let color = rarity_color(it.rarity);
-    let r = card(ui, |ui| {
-        ui.add_space(0.0);
+/// One tinted line for search status and errors.
+fn status(ui: &mut egui::Ui, color: Color32, text: &str) {
+    egui::Frame::new().fill(color.gamma_multiply(0.09)).corner_radius(6).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                ui.label(RichText::new(&it.name).size(17.0).strong().color(color));
-                if let Some(b) = &it.base_line {
-                    ui.label(RichText::new(b).color(MUTED));
-                }
-                let has_badge = it.item_level.is_some() || it.corrupted || it.unidentified || it.mirrored;
-                if has_badge {
-                    ui.add_space(2.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                        if let Some(l) = it.item_level {
-                            pill(ui, &format!("iLvl {l}"), MUTED);
-                        }
-                        if it.corrupted {
-                            pill(ui, "Corrupted", RED);
-                        }
-                        if it.unidentified {
-                            pill(ui, "Unidentified", AMBER);
-                        }
-                        if it.mirrored {
-                            pill(ui, "Mirrored", Color32::from_rgb(120, 200, 230));
-                        }
+            let (r, _) = ui.allocate_exact_size(vec2(6.0, 6.0), Sense::hover());
+            ui.painter().circle_filled(r.center(), 3.0, color);
+            ui.add(egui::Label::new(txt(text, 12.5, color)).wrap());
+        });
+    });
+}
+
+/// A line that fades out at both ends, like the rule under an in-game tooltip header.
+fn glow_rule(ui: &egui::Ui, left: f32, right: f32, y: f32, color: Color32) {
+    let mut m = egui::Mesh::default();
+    let mid = (left + right) / 2.0;
+    for (i, x) in [left, mid, right].into_iter().enumerate() {
+        let c = if i == 1 { color } else { Color32::TRANSPARENT };
+        m.colored_vertex(pos2(x, y), c);
+        m.colored_vertex(pos2(x, y + 1.5), c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(1, 2, 3);
+    m.add_triangle(2, 3, 4);
+    m.add_triangle(3, 4, 5);
+    ui.painter().add(Shape::mesh(m));
+}
+
+/// Item identity and, for priced items, what it is worth: one block, read in one glance.
+fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search: &Search) {
+    let color = rarity_color(it.rarity);
+    let priced = matches!(it.rarity, Rarity::Currency | Rarity::Unique | Rarity::Gem);
+    let entry = snap.and_then(|s| find_price(s, it));
+    let plate = RAISED.lerp_to_gamma(color, 0.035);
+    let r = egui::Frame::new().fill(plate).corner_radius(8).inner_margin(Margin { left: 14, right: 14, top: 13, bottom: 12 }).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                if priced {
+                    price_block(ui, it, snap, entry);
+                    ui.add_space(10.0);
+                } else if let Some((first, mid)) = spread(search) {
+                    // No reference price for rares: the trade result is the price.
+                    ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        amount(ui, bold(num(mid), 26.0, ACCENT), "ex", 24.0).on_hover_text("Median of the cheapest listings");
+                        amount(ui, txt(format!("from {}", num(first)), 12.0, MUTED), "ex", 15.0);
                     });
+                    ui.add_space(10.0);
                 }
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.add(egui::Label::new(bold(&it.name, 17.0, color)).wrap());
+                    subline(ui, it);
+                });
             });
         });
+        if let (Some(s), Some(e)) = (snap, entry) {
+            ui.add_space(6.0);
+            market(ui, s, e);
+        }
     });
     let rc = r.response.rect;
-    let bar = egui::Rect::from_min_max(rc.left_top() + vec2(0.0, 10.0), egui::pos2(rc.left() + 4.0, rc.bottom() - 10.0));
-    ui.painter().rect_filled(bar, 2, color);
+    glow_rule(ui, rc.left() + 8.0, rc.right() - 8.0, rc.top(), color.gamma_multiply(0.9));
 }
 
-fn trend(ui: &mut egui::Ui, spark: &[Option<f64>]) {
-    let days: Vec<f64> = spark.iter().map(|v| v.unwrap_or(0.0)).collect();
-    if days.is_empty() {
+/// "Crystal Focus · iLvl 81 · Corrupted", with flags in their own colors.
+fn subline(ui: &mut egui::Ui, it: &ParsedItem) {
+    let mut parts: Vec<(String, Color32)> = Vec::new();
+    if let Some(b) = &it.base_line {
+        parts.push((b.clone(), MUTED));
+    }
+    if let Some(l) = it.item_level {
+        parts.push((format!("iLvl {l}"), MUTED));
+    }
+    if let Some(s) = it.stack_size {
+        parts.push((format!("Stack {} / {}", s.value, s.max), MUTED));
+    }
+    if it.corrupted {
+        parts.push(("Corrupted".into(), RED));
+    }
+    if it.unidentified {
+        parts.push(("Unidentified".into(), AMBER));
+    }
+    if it.mirrored {
+        parts.push(("Mirrored".into(), Color32::from_rgb(120, 200, 230)));
+    }
+    if parts.is_empty() {
         return;
     }
-    let total: f64 = days.iter().sum();
-    let up = total >= 0.0;
-    let color = if up { GREEN } else { RED };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        ui.label(RichText::new("7 days").size(11.0).color(MUTED));
-        let (rect, _) = ui.allocate_exact_size(vec2(days.len() as f32 * 8.0, 22.0), egui::Sense::hover());
-        let max = days.iter().fold(0.1_f64, |m, v| m.max(v.abs()));
-        let mid = rect.center().y;
-        for (i, v) in days.iter().enumerate() {
-            let h = ((v.abs() / max) as f32 * 10.0).max(1.5);
-            let x = rect.left() + i as f32 * 8.0;
-            let (top, bot) = if *v >= 0.0 { (mid - h, mid) } else { (mid, mid + h) };
-            let c = if *v >= 0.0 { GREEN } else { RED };
-            ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(x, top), egui::pos2(x + 5.0, bot)), 1, c);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (i, (t, c)) in parts.into_iter().enumerate() {
+            if i > 0 {
+                ui.label(txt("  \u{b7}  ", 12.0, FAINT));
+            }
+            ui.label(txt(t, 12.0, c));
         }
-        ui.label(RichText::new(format!("{} {total:+.1}%", if up { "up" } else { "down" })).strong().color(color));
     });
 }
 
-fn empty_state(ui: &mut egui::Ui, title: &str, sub: &str) {
-    card(ui, |ui| {
-        ui.vertical_centered(|ui| {
-            ui.add_space(6.0);
-            ui.label(RichText::new(title).size(15.0).strong().color(TEXT));
-            ui.label(RichText::new(sub).color(MUTED));
-            ui.add_space(6.0);
-        });
-    });
-}
-
-fn price_card(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>) {
-    let Some(snap) = snap else {
-        return empty_state(ui, "Prices not loaded", "Price data will appear here once it has been fetched.");
-    };
-    let Some(e) = find_price(snap, it) else {
-        return empty_state(ui, "No price found", &format!("{} has no listing in {}.", it.name, snap.source));
-    };
-    let ex_rate = snap.divine_in_exalted;
-    let exalted = e.value_exalted.or(ex_rate.map(|r| e.value_divine * r));
-    let stack = it.stack_size.filter(|s| s.value > 1);
-    card(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        ui.label(RichText::new("WORTH").size(11.0).strong().color(MUTED));
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            match exalted {
-                Some(x) => {
-                    amount(ui, RichText::new(num(x)).size(28.0).strong().color(ACCENT), "ex", 30.0, 20.0, ACCENT);
-                    ui.label(RichText::new("=").size(15.0).color(MUTED));
-                    amount(ui, RichText::new(num(e.value_divine)).size(15.0).color(MUTED), "div", 20.0, 15.0, MUTED);
-                }
-                None => {
-                    amount(ui, RichText::new(num(e.value_divine)).size(28.0).strong().color(ACCENT), "div", 30.0, 20.0, ACCENT);
+fn price_block(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, entry: Option<&PriceEntry>) {
+    ui.with_layout(Layout::top_down(Align::Max), |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let Some(e) = entry else {
+            ui.label(bold("\u{2014}", 22.0, FAINT));
+            ui.label(txt(if snap.is_some() { "no price" } else { "prices not loaded" }, 11.0, FAINT));
+            return;
+        };
+        let exalted = e.value_exalted.or(snap.and_then(|s| s.divine_in_exalted).map(|r| e.value_divine * r));
+        match exalted {
+            Some(x) => {
+                amount(ui, bold(num(x), 26.0, ACCENT), "ex", 24.0);
+                if currency(&it.name).0 != "Divine Orb" {
+                    amount(ui, txt(num(e.value_divine), 12.0, MUTED), "div", 15.0);
                 }
             }
-        });
-        if let Some(s) = stack {
-            let n = s.value as f64;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(RichText::new(format!("Stack of {}:", s.value)).size(14.0).color(MUTED));
-                amount(ui, RichText::new(num(e.value_divine * n)).size(14.0).strong().color(TEXT), "div", 18.0, 14.0, TEXT);
-                if let Some(x) = exalted {
-                    ui.label(RichText::new("\u{b7}").color(MUTED));
-                    amount(ui, RichText::new(num(x * n)).size(14.0).strong().color(TEXT), "ex", 18.0, 14.0, TEXT);
-                }
-            });
+            None => {
+                amount(ui, bold(num(e.value_divine), 26.0, ACCENT), "div", 24.0);
+            }
         }
-        ui.add_space(2.0);
-        trend(ui, &e.sparkline);
-        let mut meta = Vec::new();
-        if let Some(v) = e.volume {
-            meta.push(format!("volume {v:.0} div"));
-        }
-        if let Some(n) = e.listings {
-            meta.push(format!("{n} listings"));
-        }
-        if !meta.is_empty() {
-            ui.label(RichText::new(meta.join("  ·  ")).size(11.0).color(MUTED));
-        }
-        ui.separator();
-        let age = now().saturating_sub(snap.fetched_at);
-        let txt = format!("{} · updated {} ago", snap.source, ago(age));
-        if age > STALE_SECS {
-            ui.label(RichText::new(format!("STALE · {txt} · prices may be out of date")).size(11.0).color(AMBER));
-        } else {
-            ui.label(RichText::new(txt).size(11.0).color(MUTED));
+        if let Some(n) = it.stack_size.filter(|s| s.value > 1).map(|s| s.value as f64) {
+            let (v, cur) = exalted.map_or((e.value_divine * n, "div"), |x| (x * n, "ex"));
+            amount(ui, txt(format!("stack {}", num(v)), 12.0, MUTED), cur, 15.0);
         }
     });
 }
 
-fn num_field(ui: &mut egui::Ui, s: &mut String, hint: &str, enabled: bool) {
-    ui.add_enabled(
-        enabled,
-        egui::TextEdit::singleline(s).hint_text(RichText::new(hint).color(MUTED)).desired_width(50.0).align(Align2::RIGHT_CENTER),
+/// 7-day change bars, change %, depth, source and freshness on one quiet line.
+fn market(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let days: Vec<f64> = e.sparkline.iter().map(|v| v.unwrap_or(0.0)).collect();
+        if !days.is_empty() {
+            let total: f64 = days.iter().sum();
+            let (rect, _) = ui.allocate_exact_size(vec2(days.len() as f32 * 5.0 - 2.0, 18.0), Sense::hover());
+            let max = days.iter().fold(0.1_f64, |m, v| m.max(v.abs()));
+            let mid = rect.center().y;
+            ui.painter().hline(rect.x_range(), mid, Stroke::new(1.0, LINE));
+            for (i, v) in days.iter().enumerate() {
+                let h = ((v.abs() / max) as f32 * 8.0).max(1.0);
+                let x = rect.left() + i as f32 * 5.0;
+                let (top, bot) = if *v >= 0.0 { (mid - h, mid) } else { (mid, mid + h) };
+                ui.painter().rect_filled(Rect::from_min_max(pos2(x, top), pos2(x + 3.0, bot)), 1, if *v >= 0.0 { GREEN } else { RED });
+            }
+            ui.label(bold(format!("{total:+.1}%"), 11.5, if total >= 0.0 { GREEN } else { RED }));
+            ui.label(txt("7d", 11.0, FAINT));
+        }
+        let depth = match (e.listings, e.volume) {
+            (Some(n), _) => Some(format!("{n} listed")),
+            (None, Some(v)) => Some(format!("vol {v:.0}")),
+            _ => None,
+        };
+        if let Some(d) = depth {
+            ui.label(txt("\u{b7}", 11.0, FAINT));
+            ui.label(txt(d, 11.0, MUTED));
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let age = now().saturating_sub(snap.fetched_at);
+            let source = snap.source.split(" (").next().unwrap_or(&snap.source);
+            if age > STALE_SECS {
+                ui.label(txt(format!("{} old", ago(age)), 11.0, AMBER))
+                    .on_hover_text(format!("{} prices are stale and may be out of date", snap.source));
+                let (r, _) = ui.allocate_exact_size(vec2(5.0, 5.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 2.5, AMBER);
+            } else {
+                ui.label(txt(format!("{source} \u{b7} {}", ago(age)), 11.0, FAINT)).on_hover_text(&snap.source);
+            }
+        });
+    });
+}
+
+/// Inline editable number: an inset chip that only shows an edge on hover or focus.
+fn value_chip(ui: &mut egui::Ui, s: &mut String, id: Id, hint: &str, on: f32) -> egui::Response {
+    let focused = ui.memory(|m| m.has_focus(id));
+    let hovered = ui.ctx().read_response(id).is_some_and(|r| r.hovered());
+    let stroke = if focused {
+        ACCENT.gamma_multiply(0.7)
+    } else if hovered {
+        LINE_HI
+    } else {
+        Color32::TRANSPARENT
+    };
+    let frame = egui::Frame::new()
+        .fill(WELL.gamma_multiply(0.55 + 0.45 * on.max(focused as u8 as f32)))
+        .stroke(Stroke::new(1.0, stroke))
+        .corner_radius(4)
+        .inner_margin(Margin::symmetric(6, 2));
+    ui.add(
+        egui::TextEdit::singleline(s)
+            .id(id)
+            .frame(frame)
+            .font(semi(13.0))
+            .text_color(FAINT.lerp_to_gamma(TEXT, on))
+            .hint_text(txt(hint, 12.0, FAINT))
+            .desired_width(34.0)
+            .align(Align2::RIGHT_CENTER),
+    )
+    .on_hover_cursor(egui::CursorIcon::Text)
+}
+
+/// Small uppercase tag; clickable when `cycle` (cycles how the mod is matched).
+fn tag(ui: &mut egui::Ui, text: &str, color: Color32, dim: f32, cycle: bool) -> egui::Response {
+    let c = color.gamma_multiply(0.45 + 0.55 * dim);
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = vec2(5.0, 1.0);
+        let b = egui::Button::new(bold(text.to_uppercase(), 9.5, c))
+            .fill(c.gamma_multiply(0.14))
+            .stroke(Stroke::NONE)
+            .corner_radius(3)
+            .min_size(vec2(0.0, 17.0))
+            .sense(if cycle { Sense::click() } else { Sense::hover() });
+        let r = ui.add(b);
+        if cycle { r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click to change how this mod is matched") } else { r }
+    })
+    .inner
+}
+
+fn match_label(m: MatchAs) -> (&'static str, Color32) {
+    match m {
+        MatchAs::Any => ("any", ACCENT),
+        MatchAs::Kind(ModKind::Explicit) => ("explicit", MUTED),
+        MatchAs::Kind(k) => kind_tag(k).unwrap_or(("explicit", MUTED)),
+    }
+}
+
+/// Hover fade for a row whose rect is remembered from the previous frame.
+fn row_hover(ui: &egui::Ui, id: Id) -> f32 {
+    let prev: Option<Rect> = ui.ctx().data(|d| d.get_temp(id));
+    let hov = prev.is_some_and(|r| ui.rect_contains_pointer(r));
+    ui.ctx().animate_bool_with_time(id.with("hover"), hov, 0.1)
+}
+
+/// One mod. The whole row toggles it; the value chip edits the minimum.
+fn mod_row(ui: &mut egui::Ui, f: &mut StatFilter, id: Id) {
+    let ctx = ui.ctx().clone();
+    let on = ctx.animate_bool_with_time(id.with("on"), f.enabled, 0.12);
+    let hov = row_hover(ui, id);
+    let bg = ui.painter().add(Shape::Noop);
+    let resp = ui
+        .scope_builder(UiBuilder::new().id_salt(id).sense(Sense::click()), |ui| {
+            egui::Frame::new().inner_margin(Margin { left: 12, right: 6, top: 4, bottom: 4 }).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if f.has_roll {
+                            values(ui, f, id, on, hov);
+                        }
+                        if f.options.len() > 1 || f.kind != ModKind::Explicit {
+                            let (t, c) = match_label(f.match_as);
+                            if tag(ui, t, c, on, f.options.len() > 1).clicked() {
+                                let i = f.options.iter().position(|o| *o == f.match_as).unwrap_or(0);
+                                f.match_as = f.options[(i + 1) % f.options.len()];
+                            }
+                            ui.add_space(2.0);
+                        }
+                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.add(egui::Label::new(txt(&f.text, 13.0, FAINT.lerp_to_gamma(TEXT, on))).wrap().selectable(false));
+                            if !f.caption.is_empty() {
+                                caption(ui, f, on);
+                            }
+                        });
+                    });
+                });
+            });
+        })
+        .response
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.clicked() {
+        f.enabled = !f.enabled;
+    }
+    let rect = resp.rect;
+    ctx.data_mut(|d| d.insert_temp(id, rect));
+    let bar = Rect::from_min_max(pos2(rect.left() + 3.0, rect.top() + 7.0), pos2(rect.left() + 5.0, rect.bottom() - 7.0));
+    ui.painter().set(
+        bg,
+        Shape::Vec(vec![
+            Shape::rect_filled(rect, 6, Color32::from_white_alpha((hov * 9.0) as u8)),
+            Shape::rect_filled(bar, 1, ACCENT.gamma_multiply(0.6 * on)),
+        ]),
     );
 }
 
-fn chip(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
-    ui.add(
-        egui::Button::new(RichText::new(text).size(11.0).strong().color(color))
-            .fill(color.gamma_multiply(0.14))
-            .stroke(Stroke::new(1.0, color.gamma_multiply(0.5)))
-            .corner_radius(9)
-            .min_size(vec2(0.0, 20.0)),
-    )
-}
-
-fn match_label(m: MatchAs) -> (String, Color32) {
-    match m {
-        MatchAs::Any => ("ANY".into(), ACCENT),
-        MatchAs::Kind(ModKind::Explicit) => ("EXPLICIT".into(), TEXT),
-        MatchAs::Kind(k) => kind_tag(k).map_or(("EXPLICIT".into(), TEXT), |(t, c)| (t.to_uppercase(), c)),
+fn values(ui: &mut egui::Ui, f: &mut StatFilter, id: Id, on: f32, hov: f32) {
+    let min_id = id.with("min");
+    if f.show_max || !f.max.is_empty() {
+        f.show_max = true;
+        let r = value_chip(ui, &mut f.max, id.with("max"), "max", on);
+        if r.gained_focus() || r.changed() {
+            f.enabled = true;
+        }
+        ui.label(txt("\u{2013}", 12.0, FAINT));
+    }
+    let r = value_chip(ui, &mut f.min, min_id, "min", on);
+    if r.gained_focus() || r.changed() {
+        f.enabled = true;
+    }
+    if !f.show_max {
+        ui.label(txt("\u{2265}", 12.0, FAINT.lerp_to_gamma(MUTED, on)));
+        // "max" is there when needed: it fades in while the row is hovered.
+        let ghost = egui::Button::new(txt("max", 10.5, FAINT.gamma_multiply(hov))).frame(false).sense(if hov > 0.5 { Sense::click() } else { Sense::hover() });
+        if ui.add(ghost).on_hover_text("Add a maximum").clicked() {
+            f.show_max = true;
+            f.enabled = true;
+            ui.memory_mut(|m| m.request_focus(id.with("max")));
+        }
     }
 }
 
-fn stat_row(ui: &mut egui::Ui, f: &mut StatFilter) {
-    let row = ui.horizontal(|ui| {
+/// Tier · range · roll %, with a tiny bar showing where the roll sits in its range.
+fn caption(ui: &mut egui::Ui, f: &StatFilter, on: f32) {
+    ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        ui.checkbox(&mut f.enabled, "");
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if f.has_roll {
-                if f.show_max || !f.max.is_empty() {
-                    f.show_max = true;
-                    num_field(ui, &mut f.max, "max", f.enabled);
-                } else if ui.add_enabled(f.enabled, egui::Button::new(RichText::new("max").size(11.0).color(MUTED)).small().frame(false)).clicked() {
-                    f.show_max = true;
-                }
-                num_field(ui, &mut f.min, "min", f.enabled);
-            }
-            if f.options.len() > 1 || f.kind != ModKind::Explicit {
-                let (t, c) = match_label(f.match_as);
-                let r = chip(ui, &t, c).on_hover_text("Click to change how this mod is matched");
-                if r.clicked() {
-                    let i = f.options.iter().position(|o| *o == f.match_as).unwrap_or(0);
-                    f.match_as = f.options[(i + 1) % f.options.len()];
-                }
-            }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let c = if f.enabled { TEXT } else { MUTED };
-                if f.caption.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(&f.text).color(c)).wrap());
-                } else {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.add(egui::Label::new(RichText::new(&f.text).color(c)).wrap());
-                        ui.label(RichText::new(&f.caption).size(11.0).color(MUTED));
-                    });
-                }
-            });
-        });
+        if let Some(q) = f.quality {
+            let (r, _) = ui.allocate_exact_size(vec2(28.0, 10.0), Sense::hover());
+            let track = Rect::from_center_size(r.center(), vec2(r.width(), 3.0));
+            let p = ui.painter();
+            p.rect_filled(track, 2, LINE_HI);
+            let fill = if q >= 0.85 { ACCENT } else { MUTED };
+            p.rect_filled(Rect::from_min_size(track.min, vec2((track.width() * q).max(2.0), 3.0)), 2, fill.gamma_multiply(0.4 + 0.6 * on));
+        }
+        let r = ui.label(txt(&f.caption, 11.0, FAINT));
+        if !f.info.is_empty() {
+            r.on_hover_text(&f.info);
+        }
     });
-    if !f.info.is_empty() {
-        row.response.on_hover_text(&f.info);
-    }
 }
 
-/// Returns true when the Search button was clicked.
-fn filters_card(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) -> bool {
-    let mut clicked = false;
-    card(ui, |ui| {
-        ui.label(RichText::new(if unique { "Search by rolls" } else { "Filters" }).size(15.0).strong().color(TEXT));
-        if st.filters.is_empty() {
-            ui.label(RichText::new("No modifiers recognised.").color(MUTED));
-        }
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let fixed = if unique { st.filters.iter().filter(|f| !f.scalable).count() } else { 0 };
-        if unique && fixed == st.filters.len() && fixed > 0 {
-            ui.label(RichText::new("No variable rolls on this item.").color(MUTED));
-        }
-        for f in st.filters.iter_mut().filter(|f| !unique || f.scalable) {
-            stat_row(ui, f);
-        }
-        if fixed > 0 {
-            egui::CollapsingHeader::new(RichText::new(format!("{fixed} fixed mod{}", if fixed == 1 { "" } else { "s" })).size(12.0).color(MUTED))
-                .id_salt("fixed")
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    for f in st.filters.iter_mut().filter(|f| !f.scalable) {
-                        stat_row(ui, f);
+/// A quiet text toggle with a disclosure caret, for secondary groups.
+fn disclosure(ui: &mut egui::Ui, id: Id, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let mut cs = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let open = cs.openness(ui.ctx());
+    let b = egui::Button::new(txt(format!("     {label}"), 11.5, MUTED)).frame(false);
+    let r = ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Caret rotates from right-pointing to down-pointing as the group opens.
+    let c = pos2(r.rect.left() + 9.0, r.rect.center().y);
+    let rot = egui::emath::Rot2::from_angle(open * std::f32::consts::FRAC_PI_2);
+    let pts = [vec2(-1.5, -3.5), vec2(2.0, 0.0), vec2(-1.5, 3.5)].map(|v| c + rot * v);
+    ui.painter().add(Shape::line(pts.to_vec(), Stroke::new(1.3, if r.hovered() { TEXT } else { MUTED })));
+    if r.clicked() {
+        cs.toggle(ui);
+    }
+    cs.show_body_unindented(ui, add);
+}
+
+/// Mods, item-level / corruption filters and the search action. Returns true on Search.
+fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) -> bool {
+    let base = ui.make_persistent_id("mods");
+    ui.spacing_mut().item_spacing.y = 0.0;
+    if st.filters.is_empty() {
+        ui.add_space(4.0);
+        ui.label(txt("No modifiers recognised.", 12.5, MUTED));
+    }
+    let fixed = if unique { st.filters.iter().filter(|f| !f.scalable).count() } else { 0 };
+    if unique && fixed == st.filters.len() && fixed > 0 {
+        ui.add_space(4.0);
+        ui.label(txt("No variable rolls on this item.", 12.5, MUTED));
+    }
+    for (i, f) in st.filters.iter_mut().enumerate().filter(|(_, f)| !unique || f.scalable) {
+        mod_row(ui, f, base.with(i));
+    }
+    ui.spacing_mut().item_spacing.y = 6.0;
+    if fixed > 0 {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                disclosure(ui, base.with("fixed"), &format!("{fixed} fixed mod{}", plural(fixed)), |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (i, f) in st.filters.iter_mut().enumerate().filter(|(_, f)| !f.scalable) {
+                        mod_row(ui, f, base.with(i));
                     }
                 });
-        }
-        ui.add_space(4.0);
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if !unique {
-                ui.checkbox(&mut st.ilvl_on, "Item level \u{2265}");
-                num_field(ui, &mut st.ilvl_min, "", st.ilvl_on);
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (t, c, next) = match st.corrupted {
-                    Tri::Any => ("Corrupted: any", MUTED, Tri::Yes),
-                    Tri::Yes => ("Corrupted", RED, Tri::No),
-                    Tri::No => ("Not corrupted", GREEN, Tri::Any),
-                };
-                if chip(ui, t, c).on_hover_text("Click to cycle: any / corrupted / not corrupted").clicked() {
-                    st.corrupted = next;
-                }
             });
         });
-        ui.add_space(4.0);
-        let busy = matches!(st.search, Search::Searching);
-        let btn = egui::Button::new(RichText::new(if unique { "Search trade" } else { "Search" }).size(15.0).strong().color(BG))
-            .fill(ACCENT)
-            .corner_radius(8)
-            .min_size(vec2(ui.available_width(), 36.0));
-        clicked = ui
-            .with_layout(Layout::top_down_justified(Align::Center), |ui| ui.add_enabled(searchable && !busy, btn).clicked())
-            .inner;
-        if !unknown_hint_free(st) {
-            unknown_lines(ui, st);
+    }
+    unknown_lines(ui, st);
+    ui.add_space(6.0);
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if !unique {
+            let c = if st.ilvl_on { TEXT } else { FAINT };
+            let b = egui::Button::new(txt("iLvl", 12.0, c)).frame(false);
+            if ui.add(b).on_hover_text("Filter by item level").clicked() {
+                st.ilvl_on = !st.ilvl_on;
+            }
+            ui.label(txt("\u{2265}", 12.0, FAINT));
+            let on = ui.ctx().animate_bool_with_time(base.with("ilvl_on"), st.ilvl_on, 0.12);
+            let r = value_chip(ui, &mut st.ilvl_min, base.with("ilvl"), "", on);
+            if r.gained_focus() || r.changed() {
+                st.ilvl_on = true;
+            }
+            ui.add_space(6.0);
         }
+        let (t, c, next) = match st.corrupted {
+            Tri::Any => ("any corruption", FAINT, Tri::Yes),
+            Tri::Yes => ("corrupted", RED, Tri::No),
+            Tri::No => ("not corrupted", GREEN, Tri::Any),
+        };
+        let b = egui::Button::new(txt(t, 12.0, c)).fill(if st.corrupted == Tri::Any { Color32::TRANSPARENT } else { c.gamma_multiply(0.12) }).corner_radius(4);
+        if ui.add(b).on_hover_text("Click to cycle: any / corrupted / not corrupted").clicked() {
+            st.corrupted = next;
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let busy = matches!(st.search, Search::Searching);
+            let n = st.filters.iter().filter(|f| f.enabled).count();
+            let id = ui.next_auto_id();
+            let hovered = ui.ctx().read_response(id).is_some_and(|r| r.hovered());
+            let fill = if hovered { ACCENT.lerp_to_gamma(Color32::WHITE, 0.12) } else { ACCENT };
+            let label = if busy { "Searching\u{2026}".to_string() } else { format!("Search \u{b7} {n}") };
+            let b = egui::Button::new(bold(label, 13.0, BG)).fill(fill).corner_radius(6).min_size(vec2(104.0, 28.0));
+            clicked = ui
+                .add_enabled(searchable && !busy, b)
+                .on_hover_text(format!("Search trade with {n} mod{}", plural(n)))
+                .clicked();
+        });
     });
     clicked
-}
-
-fn unknown_hint_free(st: &PanelState) -> bool {
-    st.item.as_ref().map_or(true, |it| it.unknown.is_empty())
 }
 
 fn unknown_lines(ui: &mut egui::Ui, st: &PanelState) {
     let Ok(it) = &st.item else { return };
     let n = it.unknown.len();
-    egui::CollapsingHeader::new(RichText::new(format!("{n} unrecognized line{}", if n == 1 { "" } else { "s" })).size(12.0).color(MUTED))
-        .id_salt("unknown")
-        .show(ui, |ui| {
-            for u in &it.unknown {
-                ui.label(RichText::new(&u.text).size(12.0).color(MUTED));
-            }
+    if n == 0 {
+        return;
+    }
+    let id = ui.make_persistent_id("unknown");
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            disclosure(ui, id, &format!("{n} unrecognized line{}", plural(n)), |ui| {
+                for u in &it.unknown {
+                    ui.label(txt(&u.text, 11.5, FAINT));
+                }
+            });
         });
+    });
 }
 
-fn results(ui: &mut egui::Ui, search: &Search) {
+/// Cheapest and median listing value, in exalted.
+fn spread(search: &Search) -> Option<(f64, f64)> {
+    let Search::Done { rows, .. } = search else { return None };
+    let mut vals: Vec<f64> = rows.iter().map(|r| r.value_exalted).collect();
+    vals.sort_by(f64::total_cmp);
+    Some((*vals.first()?, vals[vals.len() / 2]))
+}
+
+fn results(ui: &mut egui::Ui, search: &Search, summary: bool) {
     match search {
         Search::Idle => {}
         Search::Searching => {
-            card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(RichText::new("Searching trade listings…").color(MUTED));
-                });
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.add(egui::Spinner::new().size(12.0).color(MUTED));
+                ui.label(txt("Searching trade\u{2026}", 12.5, MUTED));
             });
         }
-        Search::RateLimited(n) => notice(ui, AMBER, |ui| {
-            ui.label(RichText::new(format!("Rate limited \u{2014} retry in {n}s")).color(AMBER).strong());
-        }),
-        Search::Failed(e) => notice(ui, RED, |ui| {
-            ui.label(RichText::new(e).color(RED));
-        }),
+        Search::RateLimited(n) => status(ui, AMBER, &format!("Rate limited \u{2014} retry in {n}s")),
+        Search::Failed(e) => status(ui, RED, e),
         Search::Done { total, rows } => {
-            card(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            let mut vals: Vec<f64> = rows.iter().map(|r| r.value_exalted).collect();
-            vals.sort_by(f64::total_cmp);
-            if let (Some(first), Some(mid)) = (vals.first(), vals.get(vals.len() / 2)) {
-                ui.label(RichText::new(format!("{total} listed")).size(15.0).strong().color(TEXT));
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.label(RichText::new("cheapest").color(MUTED));
-                    amount(ui, RichText::new(num(*first)).color(TEXT).strong(), "ex", 16.0, 13.5, TEXT);
-                    ui.label(RichText::new(format!("\u{b7} median of first {}:", rows.len())).color(MUTED));
-                    amount(ui, RichText::new(num(*mid)).color(TEXT).strong(), "ex", 16.0, 13.5, TEXT);
-                });
-            } else {
-                ui.label(RichText::new("No listings found").size(15.0).strong().color(TEXT));
-            }
-            ui.add_space(4.0);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (i, r) in rows.iter().enumerate() {
-                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), egui::Sense::hover());
-                resp.clone().on_hover_text(format!("Item level {}", r.item_level));
-                let bg = if resp.hovered() {
-                    Some(CARD_HI.gamma_multiply(1.4))
-                } else if i % 2 == 1 {
-                    Some(CARD_HI.gamma_multiply(0.6))
+            ui.add_space(2.0);
+            let r = ui.available_rect_before_wrap();
+            ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, LINE));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                if let Some((first, mid)) = spread(search) {
+                    ui.label(bold(format!("{total} listed"), 13.0, TEXT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if !summary {
+                            ui.add_space(6.0);
+                            ui.label(txt("cheapest first", 11.5, FAINT));
+                            return;
+                        }
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.add_space(6.0);
+                        amount(ui, bold(num(mid), 13.0, TEXT), "ex", 16.0).on_hover_text(format!("Median of the first {}", rows.len()));
+                        ui.label(txt("median", 11.5, FAINT));
+                        ui.add_space(8.0);
+                        amount(ui, bold(num(first), 13.0, ACCENT), "ex", 16.0);
+                        ui.label(txt("from", 11.5, FAINT));
+                    });
                 } else {
-                    None
-                };
-                let p = ui.painter();
-                if let Some(c) = bg {
-                    p.rect_filled(rect, 6, c);
+                    ui.label(bold("No listings found", 13.0, MUTED));
                 }
-                let y = rect.center().y;
-                let amount = p.text(egui::pos2(rect.left() + 10.0, y), Align2::LEFT_CENTER, num(r.amount), FontId::proportional(15.0), ACCENT);
-                let (full, short) = currency(&r.currency);
-                match icon_tex(full) {
-                    Some(t) => {
-                        let ir = egui::Rect::from_center_size(egui::pos2(amount.right() + 14.0, y), vec2(22.0, 22.0));
-                        p.image(t.id(), ir, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
-                        ui.interact(ir, ui.make_persistent_id(("cur", i)), egui::Sense::hover()).on_hover_text(full);
-                    }
-                    None => {
-                        p.text(egui::pos2(amount.right() + 5.0, y), Align2::LEFT_CENTER, short, FontId::proportional(13.0), TEXT);
-                    }
-                }
-                p.text(
-                    egui::pos2(rect.right() - 10.0, y),
-                    Align2::RIGHT_CENTER,
-                    format!("{} · {} ago", r.account, ago(r.listed_secs_ago)),
-                    FontId::proportional(12.0),
-                    MUTED,
-                );
-            }
             });
+            ui.add_space(2.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let base = ui.make_persistent_id("listings");
+            for (i, r) in rows.iter().enumerate() {
+                listing(ui, r, base.with(i));
+            }
         }
     }
+}
+
+/// One listing: price right-aligned in its own column so amounts line up.
+fn listing(ui: &mut egui::Ui, r: &Listing, id: Id) {
+    let hov = row_hover(ui, id);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    ui.ctx().data_mut(|d| d.insert_temp(id, rect));
+    resp.on_hover_text(format!("Item level {}", r.item_level));
+    let p = ui.painter();
+    if hov > 0.0 {
+        p.rect_filled(rect, 5, Color32::from_white_alpha((hov * 9.0) as u8));
+    }
+    let y = rect.center().y;
+    let col = rect.left() + 46.0;
+    p.text(pos2(col, y), Align2::RIGHT_CENTER, num(r.amount), semi(13.0), TEXT);
+    let (full, short) = currency(&r.currency);
+    match icon_tex(full) {
+        Some(t) => {
+            let ir = Rect::from_center_size(pos2(col + 12.0, y), vec2(18.0, 18.0));
+            p.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        None => {
+            p.text(pos2(col + 4.0, y), Align2::LEFT_CENTER, short, FontId::proportional(11.5), MUTED);
+        }
+    }
+    p.text(pos2(col + 34.0, y), Align2::LEFT_CENTER, &r.account, FontId::proportional(12.0), MUTED);
+    p.text(pos2(rect.right() - 10.0, y), Align2::RIGHT_CENTER, ago(r.listed_secs_ago), FontId::proportional(11.5), FAINT);
 }
 
 /// Draws the whole panel. Returns true when the user asked for a trade search.
@@ -757,34 +951,42 @@ pub fn show(
     searchable: bool,
 ) -> bool {
     let mut search = false;
-    ui.spacing_mut().item_spacing.y = 10.0;
+    ui.spacing_mut().item_spacing.y = 6.0;
+    let rarity = st.item.as_ref().ok().map(|it| it.rarity);
     match &st.item {
-        Err(e) => notice(ui, RED, |ui| {
-            ui.label(RichText::new(format!("Cannot read item: {e}")).color(RED));
-        }),
-        Ok(it) => {
-            header(ui, it);
-            if matches!(it.rarity, Rarity::Currency | Rarity::Unique | Rarity::Gem) {
-                price_card(ui, it, snap);
-            }
-        }
+        Err(e) => status(ui, RED, &format!("Cannot read item: {e}")),
+        Ok(it) => hero(ui, it, snap, &st.search),
     }
-    if let Ok(it) = &st.item
-        && matches!(it.rarity, Rarity::Normal | Rarity::Magic | Rarity::Rare | Rarity::Unique)
+    if let Some(r) = rarity
+        && matches!(r, Rarity::Normal | Rarity::Magic | Rarity::Rare | Rarity::Unique)
     {
-        let unique = it.rarity == Rarity::Unique;
-        search = filters_card(ui, st, searchable, unique);
-        results(ui, &st.search);
-    } else if !unknown_hint_free(st) {
+        ui.add_space(2.0);
+        search = mods(ui, st, searchable, r == Rarity::Unique);
+        results(ui, &st.search, r == Rarity::Unique);
+    } else {
         unknown_lines(ui, st);
     }
+    ui.add_space(8.0);
+    let rr = ui.available_rect_before_wrap();
+    ui.painter().hline(rr.x_range(), rr.top(), Stroke::new(1.0, LINE));
     ui.add_space(4.0);
-    egui::CollapsingHeader::new(RichText::new("Raw text").size(12.0).color(MUTED)).show(ui, |ui| {
-        ui.label(RichText::new(&st.raw).monospace().color(MUTED));
-    });
+    let raw_id = ui.make_persistent_id("raw");
+    let mut cs = CollapsingState::load_with_default_open(ui.ctx(), raw_id, false);
     ui.horizontal(|ui| {
-        pill(ui, league, ACCENT);
+        ui.label(txt(league, 11.0, MUTED));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let b = egui::Button::new(txt(if cs.is_open() { "hide raw" } else { "raw text" }, 11.0, FAINT)).frame(false);
+            if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                cs.toggle(ui);
+            }
+        });
     });
-    ui.label(RichText::new(ABOUT).size(11.0).color(MUTED));
+    cs.show_body_unindented(ui, |ui| {
+        egui::Frame::new().fill(WELL).corner_radius(6).inner_margin(Margin::same(8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(RichText::new(&st.raw).monospace().color(MUTED)).wrap());
+        });
+    });
+    ui.add(egui::Label::new(txt(ABOUT, 9.5, FAINT)).wrap());
     search
 }
