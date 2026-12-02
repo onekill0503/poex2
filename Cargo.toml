@@ -26,4 +26,4 @@ windows = { version = "0.101", features = [
 ] }
 
 [workspace]
-members = ["parser"]
+members = ["parser", "regex"]

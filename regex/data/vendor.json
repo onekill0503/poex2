@@ -1,0 +1,278 @@
+{
+ "category": "vendor",
+ "mods": [
+  {
+   "text": "+#% to Fire Resistance",
+   "id": "to_fire_resistance"
+  },
+  {
+   "text": "+#% to Cold Resistance",
+   "id": "to_cold_resistance"
+  },
+  {
+   "text": "+#% to Lightning Resistance",
+   "id": "to_lightning_resistance"
+  },
+  {
+   "text": "+#% to Chaos Resistance",
+   "id": "to_chaos_resistance"
+  },
+  {
+   "text": "+#% to all Elemental Resistances",
+   "id": "to_all_elemental_resistances"
+  },
+  {
+   "text": "#% increased Movement Speed",
+   "id": "increased_movement_speed"
+  },
+  {
+   "text": "+# to Level of all Skills",
+   "id": "to_level_of_all_skills"
+  },
+  {
+   "text": "+# to Level of all Spell Skills",
+   "id": "to_level_of_all_spell_skills"
+  },
+  {
+   "text": "+# to Level of all Melee Skills",
+   "id": "to_level_of_all_melee_skills"
+  },
+  {
+   "text": "+# to Level of all Projectile Skills",
+   "id": "to_level_of_all_projectile_skills"
+  },
+  {
+   "text": "+# to Level of all Minion Skills",
+   "id": "to_level_of_all_minion_skills"
+  },
+  {
+   "text": "+# to Level of all Fire Skills",
+   "id": "to_level_of_all_fire_skills"
+  },
+  {
+   "text": "+# to Level of all Cold Skills",
+   "id": "to_level_of_all_cold_skills"
+  },
+  {
+   "text": "+# to Level of all Lightning Skills",
+   "id": "to_level_of_all_lightning_skills"
+  },
+  {
+   "text": "+# to Level of all Chaos Skills",
+   "id": "to_level_of_all_chaos_skills"
+  },
+  {
+   "text": "#% increased Rarity of Items found",
+   "id": "increased_rarity_of_items_found"
+  },
+  {
+   "text": "+# to maximum Life",
+   "id": "to_maximum_life"
+  },
+  {
+   "text": "+# to maximum Mana",
+   "id": "to_maximum_mana"
+  },
+  {
+   "text": "+# to maximum Energy Shield",
+   "id": "to_maximum_energy_shield"
+  },
+  {
+   "text": "#% increased maximum Energy Shield",
+   "id": "increased_maximum_energy_shield"
+  },
+  {
+   "text": "+# to Strength",
+   "id": "to_strength"
+  },
+  {
+   "text": "+# to Dexterity",
+   "id": "to_dexterity"
+  },
+  {
+   "text": "+# to Intelligence",
+   "id": "to_intelligence"
+  },
+  {
+   "text": "+# to all Attributes",
+   "id": "to_all_attributes"
+  },
+  {
+   "text": "+# to Spirit",
+   "id": "to_spirit"
+  },
+  {
+   "text": "#% increased Attack Speed",
+   "id": "increased_attack_speed"
+  },
+  {
+   "text": "#% increased Cast Speed",
+   "id": "increased_cast_speed"
+  },
+  {
+   "text": "#% increased Critical Hit Chance",
+   "id": "increased_critical_hit_chance"
+  },
+  {
+   "text": "#% increased Critical Hit Chance for Spells",
+   "id": "increased_critical_hit_chance_for_spells"
+  },
+  {
+   "text": "#% increased Critical Damage Bonus",
+   "id": "increased_critical_damage_bonus"
+  },
+  {
+   "text": "#% increased Skill Speed",
+   "id": "increased_skill_speed"
+  },
+  {
+   "text": "+# to Accuracy Rating",
+   "id": "to_accuracy_rating"
+  },
+  {
+   "text": "+# to Armour",
+   "id": "to_armour"
+  },
+  {
+   "text": "+# to Evasion Rating",
+   "id": "to_evasion_rating"
+  },
+  {
+   "text": "#% increased Armour",
+   "id": "increased_armour"
+  },
+  {
+   "text": "#% increased Evasion Rating",
+   "id": "increased_evasion_rating"
+  },
+  {
+   "text": "#% increased Armour and Evasion",
+   "id": "increased_armour_and_evasion"
+  },
+  {
+   "text": "#% increased Armour and Energy Shield",
+   "id": "increased_armour_and_energy_shield"
+  },
+  {
+   "text": "#% increased Evasion and Energy Shield",
+   "id": "increased_evasion_and_energy_shield"
+  },
+  {
+   "text": "#% increased Spell Damage",
+   "id": "increased_spell_damage"
+  },
+  {
+   "text": "#% increased Physical Damage",
+   "id": "increased_physical_damage"
+  },
+  {
+   "text": "#% increased Elemental Damage",
+   "id": "increased_elemental_damage"
+  },
+  {
+   "text": "#% increased Mana Regeneration Rate",
+   "id": "increased_mana_regeneration_rate"
+  },
+  {
+   "text": "# Life Regeneration per second",
+   "id": "life_regeneration_per_second"
+  },
+  {
+   "text": "#% of Damage taken Recouped as Life",
+   "id": "of_damage_taken_recouped_as_life"
+  },
+  {
+   "text": "#% increased Stun Threshold",
+   "id": "increased_stun_threshold"
+  },
+  {
+   "text": "#% increased Flask Charges gained",
+   "id": "increased_flask_charges_gained"
+  },
+  {
+   "text": "#% increased Light Radius",
+   "id": "increased_light_radius"
+  },
+  {
+   "text": "#% of Damage is taken from Mana before Life",
+   "id": "of_damage_is_taken_from_mana_before_life"
+  },
+  {
+   "text": "#% increased Projectile Speed",
+   "id": "increased_projectile_speed"
+  },
+  {
+   "text": "#% increased Area of Effect",
+   "id": "increased_area_of_effect"
+  },
+  {
+   "text": "#% increased Cooldown Recovery Rate",
+   "id": "increased_cooldown_recovery_rate"
+  },
+  {
+   "text": "#% increased Magnitude of Ailments you inflict",
+   "id": "increased_magnitude_of_ailments_you_inflict"
+  },
+  {
+   "text": "Adds # to # Physical Damage",
+   "id": "adds_to_physical_damage"
+  },
+  {
+   "text": "Adds # to # Fire Damage",
+   "id": "adds_to_fire_damage"
+  },
+  {
+   "text": "Adds # to # Cold Damage",
+   "id": "adds_to_cold_damage"
+  },
+  {
+   "text": "Adds # to # Lightning Damage",
+   "id": "adds_to_lightning_damage"
+  },
+  {
+   "text": "Adds # to # Physical Damage to Attacks",
+   "id": "adds_to_physical_damage_to_attacks"
+  },
+  {
+   "text": "Adds # to # Fire damage to Attacks",
+   "id": "adds_to_fire_damage_to_attacks"
+  },
+  {
+   "text": "Adds # to # Cold damage to Attacks",
+   "id": "adds_to_cold_damage_to_attacks"
+  },
+  {
+   "text": "Adds # to # Lightning damage to Attacks",
+   "id": "adds_to_lightning_damage_to_attacks"
+  },
+  {
+   "text": "#% increased Life Recovery rate",
+   "id": "increased_life_recovery_rate"
+  },
+  {
+   "text": "Sockets: #",
+   "kind": "property",
+   "id": "sockets"
+  },
+  {
+   "text": "Rune Sockets: #",
+   "kind": "property",
+   "id": "rune_sockets"
+  },
+  {
+   "text": "Item Level: #",
+   "kind": "property",
+   "id": "item_level"
+  },
+  {
+   "text": "Quality: +#%",
+   "kind": "property",
+   "id": "quality"
+  },
+  {
+   "text": "Requires: Level #",
+   "kind": "property",
+   "id": "requires_level"
+  }
+ ]
+}

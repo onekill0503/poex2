@@ -1,0 +1,590 @@
+{
+ "category": "waystone",
+ "mods": [
+  {
+   "text": "# additional Rare Monsters are spawned from Abysses in Map",
+   "dangerous": false,
+   "id": "additional_rare_monsters_are_spawned_from_abysses_in_map"
+  },
+  {
+   "text": "#% Monster Elemental Resistances",
+   "dangerous": true,
+   "id": "monster_elemental_resistances"
+  },
+  {
+   "text": "#% increased Gold found in Map",
+   "dangerous": false,
+   "id": "increased_gold_found_in_map"
+  },
+  {
+   "text": "#% increased Magic Pack Size",
+   "dangerous": false,
+   "id": "increased_magic_pack_size"
+  },
+  {
+   "text": "#% increased Monster Damage",
+   "dangerous": true,
+   "id": "increased_monster_damage"
+  },
+  {
+   "text": "#% increased Pack Size in Map",
+   "dangerous": false,
+   "id": "increased_pack_size_in_map"
+  },
+  {
+   "text": "#% increased Quantity of Items found in Map",
+   "dangerous": false,
+   "id": "increased_quantity_of_items_found_in_map"
+  },
+  {
+   "text": "#% increased Quantity of Waystones found in Map",
+   "dangerous": false,
+   "id": "increased_quantity_of_waystones_found_in_map"
+  },
+  {
+   "text": "#% increased amount of Magic Chests",
+   "dangerous": false,
+   "id": "increased_amount_of_magic_chests"
+  },
+  {
+   "text": "#% increased amount of Rare Chests",
+   "dangerous": false,
+   "id": "increased_amount_of_rare_chests"
+  },
+  {
+   "text": "#% increased number of Monster Packs",
+   "dangerous": false,
+   "id": "increased_number_of_monster_packs"
+  },
+  {
+   "text": "#% less effect of Curses on Monsters",
+   "dangerous": true,
+   "id": "less_effect_of_curses_on_monsters"
+  },
+  {
+   "text": "#% maximum Player Resistances",
+   "dangerous": true,
+   "id": "maximum_player_resistances"
+  },
+  {
+   "text": "#% more Monster Life",
+   "dangerous": true,
+   "id": "more_monster_life"
+  },
+  {
+   "text": "Abyss Cracks have #% chance to spawn all Monsters as at least Magic",
+   "dangerous": false,
+   "id": "abyss_cracks_have_chance_to_spawn_all_monsters_as_at_least_magic"
+  },
+  {
+   "text": "Abyss Pits have #% chance to spawn all Monsters as at least Magic",
+   "dangerous": false,
+   "id": "abyss_pits_have_chance_to_spawn_all_monsters_as_at_least_magic"
+  },
+  {
+   "text": "Abyss Pits in Map are twice as likely to have Rewards",
+   "dangerous": false,
+   "id": "abyss_pits_in_map_are_twice_as_likely_to_have_rewards"
+  },
+  {
+   "text": "Abyssal Monsters grant #% increased Experience",
+   "dangerous": false,
+   "id": "abyssal_monsters_grant_increased_experience"
+  },
+  {
+   "text": "Abyssal Monsters in Map have increased Difficulty and Reward for each closed Pit",
+   "dangerous": false,
+   "id": "abyssal_monsters_in_map_have_increased_difficulty_and_reward_for_each_closed_pit"
+  },
+  {
+   "text": "Abysses in Map spawn #% increased Monsters",
+   "dangerous": false,
+   "id": "abysses_in_map_spawn_increased_monsters"
+  },
+  {
+   "text": "Abysses lead to an Abyssal Boss",
+   "dangerous": false,
+   "id": "abysses_lead_to_an_abyssal_boss"
+  },
+  {
+   "text": "Abysses lead to an Abyssal Depths",
+   "dangerous": false,
+   "id": "abysses_lead_to_an_abyssal_depths"
+  },
+  {
+   "text": "Area contains # additional packs of Beasts",
+   "dangerous": false,
+   "id": "area_contains_additional_packs_of_beasts"
+  },
+  {
+   "text": "Area contains # additional packs of Bramble Monsters",
+   "dangerous": false,
+   "id": "area_contains_additional_packs_of_bramble_monsters"
+  },
+  {
+   "text": "Area contains # additional packs of Ezomyte Monsters",
+   "dangerous": false,
+   "id": "area_contains_additional_packs_of_ezomyte_monsters"
+  },
+  {
+   "text": "Area contains # additional packs of Faridun Monsters",
+   "dangerous": false,
+   "id": "area_contains_additional_packs_of_faridun_monsters"
+  },
+  {
+   "text": "Area contains # additional packs of Iron Guards",
+   "dangerous": false,
+   "id": "area_contains_additional_packs_of_iron_guards"
+  },
+  {
+   "text": "Area contains # additional packs of Plagued Monsters",
+   "dangerous": false,
+   "id": "area_contains_additional_packs_of_plagued_monsters"
+  },
+  {
+   "text": "Area contains # additional packs of Transcended Monsters",
+   "dangerous": false,
+   "id": "area_contains_additional_packs_of_transcended_monsters"
+  },
+  {
+   "text": "Area contains # additional packs of Undead",
+   "dangerous": false,
+   "id": "area_contains_additional_packs_of_undead"
+  },
+  {
+   "text": "Area contains # additional packs of Vaal Monsters",
+   "dangerous": false,
+   "id": "area_contains_additional_packs_of_vaal_monsters"
+  },
+  {
+   "text": "Area contains an additional Incubator Queen",
+   "dangerous": false,
+   "id": "area_contains_an_additional_incubator_queen"
+  },
+  {
+   "text": "Area contains an additional Magic Chest",
+   "dangerous": false,
+   "id": "area_contains_an_additional_magic_chest"
+  },
+  {
+   "text": "Area has patches of Chilled Ground",
+   "dangerous": true,
+   "id": "area_has_patches_of_chilled_ground"
+  },
+  {
+   "text": "Area has patches of Ignited Ground",
+   "dangerous": true,
+   "id": "area_has_patches_of_ignited_ground"
+  },
+  {
+   "text": "Area has patches of Mana Siphoning Ground",
+   "dangerous": true,
+   "id": "area_has_patches_of_mana_siphoning_ground"
+  },
+  {
+   "text": "Area has patches of Shocked Ground",
+   "dangerous": true,
+   "id": "area_has_patches_of_shocked_ground"
+  },
+  {
+   "text": "Map contains # additional Abysses",
+   "dangerous": false,
+   "id": "map_contains_additional_abysses"
+  },
+  {
+   "text": "Map contains # additional Strongboxes",
+   "dangerous": false,
+   "id": "map_contains_additional_strongboxes"
+  },
+  {
+   "text": "Map contains an additional Essence",
+   "dangerous": false,
+   "id": "map_contains_an_additional_essence"
+  },
+  {
+   "text": "Map contains an additional Rare Chest",
+   "dangerous": false,
+   "id": "map_contains_an_additional_rare_chest"
+  },
+  {
+   "text": "Map contains an additional Shrine",
+   "dangerous": false,
+   "id": "map_contains_an_additional_shrine"
+  },
+  {
+   "text": "Map has #% increased Magic Monsters",
+   "dangerous": false,
+   "id": "map_has_increased_magic_monsters"
+  },
+  {
+   "text": "Map has #% increased number of Rare Monsters",
+   "dangerous": false,
+   "id": "map_has_increased_number_of_rare_monsters"
+  },
+  {
+   "text": "Map is overrun by the Abyssal",
+   "dangerous": false,
+   "id": "map_is_overrun_by_the_abyssal"
+  },
+  {
+   "text": "Monster Damage Penetrates #% Elemental Resistances",
+   "dangerous": true,
+   "id": "monster_damage_penetrates_elemental_resistances"
+  },
+  {
+   "text": "Monster have #% increased Elemental Ailment Application",
+   "dangerous": true,
+   "id": "monster_have_increased_elemental_ailment_application"
+  },
+  {
+   "text": "Monsters Break Armour equal to #% of Physical Damage dealt",
+   "dangerous": true,
+   "id": "monsters_break_armour_equal_to_of_physical_damage_dealt"
+  },
+  {
+   "text": "Monsters are Armoured",
+   "dangerous": true,
+   "id": "monsters_are_armoured"
+  },
+  {
+   "text": "Monsters are Evasive",
+   "dangerous": true,
+   "id": "monsters_are_evasive"
+  },
+  {
+   "text": "Monsters deal #% of Damage as Extra Chaos",
+   "dangerous": true,
+   "id": "monsters_deal_of_damage_as_extra_chaos"
+  },
+  {
+   "text": "Monsters deal #% of Damage as Extra Cold",
+   "dangerous": true,
+   "id": "monsters_deal_of_damage_as_extra_cold"
+  },
+  {
+   "text": "Monsters deal #% of Damage as Extra Fire",
+   "dangerous": true,
+   "id": "monsters_deal_of_damage_as_extra_fire"
+  },
+  {
+   "text": "Monsters deal #% of Damage as Extra Lightning",
+   "dangerous": true,
+   "id": "monsters_deal_of_damage_as_extra_lightning"
+  },
+  {
+   "text": "Monsters fire # additional Projectiles",
+   "dangerous": true,
+   "id": "monsters_fire_additional_projectiles"
+  },
+  {
+   "text": "Monsters gain #% of maximum Life as Extra maximum Energy Shield",
+   "dangerous": false,
+   "id": "monsters_gain_of_maximum_life_as_extra_maximum_energy_shield"
+  },
+  {
+   "text": "Monsters have #% Critical Damage Bonus",
+   "dangerous": true,
+   "id": "monsters_have_critical_damage_bonus"
+  },
+  {
+   "text": "Monsters have #% chance to Poison on Hit",
+   "dangerous": true,
+   "id": "monsters_have_chance_to_poison_on_hit"
+  },
+  {
+   "text": "Monsters have #% chance to inflict Bleeding on Hit",
+   "dangerous": true,
+   "id": "monsters_have_chance_to_inflict_bleeding_on_hit"
+  },
+  {
+   "text": "Monsters have #% chance to steal Power, Frenzy and Endurance charges on Hit",
+   "dangerous": true,
+   "id": "monsters_have_chance_to_steal_power_frenzy_and_endurance_charges_on_hit"
+  },
+  {
+   "text": "Monsters have #% increased Accuracy Rating",
+   "dangerous": false,
+   "id": "monsters_have_increased_accuracy_rating"
+  },
+  {
+   "text": "Monsters have #% increased Ailment Threshold",
+   "dangerous": false,
+   "id": "monsters_have_increased_ailment_threshold"
+  },
+  {
+   "text": "Monsters have #% increased Area of Effect",
+   "dangerous": false,
+   "id": "monsters_have_increased_area_of_effect"
+  },
+  {
+   "text": "Monsters have #% increased Attack, Cast and Movement Speed",
+   "dangerous": true,
+   "id": "monsters_have_increased_attack_cast_and_movement_speed"
+  },
+  {
+   "text": "Monsters have #% increased Critical Hit Chance",
+   "dangerous": false,
+   "id": "monsters_have_increased_critical_hit_chance"
+  },
+  {
+   "text": "Monsters have #% increased Stun Buildup",
+   "dangerous": false,
+   "id": "monsters_have_increased_stun_buildup"
+  },
+  {
+   "text": "Monsters have #% increased Stun Threshold",
+   "dangerous": false,
+   "id": "monsters_have_increased_stun_threshold"
+  },
+  {
+   "text": "Monsters inflict # Grasping Vine on Hit",
+   "dangerous": true,
+   "id": "monsters_inflict_grasping_vine_on_hit"
+  },
+  {
+   "text": "Monsters take #% reduced Extra Damage from Critical Hits",
+   "dangerous": true,
+   "id": "monsters_take_reduced_extra_damage_from_critical_hits"
+  },
+  {
+   "text": "Natural Rare Monsters in Area Eat the Souls of slain Monsters in their Presence",
+   "dangerous": true,
+   "id": "natural_rare_monsters_in_area_eat_the_souls_of_slain_monsters_in_their_presence"
+  },
+  {
+   "text": "Natural Rare Monsters in Area have # extra Abyssal Modifier",
+   "dangerous": false,
+   "id": "natural_rare_monsters_in_area_have_extra_abyssal_modifier"
+  },
+  {
+   "text": "Players and their Minions deal no damage for 3 out of every 10 seconds",
+   "dangerous": true,
+   "id": "players_and_their_minions_deal_no_damage_for_3_out_of_every_10_seconds"
+  },
+  {
+   "text": "Players are Marked for Death for # seconds after killing a Rare or Unique monster",
+   "dangerous": true,
+   "id": "players_are_marked_for_death_for_seconds_after_killing_a_rare_or_unique_monster"
+  },
+  {
+   "text": "Players are periodically Cursed with Elemental Weakness",
+   "dangerous": true,
+   "id": "players_are_periodically_cursed_with_elemental_weakness"
+  },
+  {
+   "text": "Players are periodically Cursed with Enfeeble",
+   "dangerous": true,
+   "id": "players_are_periodically_cursed_with_enfeeble"
+  },
+  {
+   "text": "Players are periodically Cursed with Temporal Chains",
+   "dangerous": true,
+   "id": "players_are_periodically_cursed_with_temporal_chains"
+  },
+  {
+   "text": "Players gain #% reduced Flask Charges",
+   "dangerous": true,
+   "id": "players_gain_reduced_flask_charges"
+  },
+  {
+   "text": "Players have #% less Recovery Rate of Life and Energy Shield",
+   "dangerous": true,
+   "id": "players_have_less_recovery_rate_of_life_and_energy_shield"
+  },
+  {
+   "text": "Players have #% more Cooldown Recovery Rate",
+   "dangerous": true,
+   "id": "players_have_more_cooldown_recovery_rate"
+  },
+  {
+   "text": "Players have #% more Movement and Skill Speed for each time they've used a Skill Recently",
+   "dangerous": false,
+   "id": "players_have_more_movement_and_skill_speed_for_each_time_they_ve_used_a_skill_recently"
+  },
+  {
+   "text": "Players steal the Eaten Souls of Slain Rare Monsters in Area",
+   "dangerous": true,
+   "id": "players_steal_the_eaten_souls_of_slain_rare_monsters_in_area"
+  },
+  {
+   "text": "Rare Monsters have # additional Modifier",
+   "dangerous": false,
+   "id": "rare_monsters_have_additional_modifier"
+  },
+  {
+   "text": "Players cannot Regenerate Life, Mana or Energy Shield",
+   "dangerous": true,
+   "id": "players_cannot_regenerate_life_mana_or_energy_shield"
+  },
+  {
+   "text": "Monsters reflect #% of Elemental Damage",
+   "dangerous": true,
+   "id": "monsters_reflect_of_elemental_damage"
+  },
+  {
+   "text": "Monsters reflect #% of Physical Damage",
+   "dangerous": true,
+   "id": "monsters_reflect_of_physical_damage"
+  },
+  {
+   "text": "Players have #% less Armour",
+   "dangerous": true,
+   "id": "players_have_less_armour"
+  },
+  {
+   "text": "Players have #% less Evasion Rating",
+   "dangerous": true,
+   "id": "players_have_less_evasion_rating"
+  },
+  {
+   "text": "Players have #% less Accuracy Rating",
+   "dangerous": true,
+   "id": "players_have_less_accuracy_rating"
+  },
+  {
+   "text": "Monsters have #% chance to Avoid Elemental Ailments",
+   "dangerous": true,
+   "id": "monsters_have_chance_to_avoid_elemental_ailments"
+  },
+  {
+   "text": "Monsters have #% increased Freeze Buildup",
+   "dangerous": true,
+   "id": "monsters_have_increased_freeze_buildup"
+  },
+  {
+   "text": "Monsters have #% increased Shock Chance",
+   "dangerous": true,
+   "id": "monsters_have_increased_shock_chance"
+  },
+  {
+   "text": "Monsters have #% increased Flammability Magnitude",
+   "dangerous": true,
+   "id": "monsters_have_increased_flammability_magnitude"
+  },
+  {
+   "text": "Unique Bosses deal #% increased Damage",
+   "dangerous": true,
+   "id": "unique_bosses_deal_increased_damage"
+  },
+  {
+   "text": "Unique Bosses have #% increased Attack and Cast Speed",
+   "dangerous": true,
+   "id": "unique_bosses_have_increased_attack_and_cast_speed"
+  },
+  {
+   "text": "Unique Bosses have #% increased Life",
+   "dangerous": true,
+   "id": "unique_bosses_have_increased_life"
+  },
+  {
+   "text": "Players have #% reduced Charm Charges gained",
+   "dangerous": true,
+   "id": "players_have_reduced_charm_charges_gained"
+  },
+  {
+   "text": "Monsters cannot be Stunned",
+   "dangerous": true,
+   "id": "monsters_cannot_be_stunned"
+  },
+  {
+   "text": "Monsters Cannot be Slowed",
+   "dangerous": true,
+   "id": "monsters_cannot_be_slowed"
+  },
+  {
+   "text": "Area contains # additional Rare Monsters",
+   "dangerous": false,
+   "id": "area_contains_additional_rare_monsters"
+  },
+  {
+   "text": "Area has #% increased Experience gain",
+   "dangerous": false,
+   "id": "area_has_increased_experience_gain"
+  },
+  {
+   "text": "Area contains an additional Breach",
+   "dangerous": false,
+   "id": "area_contains_an_additional_breach"
+  },
+  {
+   "text": "Area contains an additional Ritual Altar",
+   "dangerous": false,
+   "id": "area_contains_an_additional_ritual_altar"
+  },
+  {
+   "text": "Area contains an additional Expedition Encounter",
+   "dangerous": false,
+   "id": "area_contains_an_additional_expedition_encounter"
+  },
+  {
+   "text": "Area contains Delirium",
+   "dangerous": false,
+   "id": "area_contains_delirium"
+  },
+  {
+   "text": "Area contains # additional Gold Piles",
+   "dangerous": false,
+   "id": "area_contains_additional_gold_piles"
+  },
+  {
+   "text": "Waystone Tier: #",
+   "dangerous": false,
+   "kind": "property",
+   "id": "waystone_tier"
+  },
+  {
+   "text": "Item Quantity: +#%",
+   "dangerous": false,
+   "kind": "property",
+   "id": "item_quantity"
+  },
+  {
+   "text": "Item Rarity: +#%",
+   "dangerous": false,
+   "kind": "property",
+   "id": "item_rarity"
+  },
+  {
+   "text": "Pack Size: +#%",
+   "dangerous": false,
+   "kind": "property",
+   "id": "pack_size"
+  },
+  {
+   "text": "Magic Monsters: +#%",
+   "dangerous": false,
+   "kind": "property",
+   "id": "magic_monsters"
+  },
+  {
+   "text": "Rare Monsters: +#%",
+   "dangerous": false,
+   "kind": "property",
+   "id": "rare_monsters"
+  },
+  {
+   "text": "Waystone Drop Chance: +#%",
+   "dangerous": false,
+   "kind": "property",
+   "id": "waystone_drop_chance"
+  },
+  {
+   "text": "Revives Available: #",
+   "dangerous": false,
+   "kind": "property",
+   "id": "revives_available"
+  },
+  {
+   "text": "Gold Found: +#%",
+   "dangerous": false,
+   "kind": "property",
+   "id": "gold_found"
+  },
+  {
+   "text": "Experience Gain: +#%",
+   "dangerous": false,
+   "kind": "property",
+   "id": "experience_gain"
+  }
+ ]
+}

@@ -1,0 +1,453 @@
+{
+ "category": "relic",
+ "mods": [
+  {
+   "text": "Has # Charm Slot",
+   "id": "has_charm_slot"
+  },
+  {
+   "text": "Has # to # Physical damage, # to # per Boss's Face Broken",
+   "id": "has_to_physical_damage_to_per_boss_s_face_broken"
+  },
+  {
+   "text": "Has 1 Socket",
+   "id": "has_1_socket"
+  },
+  {
+   "text": "Has Adrenaline Vial",
+   "id": "has_adrenaline_vial"
+  },
+  {
+   "text": "Has Ahkeli's Guard",
+   "id": "has_ahkeli_s_guard"
+  },
+  {
+   "text": "Has All-Seeing Eye",
+   "id": "has_all_seeing_eye"
+  },
+  {
+   "text": "Has Assassin's Blade",
+   "id": "has_assassin_s_blade"
+  },
+  {
+   "text": "Has Balbala's Gift",
+   "id": "has_balbala_s_gift"
+  },
+  {
+   "text": "Has Black Pearl",
+   "id": "has_black_pearl"
+  },
+  {
+   "text": "Has Black Smoke",
+   "id": "has_black_smoke"
+  },
+  {
+   "text": "Has Blunt Sword",
+   "id": "has_blunt_sword"
+  },
+  {
+   "text": "Has Branded Balbalakh",
+   "id": "has_branded_balbalakh"
+  },
+  {
+   "text": "Has Chains of Binding",
+   "id": "has_chains_of_binding"
+  },
+  {
+   "text": "Has Chipped Dice",
+   "id": "has_chipped_dice"
+  },
+  {
+   "text": "Has Chiselled Stone",
+   "id": "has_chiselled_stone"
+  },
+  {
+   "text": "Has Corrosive Concoction",
+   "id": "has_corrosive_concoction"
+  },
+  {
+   "text": "Has Costly Aid",
+   "id": "has_costly_aid"
+  },
+  {
+   "text": "Has Crystal Shard",
+   "id": "has_crystal_shard"
+  },
+  {
+   "text": "Has Dark Pit",
+   "id": "has_dark_pit"
+  },
+  {
+   "text": "Has Deadly Snare",
+   "id": "has_deadly_snare"
+  },
+  {
+   "text": "Has Death Toll",
+   "id": "has_death_toll"
+  },
+  {
+   "text": "Has Deceptive Mirror",
+   "id": "has_deceptive_mirror"
+  },
+  {
+   "text": "Has Dekhara's Necklace",
+   "id": "has_dekhara_s_necklace"
+  },
+  {
+   "text": "Has Dishonoured Tattoo",
+   "id": "has_dishonoured_tattoo"
+  },
+  {
+   "text": "Has Diverted River",
+   "id": "has_diverted_river"
+  },
+  {
+   "text": "Has Earned Honour",
+   "id": "has_earned_honour"
+  },
+  {
+   "text": "Has Enchanted Urn",
+   "id": "has_enchanted_urn"
+  },
+  {
+   "text": "Has Exhausted Wells",
+   "id": "has_exhausted_wells"
+  },
+  {
+   "text": "Has Fiendish Wings",
+   "id": "has_fiendish_wings"
+  },
+  {
+   "text": "Has Flooding Rivers",
+   "id": "has_flooding_rivers"
+  },
+  {
+   "text": "Has Forgotten Traditions",
+   "id": "has_forgotten_traditions"
+  },
+  {
+   "text": "Has Fountain of Youth",
+   "id": "has_fountain_of_youth"
+  },
+  {
+   "text": "Has Fright Mask",
+   "id": "has_fright_mask"
+  },
+  {
+   "text": "Has Garukhan's Favour",
+   "id": "has_garukhan_s_favour"
+  },
+  {
+   "text": "Has Gate Toll",
+   "id": "has_gate_toll"
+  },
+  {
+   "text": "Has Ghastly Scythe",
+   "id": "has_ghastly_scythe"
+  },
+  {
+   "text": "Has Glass Shard",
+   "id": "has_glass_shard"
+  },
+  {
+   "text": "Has Glowing Orb",
+   "id": "has_glowing_orb"
+  },
+  {
+   "text": "Has Golden Smoke",
+   "id": "has_golden_smoke"
+  },
+  {
+   "text": "Has Haemorrhage",
+   "id": "has_haemorrhage"
+  },
+  {
+   "text": "Has Hare Foot",
+   "id": "has_hare_foot"
+  },
+  {
+   "text": "Has Holy Water",
+   "id": "has_holy_water"
+  },
+  {
+   "text": "Has Honed Claws",
+   "id": "has_honed_claws"
+  },
+  {
+   "text": "Has Honoured Challenger",
+   "id": "has_honoured_challenger"
+  },
+  {
+   "text": "Has Hungry Fangs",
+   "id": "has_hungry_fangs"
+  },
+  {
+   "text": "Has Imperial Seal",
+   "id": "has_imperial_seal"
+  },
+  {
+   "text": "Has Iron Manacles",
+   "id": "has_iron_manacles"
+  },
+  {
+   "text": "Has Leaking Waterskin",
+   "id": "has_leaking_waterskin"
+  },
+  {
+   "text": "Has Logbook Faction: Black Scythe Mercenaries",
+   "id": "has_logbook_faction_black_scythe_mercenaries"
+  },
+  {
+   "text": "Has Logbook Faction: Druids of the Broken Circle",
+   "id": "has_logbook_faction_druids_of_the_broken_circle"
+  },
+  {
+   "text": "Has Logbook Faction: Expedition of Aldur",
+   "id": "has_logbook_faction_expedition_of_aldur"
+  },
+  {
+   "text": "Has Logbook Faction: Knights of the Sun",
+   "id": "has_logbook_faction_knights_of_the_sun"
+  },
+  {
+   "text": "Has Logbook Faction: Order of the Chalice",
+   "id": "has_logbook_faction_order_of_the_chalice"
+  },
+  {
+   "text": "Has Low Rivers",
+   "id": "has_low_rivers"
+  },
+  {
+   "text": "Has Lustrous Lacquer",
+   "id": "has_lustrous_lacquer"
+  },
+  {
+   "text": "Has Lustrous Pearl",
+   "id": "has_lustrous_pearl"
+  },
+  {
+   "text": "Has Mirror of Fortune",
+   "id": "has_mirror_of_fortune"
+  },
+  {
+   "text": "Has Moment's Peace",
+   "id": "has_moment_s_peace"
+  },
+  {
+   "text": "Has Myriad Aspersions",
+   "id": "has_myriad_aspersions"
+  },
+  {
+   "text": "Has Orb of Negation",
+   "id": "has_orb_of_negation"
+  },
+  {
+   "text": "Has Orbala Statuette",
+   "id": "has_orbala_statuette"
+  },
+  {
+   "text": "Has Orbala's Leathers",
+   "id": "has_orbala_s_leathers"
+  },
+  {
+   "text": "Has Ornate Dagger",
+   "id": "has_ornate_dagger"
+  },
+  {
+   "text": "Has Pledge to the Afflicted",
+   "id": "has_pledge_to_the_afflicted"
+  },
+  {
+   "text": "Has Pledge to the Deserted",
+   "id": "has_pledge_to_the_deserted"
+  },
+  {
+   "text": "Has Pledge to the Guileful",
+   "id": "has_pledge_to_the_guileful"
+  },
+  {
+   "text": "Has Pledge to the Powerful",
+   "id": "has_pledge_to_the_powerful"
+  },
+  {
+   "text": "Has Purple Smoke",
+   "id": "has_purple_smoke"
+  },
+  {
+   "text": "Has Raincaller",
+   "id": "has_raincaller"
+  },
+  {
+   "text": "Has Rapid Quicksand",
+   "id": "has_rapid_quicksand"
+  },
+  {
+   "text": "Has Red Smoke",
+   "id": "has_red_smoke"
+  },
+  {
+   "text": "Has Reparations",
+   "id": "has_reparations"
+  },
+  {
+   "text": "Has Rusted Mallet",
+   "id": "has_rusted_mallet"
+  },
+  {
+   "text": "Has Sacred Mirror",
+   "id": "has_sacred_mirror"
+  },
+  {
+   "text": "Has Sanguine Vial",
+   "id": "has_sanguine_vial"
+  },
+  {
+   "text": "Has Scrying Crystal",
+   "id": "has_scrying_crystal"
+  },
+  {
+   "text": "Has Season of Famine",
+   "id": "has_season_of_famine"
+  },
+  {
+   "text": "Has Sekhema's Cloak",
+   "id": "has_sekhema_s_cloak"
+  },
+  {
+   "text": "Has Sharpened Arrowhead",
+   "id": "has_sharpened_arrowhead"
+  },
+  {
+   "text": "Has Shattered Shield",
+   "id": "has_shattered_shield"
+  },
+  {
+   "text": "Has Silver Chalice",
+   "id": "has_silver_chalice"
+  },
+  {
+   "text": "Has Silver Tongue",
+   "id": "has_silver_tongue"
+  },
+  {
+   "text": "Has Spiked Exit",
+   "id": "has_spiked_exit"
+  },
+  {
+   "text": "Has Spiked Shell",
+   "id": "has_spiked_shell"
+  },
+  {
+   "text": "Has Suspected Sympathiser",
+   "id": "has_suspected_sympathiser"
+  },
+  {
+   "text": "Has Tattered Blindfold",
+   "id": "has_tattered_blindfold"
+  },
+  {
+   "text": "Has Trade Tariff",
+   "id": "has_trade_tariff"
+  },
+  {
+   "text": "Has Tradition's Demand",
+   "id": "has_tradition_s_demand"
+  },
+  {
+   "text": "Has Unassuming Brick",
+   "id": "has_unassuming_brick"
+  },
+  {
+   "text": "Has Unquenched Thirst",
+   "id": "has_unquenched_thirst"
+  },
+  {
+   "text": "Has Untouchable",
+   "id": "has_untouchable"
+  },
+  {
+   "text": "Has Upward Path",
+   "id": "has_upward_path"
+  },
+  {
+   "text": "Has Veiled Sight",
+   "id": "has_veiled_sight"
+  },
+  {
+   "text": "Has Viscous Ichor",
+   "id": "has_viscous_ichor"
+  },
+  {
+   "text": "Has Weakened Flesh",
+   "id": "has_weakened_flesh"
+  },
+  {
+   "text": "Has Winter Drought",
+   "id": "has_winter_drought"
+  },
+  {
+   "text": "Has Wooden Effigy",
+   "id": "has_wooden_effigy"
+  },
+  {
+   "text": "Has Worn Sandals",
+   "id": "has_worn_sandals"
+  },
+  {
+   "text": "Has no Accuracy Penalty from Range",
+   "id": "has_no_accuracy_penalty_from_range"
+  },
+  {
+   "text": "Has no Attribute Requirements",
+   "id": "has_no_attribute_requirements"
+  },
+  {
+   "text": "#% increased maximum Honour",
+   "id": "increased_maximum_honour"
+  },
+  {
+   "text": "#% increased Honour restored",
+   "id": "increased_honour_restored"
+  },
+  {
+   "text": "#% to Honour Resistance",
+   "id": "to_honour_resistance"
+  },
+  {
+   "text": "#% increased Resolve Aegis",
+   "id": "increased_resolve_aegis"
+  },
+  {
+   "text": "#% chance to Avoid Resolve loss from Enemy Hits",
+   "id": "chance_to_avoid_resolve_loss_from_enemy_hits"
+  },
+  {
+   "text": "Restore # Honour on killing a Boss",
+   "id": "restore_honour_on_killing_a_boss"
+  },
+  {
+   "text": "Restore # Honour on room completion",
+   "id": "restore_honour_on_room_completion"
+  },
+  {
+   "text": "Gain # Sacred Water at the start of the Trial",
+   "id": "gain_sacred_water_at_the_start_of_the_trial"
+  },
+  {
+   "text": "Fountains have #% chance to grant double Sacred Water",
+   "id": "fountains_have_chance_to_grant_double_sacred_water"
+  },
+  {
+   "text": "#% increased quantity of Keys dropped by Monsters",
+   "id": "increased_quantity_of_keys_dropped_by_monsters"
+  },
+  {
+   "text": "#% increased quantity of Relics dropped by Monsters",
+   "id": "increased_quantity_of_relics_dropped_by_monsters"
+  },
+  {
+   "text": "#% increased Merchant Prices",
+   "id": "increased_merchant_prices"
+  }
+ ]
+}

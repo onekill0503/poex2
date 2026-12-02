@@ -1,0 +1,17 @@
+Mod lists for poex2-regex. One JSON file per category:
+{"category": "...", "mods": [{"id", "text", "dangerous"?, "kind"?: "mod"|"property", "decimal"?}]}
+`text` is the in-game line with `#` standing for each number. Replace a file (or load another
+with ModList::load) to update a patch without code changes. Only mod texts are stored.
+
+waystone.json  Area mods: derived from Exiled Exchange 2 (MIT, see parser/data/NOTICE),
+               stats flagged as area mods. Extra waystone mods and the property lines
+               (Waystone Tier, Item Quantity, Item Rarity, Pack Size, Magic/Rare Monsters, ...)
+               were written by hand from game knowledge. "dangerous" is a keyword heuristic.
+vendor.json    Equipment mods: selected from Exiled Exchange 2 stat texts (MIT); a "+" is added
+               to the "# to ..." forms to match the in-game line. Property lines added by hand.
+tablet.json    Written by hand; the game's exact wording was not verified in-game. poe2db and the
+               wiki are CC BY-NC-SA and were not copied.
+relic.json     Sekhemas relics ("Has ...") and trial modifiers from Exiled Exchange 2 (MIT);
+               a few trial lines added by hand.
+
+Hand-written lines must be checked against the game before release.

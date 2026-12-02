@@ -1,0 +1,169 @@
+{
+ "category": "tablet",
+ "mods": [
+  {
+   "text": "#% increased Quantity of Waystones found in Map",
+   "id": "increased_quantity_of_waystones_found_in_map"
+  },
+  {
+   "text": "#% increased Rarity of Items found in Map",
+   "id": "increased_rarity_of_items_found_in_map"
+  },
+  {
+   "text": "#% increased Pack Size in Map",
+   "id": "increased_pack_size_in_map"
+  },
+  {
+   "text": "#% increased Magic Monsters in Map",
+   "id": "increased_magic_monsters_in_map"
+  },
+  {
+   "text": "#% increased number of Rare Monsters in Map",
+   "id": "increased_number_of_rare_monsters_in_map"
+  },
+  {
+   "text": "#% increased Experience gain in Map",
+   "id": "increased_experience_gain_in_map"
+  },
+  {
+   "text": "#% increased Gold found in Map",
+   "id": "increased_gold_found_in_map"
+  },
+  {
+   "text": "#% increased Quantity of Tablets found",
+   "id": "increased_quantity_of_tablets_found"
+  },
+  {
+   "text": "#% increased effect of Explicit Modifiers on Tablets",
+   "id": "increased_effect_of_explicit_modifiers_on_tablets"
+  },
+  {
+   "text": "#% chance to not consume Tablet uses when opening Maps",
+   "id": "chance_to_not_consume_tablet_uses_when_opening_maps"
+  },
+  {
+   "text": "Map contains Breaches",
+   "id": "map_contains_breaches"
+  },
+  {
+   "text": "Breaches in Map contain #% increased Rare Monsters",
+   "id": "breaches_in_map_contain_increased_rare_monsters"
+  },
+  {
+   "text": "Breach Monsters in Map have #% increased Rarity of Items dropped",
+   "id": "breach_monsters_in_map_have_increased_rarity_of_items_dropped"
+  },
+  {
+   "text": "Map contains Ritual Altars",
+   "id": "map_contains_ritual_altars"
+  },
+  {
+   "text": "Ritual Altars in Map have #% increased Tribute",
+   "id": "ritual_altars_in_map_have_increased_tribute"
+  },
+  {
+   "text": "Ritual Rewards in Map have #% increased Rarity",
+   "id": "ritual_rewards_in_map_have_increased_rarity"
+  },
+  {
+   "text": "Map contains Expedition Encounters",
+   "id": "map_contains_expedition_encounters"
+  },
+  {
+   "text": "Expedition Remnants in Map have #% increased Effect",
+   "id": "expedition_remnants_in_map_have_increased_effect"
+  },
+  {
+   "text": "Expedition Monsters in Map drop #% increased Gold",
+   "id": "expedition_monsters_in_map_drop_increased_gold"
+  },
+  {
+   "text": "Map contains Delirium Mirrors",
+   "id": "map_contains_delirium_mirrors"
+  },
+  {
+   "text": "Delirium Monsters in Map have #% increased Rarity of Items dropped",
+   "id": "delirium_monsters_in_map_have_increased_rarity_of_items_dropped"
+  },
+  {
+   "text": "Delirious Monsters in Map have #% increased Pack Size",
+   "id": "delirious_monsters_in_map_have_increased_pack_size"
+  },
+  {
+   "text": "Map contains Irradiated areas",
+   "id": "map_contains_irradiated_areas"
+  },
+  {
+   "text": "Map contains an Abyss Pit",
+   "id": "map_contains_an_abyss_pit"
+  },
+  {
+   "text": "Abyss Monsters in Map have #% increased Rarity of Items dropped",
+   "id": "abyss_monsters_in_map_have_increased_rarity_of_items_dropped"
+  },
+  {
+   "text": "Map contains an additional Strongbox",
+   "id": "map_contains_an_additional_strongbox"
+  },
+  {
+   "text": "Map contains an additional Shrine",
+   "id": "map_contains_an_additional_shrine"
+  },
+  {
+   "text": "Map contains an additional Essence",
+   "id": "map_contains_an_additional_essence"
+  },
+  {
+   "text": "Map contains additional Overseer Bosses",
+   "id": "map_contains_additional_overseer_bosses"
+  },
+  {
+   "text": "Overseer Tablets add Vaal Beacons to Map",
+   "id": "overseer_tablets_add_vaal_beacons_to_map"
+  },
+  {
+   "text": "Map contains Vaal Beacons",
+   "id": "map_contains_vaal_beacons"
+  },
+  {
+   "text": "Players in Area have #% increased Movement Speed",
+   "id": "players_in_area_have_increased_movement_speed"
+  },
+  {
+   "text": "Monsters in Map have #% increased Damage",
+   "id": "monsters_in_map_have_increased_damage"
+  },
+  {
+   "text": "Monsters in Map have #% increased Life",
+   "id": "monsters_in_map_have_increased_life"
+  },
+  {
+   "text": "Map Bosses drop #% increased Rarity of Items",
+   "id": "map_bosses_drop_increased_rarity_of_items"
+  },
+  {
+   "text": "Map contains # additional Rare Monsters",
+   "id": "map_contains_additional_rare_monsters"
+  },
+  {
+   "text": "Map contains # additional Magic Monster Packs",
+   "id": "map_contains_additional_magic_monster_packs"
+  },
+  {
+   "text": "Tablets also provide #% increased Rarity of Items Dropped by Monsters from their mechanic",
+   "id": "tablets_also_provide_increased_rarity_of_items_dropped_by_monsters_from_their_mechanic"
+  },
+  {
+   "text": "Your Tablets may be upgraded to Rare and have +# Maximum Modifier",
+   "id": "your_tablets_may_be_upgraded_to_rare_and_have_maximum_modifier"
+  },
+  {
+   "text": "#% increased Quantity of Waystones dropped by Map Bosses",
+   "id": "increased_quantity_of_waystones_dropped_by_map_bosses"
+  },
+  {
+   "text": "Tablet: # uses remaining",
+   "id": "tablet_uses_remaining"
+  }
+ ]
+}
