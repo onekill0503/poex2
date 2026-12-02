@@ -9,9 +9,11 @@ const DIVINE_IN_EXALTED: f64 = 160.0;
 
 const CURRENCY: &str = "Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 3/20\n--------\nRandomises the numeric values of the random modifiers on an item\n--------\nRight click this item then left click a magic, rare or unique item to apply it.\n";
 
+const UNIQUE: &str = "Item Class: Foci\nRarity: Unique\nThe Eternal Spark\nCrystal Focus\n--------\nEnergy Shield: 44 (augmented)\n--------\nRequires: Level 26, 43 (augmented) Int\n--------\nItem Level: 81\n--------\n56% increased Energy Shield\n40% increased Mana Regeneration Rate while stationary\n+26% to Lightning Resistance\n+5% to Maximum Lightning Resistance\n40% increased Mana Regeneration Rate\n--------\nA flash of blue, a stormcloud's kiss,\nher motionless dance the pulse of bliss\n";
+
 const RARE_PLAIN: &str = "Item Class: Bows\nRarity: Rare\nDoom Bane\nRider Bow\n--------\nPhysical Damage: 36-61\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.20\n--------\nRequires: Level 51, 103 Dex\n--------\nItem Level: 80\n--------\nAdds 5 to 82 Lightning Damage\nAdds 27 to 36 Fire Damage\n+57 to Accuracy Rating\n15% increased Light Radius\n";
 
-const UNIQUE: &str = r##"Item Class: Foci
+const UNIQUE_ADV: &str = r##"Item Class: Foci
 Rarity: Unique
 The Eternal Spark
 Crystal Focus
@@ -127,9 +129,10 @@ Corrupted
 Fractured Item
 "##;
 
-const SAMPLES: [(&str, &str); 5] = [
+const SAMPLES: [(&str, &str); 6] = [
     ("Currency", CURRENCY),
     ("Unique", UNIQUE),
+    ("Unique adv.", UNIQUE_ADV),
     ("Rare", RARE_PLAIN),
     ("Rare adv.", RARE_ADVANCED),
     ("Corrupted", CORRUPTED),
@@ -340,11 +343,12 @@ impl eframe::App for MockApp {
                 .inner_margin(egui::Margin::same(3))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.spacing_mut().button_padding.x = 2.0;
                     ui.horizontal(|ui| {
-                        let w = (ui.available_width() - 2.0 * (SAMPLES.len() - 1) as f32) / SAMPLES.len() as f32;
+                        let w = ((ui.available_width() - 2.0 * (SAMPLES.len() - 1) as f32) / SAMPLES.len() as f32).floor() - 1.0;
                         for (i, (label, _)) in SAMPLES.iter().enumerate() {
                             let on = self.selected == i;
-                            let t = egui::RichText::new(*label).size(12.5);
+                            let t = egui::RichText::new(*label).size(12.0);
                             let b = egui::Button::new(if on { t.strong().color(panel::ACCENT) } else { t.color(panel::MUTED) })
                                 .fill(if on { panel::CARD_HI } else { egui::Color32::TRANSPARENT })
                                 .stroke(egui::Stroke::NONE)
@@ -408,7 +412,7 @@ mod tests {
             let st = PanelState::from_text(text.to_string(), &data);
             let it = st.item.as_ref().unwrap_or_else(|e| panic!("{name}: {e}"));
             match name {
-                "Currency" | "Unique" => assert!(panel::find_price(&snap, it).is_some(), "{name}"),
+                "Currency" | "Unique" | "Unique adv." => assert!(panel::find_price(&snap, it).is_some(), "{name}"),
                 _ => assert!(!st.filters.is_empty(), "{name}"),
             }
         }

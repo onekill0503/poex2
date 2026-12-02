@@ -113,6 +113,10 @@ pub struct StatFilter {
     pub max: String,
     has_roll: bool,
     show_max: bool,
+    /// The roll can vary between copies (always true for rares; for uniques see `PanelState::new`).
+    pub scalable: bool,
+    /// Muted caption under the row, e.g. "range 26–39 · 92% roll".
+    caption: String,
 }
 
 pub struct PanelState {
@@ -146,7 +150,22 @@ impl PanelState {
             ilvl_min = it.item_level.map(|l| l.to_string()).unwrap_or_default();
             for m in &it.mods {
                 for s in &m.stats {
+                    let unique = it.rarity == Rarity::Unique;
+                    let scalable = match &s.roll {
+                        Some(r) if unique => !r.unscalable && r.option.is_none() && (!it.advanced || r.min != r.max),
+                        Some(_) => true,
+                        None => false,
+                    };
+                    let mut caption = String::new();
                     let (min, has_roll) = match &s.roll {
+                        // Uniques: the roll itself is the point.
+                        Some(r) if unique => {
+                            if scalable && r.min != r.max {
+                                let q = ((r.value - r.min) / (r.max - r.min)).clamp(0.0, 1.0) * 100.0;
+                                caption = format!("range {} \u{b7} {q:.0}% roll", roll_ranges(&s.text));
+                            }
+                            (if scalable { fmt(r.value, r.dp) } else { String::new() }, scalable)
+                        }
                         // Default min is 90% of the roll (110% for negative values).
                         Some(r) => (fmt(r.value * if r.value >= 0.0 { 0.9 } else { 1.1 }, r.dp), true),
                         None => (String::new(), false),
@@ -168,7 +187,9 @@ impl PanelState {
                         info.push(format!("range {ranges}"));
                     }
                     filters.push(StatFilter {
-                        enabled: m.kind.is_explicit_like(),
+                        enabled: m.kind.is_explicit_like() && (it.rarity != Rarity::Unique || scalable),
+                        scalable,
+                        caption,
                         text: strip_ranges(&s.text.replace('\n', " / ")),
                         kind: m.kind,
                         match_as: MatchAs::Kind(m.kind),
@@ -492,7 +513,13 @@ fn stat_row(ui: &mut egui::Ui, f: &mut StatFilter) {
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let c = if f.enabled { TEXT } else { MUTED };
-                ui.add(egui::Label::new(RichText::new(&f.text).color(c)).wrap());
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.add(egui::Label::new(RichText::new(&f.text).color(c)).wrap());
+                    if !f.caption.is_empty() {
+                        ui.label(RichText::new(&f.caption).size(11.0).color(MUTED));
+                    }
+                });
             });
         });
     });
@@ -502,23 +529,39 @@ fn stat_row(ui: &mut egui::Ui, f: &mut StatFilter) {
 }
 
 /// Returns true when the Search button was clicked.
-fn filters_card(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool) -> bool {
+fn filters_card(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) -> bool {
     let mut clicked = false;
     card(ui, |ui| {
-        ui.label(RichText::new("Filters").size(15.0).strong().color(TEXT));
+        ui.label(RichText::new(if unique { "Search by rolls" } else { "Filters" }).size(15.0).strong().color(TEXT));
         if st.filters.is_empty() {
             ui.label(RichText::new("No modifiers recognised.").color(MUTED));
         }
         ui.spacing_mut().item_spacing.y = 6.0;
-        for f in &mut st.filters {
+        let fixed = if unique { st.filters.iter().filter(|f| !f.scalable).count() } else { 0 };
+        if unique && fixed == st.filters.len() && fixed > 0 {
+            ui.label(RichText::new("No variable rolls on this item.").color(MUTED));
+        }
+        for f in st.filters.iter_mut().filter(|f| !unique || f.scalable) {
             stat_row(ui, f);
+        }
+        if fixed > 0 {
+            egui::CollapsingHeader::new(RichText::new(format!("{fixed} fixed mod{}", if fixed == 1 { "" } else { "s" })).size(12.0).color(MUTED))
+                .id_salt("fixed")
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    for f in st.filters.iter_mut().filter(|f| !f.scalable) {
+                        stat_row(ui, f);
+                    }
+                });
         }
         ui.add_space(4.0);
         ui.separator();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.checkbox(&mut st.ilvl_on, "Item level \u{2265}");
-            num_field(ui, &mut st.ilvl_min, "", st.ilvl_on);
+            if !unique {
+                ui.checkbox(&mut st.ilvl_on, "Item level \u{2265}");
+                num_field(ui, &mut st.ilvl_min, "", st.ilvl_on);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (t, c, next) = match st.corrupted {
                     Tri::Any => ("Corrupted: any", MUTED, Tri::Yes),
@@ -532,7 +575,7 @@ fn filters_card(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool) -> boo
         });
         ui.add_space(4.0);
         let busy = matches!(st.search, Search::Searching);
-        let btn = egui::Button::new(RichText::new("Search").size(15.0).strong().color(BG))
+        let btn = egui::Button::new(RichText::new(if unique { "Search trade" } else { "Search" }).size(15.0).strong().color(BG))
             .fill(ACCENT)
             .corner_radius(8)
             .min_size(vec2(ui.available_width(), 36.0));
@@ -647,9 +690,10 @@ pub fn show(
         }
     }
     if let Ok(it) = &st.item
-        && matches!(it.rarity, Rarity::Normal | Rarity::Magic | Rarity::Rare)
+        && matches!(it.rarity, Rarity::Normal | Rarity::Magic | Rarity::Rare | Rarity::Unique)
     {
-        search = filters_card(ui, st, searchable);
+        let unique = it.rarity == Rarity::Unique;
+        search = filters_card(ui, st, searchable, unique);
         results(ui, &st.search);
     } else if !unknown_hint_free(st) {
         unknown_lines(ui, st);
