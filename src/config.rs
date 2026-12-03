@@ -24,7 +24,7 @@ impl Default for Config {
             advanced_hotkey: "ctrl+alt+d".into(),
             regex_hotkey: "ctrl+shift+r".into(),
             screen_check_hotkey: "ctrl+shift+d".into(),
-            price_service_url: "http://127.0.0.1:8080".into(),
+            price_service_url: "https://poex-svc.alwaysbedream.dev".into(),
             contact: "https://github.com/poex2/poex2".into(),
         }
     }
