@@ -8,6 +8,10 @@ MIT License, Copyright (c) 2020 Alexander Drozdov. No source code was copied.
 The trade search flow and rate limiting in net/ follow the same project's behaviour;
 net/tests/fetch.json is trimmed from its test data (same license).
 
+data/mods.json and data/bases.json are trimmed by tools/trim_mods.py from RePoE-fork
+(https://github.com/repoe-fork/repoe-fork), MIT License, Copyright (c) 2016 brather1ng.
+The underlying mod and base item data is Path of Exile 2 game data, (c) Grinding Gear Games.
+
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
 
 The currency icons in assets/currency/ are Path of Exile 2 game art, (c) Grinding Gear

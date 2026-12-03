@@ -13,6 +13,7 @@ mkdir -p "$STAGE/assets"
 cp "target/$TARGET/release/poex2.exe" "$STAGE/"
 cp -R assets/items "$STAGE/assets/items"
 cp -R parser/data "$STAGE/data"
+cp data/mods.json data/bases.json data/README "$STAGE/data/"
 cp LICENSE-MIT LICENSE-APACHE NOTICE README.md "$STAGE/"
 (cd dist && zip -qr "$NAME.zip" "$NAME")
 echo "dist/$NAME.zip"

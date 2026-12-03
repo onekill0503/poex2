@@ -52,6 +52,17 @@ quantity). Lines it can't match get nothing. Esc, a click anywhere, or leaving t
 - Needs the English OCR language: Windows Settings > Time & language > Language & region, add
   English (United States) or install "Optical character recognition" in its language options.
 
+### Desecrated reveal
+
+The same key on the desecrated reveal screen (three unrevealed-mod options) shows a card beside
+each option: tier within its mod ladder and the level it needs, prefix or suffix, the lord
+(Kurgal, Amanamu, Ulaman) or "Regular", the roll against its range, and an estimated chance of
+being among the three offered. The chance needs the item's base and item level, so price-check
+the item once first (Ctrl+D); PoEx2 remembers the last checked item. Toggle omens in the bar at
+the top to narrow the pool (lords, prefixes only, suffixes only). Chances are estimates: the
+exact draw rules aren't published, and they cover desecrated mods only. Mod data comes from
+RePoE-fork (see `data/README` and `NOTICE`).
+
 ## Main window
 
 PoEx2 opens a normal window with three pages: **Currency** (exchange prices from the price
@@ -60,7 +71,9 @@ and **Settings** (league, hotkeys, about). The price panel itself only appears i
 on the price-check hotkey. Minimize the window while playing; closing it quits PoEx2.
 
 Dev on macOS/Linux (or `--mock` on Windows): the window runs on mock data, and the sidebar's Dev
-section opens the price panel for sample items as the hotkey would. Its "Screen check" entry shows
+section opens the price panel for sample items as the hotkey would. "Desecrated reveal"
+(`POEX2_VIEW=reveal`, background from `POEX2_SCREEN_BG`) shows the reveal cards for a fixed OCR
+result and an iLvl 70 Arcane Raiment. Its "Screen check" entry shows
 the screen-check chips for a fixed OCR result; set `POEX2_SCREEN_BG=<png>` to draw them over a
 capture of the Runeshape Combinations panel.
 

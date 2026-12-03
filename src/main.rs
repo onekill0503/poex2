@@ -7,6 +7,7 @@ mod market;
 mod mock;
 mod panel;
 mod regex_ui;
+mod reveal;
 mod screen;
 mod win;
 
@@ -66,6 +67,8 @@ struct App {
     /// Price chips over the game from the last screen check.
     screen: Option<screen::View>,
     screen_rx: Receiver<screen::Outcome>,
+    /// Base and item level of the last item price-checked this session, for reveal chances.
+    last_item: Option<reveal::Item>,
     hotkeys: GlobalHotKeyManager,
     esc: HotKey,
     prices: Prices,
@@ -111,13 +114,18 @@ impl eframe::App for App {
                 Err(e) => panel::PanelState::error(c.text, e.clone()),
             };
             self.prices.touch();
+            if let Ok(it) = &state.item
+                && let Some(i) = reveal::Item::from_parsed(it)
+            {
+                self.last_item = Some(i);
+            }
             self.panel = Some(Panel { state, cursor: c.cursor, advanced: c.advanced, result: Default::default() });
         }
         while let Ok(o) = self.screen_rx.try_recv() {
             self.opening();
             self.panel = None;
             self.prices.touch();
-            self.screen = Some(screen::View::new(o, self.prices.snapshot().as_deref()));
+            self.screen = Some(screen::View::new(o, self.prices.snapshot().as_deref(), self.last_item.clone()));
         }
         if let Some(p) = &mut self.panel
             && let Some(s) = p.result.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -157,10 +165,11 @@ impl eframe::App for App {
             m.show(ui, None);
         });
         let ppp = ctx.pixels_per_point();
-        if let Some(v) = &self.screen {
+        if let Some(v) = &mut self.screen {
             // The overlay covers the game's client area, so capture pixel (0, 0) is point (0, 0).
-            screen::draw(&ctx, v, ctx.content_rect(), egui::Pos2::ZERO, 1.0 / ppp);
-            if ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape)) {
+            let pill = screen::draw(&ctx, v, ctx.content_rect(), egui::Pos2::ZERO, 1.0 / ppp);
+            let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !pill.contains(p)));
+            if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.close();
                 ctx.request_repaint();
             }
@@ -303,6 +312,7 @@ fn main() -> eframe::Result {
             rx,
             screen: None,
             screen_rx,
+            last_item: None,
             hotkeys,
             esc,
             prices,

@@ -391,7 +391,7 @@ pub struct MockApp {
     searches: usize,
     shot: Option<Shot>,
     /// The simulated screen check and its background.
-    screen: Option<(screen::View, Option<egui::TextureHandle>)>,
+    screen: Option<(screen::View, Option<egui::TextureHandle>, egui::Vec2)>,
 }
 
 /// The sidebar's Dev section: stands in for the price-check hotkey.
@@ -403,10 +403,11 @@ struct Dev {
     /// Set by the section, handled after the frame's UI.
     pick: Option<usize>,
     parse: bool,
-    screen: bool,
+    /// Screen check to simulate: `Some(true)` is the desecrated reveal.
+    screen: Option<bool>,
 }
 
-/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen`] [`POEX2_STALE=1`].
+/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`].
 /// Screen: [`POEX2_SCREEN_BG=<png>`] (a Runeshape Combinations capture, 1264 x 1202).
 /// Currency: [`POEX2_ROW=<entry index>`]. Price (the simulated overlay; also the default when
 /// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`]
@@ -511,7 +512,11 @@ impl MockApp {
             _ => Page::Currency,
         };
         main.market.selected = env_usize("POEX2_ROW");
-        let dev = Dev { selected: None, stale, paste_open: false, pasted: String::new(), pick: None, parse: false, screen: view == "screen" };
+        let dev = Dev { selected: None, stale, paste_open: false, pasted: String::new(), pick: None, parse: false, screen: match view.as_str() {
+            "screen" => Some(false),
+            "reveal" => Some(true),
+            _ => None,
+        } };
         let mut app = Self { main, dev, data, state: None, pending: None, searches: 0, shot, screen: None };
         let price = view == "price" || (view.is_empty() && sample.is_some());
         if price {
@@ -582,7 +587,10 @@ impl Dev {
                 self.stale = !self.stale;
             }
             if link(ui, "Screen check", false) {
-                self.screen = true;
+                self.screen = Some(false);
+            }
+            if link(ui, "Desecrated reveal", false) {
+                self.screen = Some(true);
             }
         });
     }
@@ -626,18 +634,26 @@ impl eframe::App for MockApp {
         if let Some(i) = self.dev.pick.take() {
             self.select(i);
         }
-        if std::mem::take(&mut self.dev.screen) {
+        if let Some(reveal) = self.dev.screen.take() {
             self.state = None;
             self.dev.selected = None;
             let bg = std::env::var("POEX2_SCREEN_BG").ok().and_then(|p| {
                 let (size, buf) = panel::decode_png(&std::fs::read(p).ok()?)?;
                 Some(ctx.load_texture("screen_bg", egui::ColorImage::from_rgba_unmultiplied(size, &buf), egui::TextureOptions::LINEAR))
             });
-            self.screen = Some((screen::View::new(Ok(ocr_lines()), self.main.snapshot.as_deref()), bg));
+            let (lines, size, item) = if reveal {
+                // An ES body armour, as the reference reveal's mods suit; POEX2_NO_ITEM=1 leaves it out.
+                let item = std::env::var("POEX2_NO_ITEM").is_err().then(|| crate::reveal::Item { base: "Arcane Raiment".into(), ilvl: 70 });
+                (reveal_lines(), REVEAL_SIZE, item)
+            } else {
+                (ocr_lines(), OCR_SIZE, None)
+            };
+            self.screen = Some((screen::View::new(Ok(lines), self.main.snapshot.as_deref(), item), bg, size));
         }
-        if let Some((view, bg)) = &self.screen {
-            show_screen(&ctx, view, bg.as_ref());
-            if ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape)) {
+        if let Some((view, bg, size)) = &mut self.screen {
+            let pill = show_screen(&ctx, view, bg.as_ref(), *size);
+            let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !pill.contains(p)));
+            if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.screen = None;
             }
             return;
@@ -699,18 +715,35 @@ fn ocr_lines() -> Vec<OcrLine> {
     lines.iter().map(|(t, [x0, y0, x1, y1])| OcrLine { text: t.to_string(), rect: egui::Rect::from_min_max(egui::pos2(*x0, *y0), egui::pos2(*x1, *y1)) }).collect()
 }
 
-/// The screen check over the background image (or a dark backdrop), fitted to the window.
-fn show_screen(ctx: &egui::Context, view: &screen::View, bg: Option<&egui::TextureHandle>) {
+/// The desecrated reveal screen at 1480 x 610: three options and Confirm, in small caps.
+const REVEAL_SIZE: egui::Vec2 = egui::vec2(1480.0, 610.0);
+
+fn reveal_lines() -> Vec<OcrLine> {
+    #[rustfmt::skip]
+    let lines: [(&str, [f32; 4]); 4] = [
+        ("+10 TO DEXTERITY AND INTELLIGENCE", [398.0, 80.0, 947.0, 115.0]),
+        ("20% INCREASED ENERGY SHIELD RECHARGE RATE", [316.0, 230.0, 1030.0, 266.0]),
+        ("10% INCREASED SPIRIT RESERVATION EFFICIENCY OF SKILLS", [243.0, 383.0, 1105.0, 418.0]),
+        ("CONFIRM", [600.0, 512.0, 742.0, 540.0]),
+    ];
+    lines.iter().map(|(t, [x0, y0, x1, y1])| OcrLine { text: t.to_string(), rect: egui::Rect::from_min_max(egui::pos2(*x0, *y0), egui::pos2(*x1, *y1)) }).collect()
+}
+
+/// The screen check over the background image (or a dark backdrop of the capture's `size`),
+/// fitted to the window. Returns the status pill's rect.
+fn show_screen(ctx: &egui::Context, view: &mut screen::View, bg: Option<&egui::TextureHandle>, size: egui::Vec2) -> egui::Rect {
     let full = ctx.content_rect();
-    let size = bg.map_or(OCR_SIZE, |t| t.resolution_vec2());
-    let scale = (full.width() / size.x).min(full.height() / size.y);
+    let size = bg.map_or(size, |t| t.resolution_vec2());
+    // The reveal panel sits mid-screen in game, with room on both sides: leave that room here.
+    let room = if view.reveal.is_some() { full.shrink2(egui::vec2(full.width() * 0.14, 0.0)) } else { full };
+    let scale = (room.width() / size.x).min(room.height() / size.y);
     let img = egui::Rect::from_center_size(full.center(), size * scale);
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("screen_bg")));
     p.rect_filled(full, 0.0, egui::Color32::from_rgb(0x0A, 0x0B, 0x0D));
     if let Some(t) = bg {
         p.image(t.id(), img, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
     }
-    screen::draw(ctx, view, full, img.min, scale);
+    screen::draw(ctx, view, full, img.min, scale)
 }
 
 #[cfg(test)]

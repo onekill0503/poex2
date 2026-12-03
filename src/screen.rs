@@ -2,12 +2,14 @@
 //! Windows OCR engine, and put a price chip beside each line that names a priced item. The image
 //! stays in memory for the OCR call only; it is never saved or sent anywhere.
 use crate::panel::{self, ACCENT, AMBER, BG, LINE_HI, RED, TEXT};
+use crate::reveal;
 use eframe::egui::{self, Align2, Color32, Id, Margin, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use poex2_types::{PriceEntry, PriceSnapshot};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::Sender;
 
 /// One recognised text line; `rect` is in capture pixels (game client area).
+#[derive(Clone)]
 pub struct OcrLine {
     pub text: String,
     pub rect: Rect,
@@ -29,10 +31,20 @@ pub struct Hit {
 pub struct View {
     pub hits: Vec<Hit>,
     pub status: (Color32, String),
+    /// Set instead of prices when the screen is a desecrated reveal.
+    pub reveal: Option<reveal::Reveal>,
 }
 
 impl View {
-    pub fn new(outcome: Outcome, snap: Option<&PriceSnapshot>) -> Self {
+    /// `item` is the last price-checked item, for reveal chances.
+    pub fn new(outcome: Outcome, snap: Option<&PriceSnapshot>, item: Option<reveal::Item>) -> Self {
+        if let Ok(lines) = &outcome
+            && let Ok(db) = reveal::db()
+            && let Some(cards) = reveal::detect(db, lines, item.as_ref(), &reveal::Omens::default())
+        {
+            let reveal = reveal::Reveal { cards, item, omens: Default::default() };
+            return Self { hits: Vec::new(), status: (ACCENT, String::new()), reveal: Some(reveal) };
+        }
         let (hits, status) = match (outcome, snap) {
             (Err(e), _) => (Vec::new(), (RED, e)),
             (Ok(_), None) => (Vec::new(), (AMBER, "Prices are not loaded yet".into())),
@@ -46,7 +58,7 @@ impl View {
                 (hits, status)
             }
         };
-        Self { hits, status }
+        Self { hits, status, reveal: None }
     }
 }
 
@@ -108,7 +120,11 @@ fn distance(a: &[char], b: &[char]) -> usize {
 /// The candidate `text` names: exact after `normalise`, else the single closest one within about
 /// one edit per eight characters. Ties between different names are rejected.
 pub fn best_match<'a, T>(text: &str, names: &'a [(String, T)]) -> Option<&'a T> {
-    let want = normalise(text);
+    closest(&normalise(text), names)
+}
+
+/// `best_match` for text already in the same normal form as `names`.
+pub fn closest<'a, T>(want: &str, names: &'a [(String, T)]) -> Option<&'a T> {
     if want.is_empty() {
         return None;
     }
@@ -168,8 +184,12 @@ pub fn chip_anchor(line: Rect) -> Pos2 {
     pos2(line.right() + 10.0, line.center().y)
 }
 
-/// Chips beside each hit and the status pill at the top of `screen`.
-pub fn draw(ctx: &egui::Context, view: &View, screen: Rect, origin: Pos2, scale: f32) {
+/// Chips beside each hit (or the reveal cards) and the status pill at the top of `screen`.
+/// Returns the pill's rect: a click there doesn't close the overlay.
+pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, scale: f32) -> Rect {
+    if let Some(r) = &mut view.reveal {
+        return reveal::draw(ctx, r, screen, origin, scale);
+    }
     for (i, h) in view.hits.iter().enumerate() {
         let at = chip_anchor(to_points(h.rect, origin, scale));
         egui::Area::new(Id::unique(("screen_chip", i)))
@@ -191,7 +211,7 @@ pub fn draw(ctx: &egui::Context, view: &View, screen: Rect, origin: Pos2, scale:
             });
     }
     let (color, text) = &view.status;
-    egui::Area::new(Id::unique("screen_status"))
+    let pill = egui::Area::new(Id::unique("screen_status"))
         .order(egui::Order::Tooltip)
         .fixed_pos(screen.center_top() + vec2(0.0, 10.0))
         .pivot(Align2::CENTER_TOP)
@@ -211,6 +231,7 @@ pub fn draw(ctx: &egui::Context, view: &View, screen: Rect, origin: Pos2, scale:
                 });
             });
         });
+    pill.response.rect
 }
 
 static BUSY: AtomicBool = AtomicBool::new(false);
