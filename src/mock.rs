@@ -398,6 +398,7 @@ struct Dev {
 /// Currency: [`POEX2_ROW=<entry index>`]. Price (the simulated overlay; also the default when
 /// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`]
 /// [`POEX2_HOVER=<row>`]. Regex: [`POEX2_REGEX_CAT=0..3`] [`POEX2_REGEX_PICK=id,id!,id>=70`]
+/// [`POEX2_REGEX_STATE=naming|modified`]
 /// (picks are also saved as an in-memory preset).
 struct Shot {
     path: String,
@@ -474,9 +475,18 @@ impl MockApp {
                 regex.set_category(*c);
             }
             if let Ok(picks) = std::env::var("POEX2_REGEX_PICK") {
+                ["increased_monster_damage!", "monster_elemental_resistances!"].iter().for_each(|p| regex.pick(p));
                 let _ = regex.save_preset("Safe");
                 picks.split(',').for_each(|p| regex.pick(p));
                 let _ = regex.save_preset("Juicy T15");
+                match std::env::var("POEX2_REGEX_STATE").as_deref() {
+                    Ok("naming") => regex.start_naming(),
+                    Ok("modified") => regex.pick("increased_pack_size_in_map"),
+                    _ => {}
+                }
+            } else if std::env::var("POEX2_REGEX_STATE").as_deref() == Ok("naming") {
+                regex.pick("item_quantity>=70");
+                regex.start_naming();
             }
         }
         let mut main = MainUi::new(crate::config::load(), regex);

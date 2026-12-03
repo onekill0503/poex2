@@ -42,7 +42,20 @@ pub struct RegexUi {
     /// Message for the preset strip and whether it is an error.
     note: Option<(String, bool)>,
     copied: Option<Instant>,
+    saved: Option<Instant>,
     copy_error: Option<String>,
+}
+
+/// Selections and thresholds in a fixed order, so a preset compares equal to the same picks.
+fn normalized(mut s: Vec<Selection>, mut t: Vec<Threshold>, m: Mode) -> (Vec<Selection>, Vec<Threshold>, Mode) {
+    s.sort_by(|a, b| a.mod_id.cmp(&b.mod_id));
+    t.sort_by(|a, b| a.mod_id.cmp(&b.mod_id));
+    (s, t, m)
+}
+
+/// At most `n` characters, with an ellipsis when cut.
+fn short(s: &str, n: usize) -> String {
+    if s.chars().count() <= n { s.into() } else { format!("{}\u{2026}", s.chars().take(n - 1).collect::<String>()) }
 }
 
 fn index(c: Category) -> usize {
@@ -82,6 +95,7 @@ impl RegexUi {
             active: None,
             note,
             copied: None,
+            saved: None,
             copy_error: None,
         }
     }
@@ -126,6 +140,44 @@ impl RegexUi {
         self.active = Some(name.into());
         self.persist();
         Ok(())
+    }
+
+    /// Replace the stored picks of preset `name` with the current ones, keeping its place.
+    fn update_preset(&mut self, name: &str) {
+        let (sels, thr, mode) = self.request();
+        let all: Vec<Preset> = self.presets.list(self.cat).into_iter().cloned().collect();
+        for p in &all {
+            let _ = self.presets.delete(self.cat, &p.name);
+        }
+        for mut p in all {
+            if p.name == name {
+                (p.selections, p.thresholds, p.mode) = (sels.clone(), thr.clone(), mode);
+            }
+            let _ = self.presets.add(p);
+        }
+        self.persist();
+    }
+
+    /// The loaded preset, when the picks no longer match it.
+    fn modified(&self) -> Option<String> {
+        let name = self.active.as_ref()?;
+        let p = self.presets.get(self.cat, name)?;
+        let (s, t, m) = self.request();
+        let now = normalized(s, t, m);
+        (now != normalized(p.selections.clone(), p.thresholds.clone(), p.mode)).then(|| name.clone())
+    }
+
+    /// Open the inline name field with a free default name.
+    pub fn start_naming(&mut self) {
+        let n = (1..).map(|i| format!("{} {i}", label(self.cat))).find(|n| self.presets.get(self.cat, n).is_none()).unwrap_or_default();
+        self.edit = Edit::Naming(n);
+        self.note = None;
+    }
+
+    fn mark_saved(&mut self, ctx: &egui::Context) {
+        self.saved = Some(Instant::now());
+        // One repaint to drop the "Saved" state; no loop.
+        ctx.request_repaint_after(COPIED_FOR);
     }
 
     fn request(&self) -> (Vec<Selection>, Vec<Threshold>, Mode) {
@@ -181,7 +233,6 @@ impl RegexUi {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 6.0;
         self.tabs(ui);
-        self.preset_strip(ui);
         ui.add_space(4.0);
         let avail = ui.available_rect_before_wrap();
         let side = (avail.width() * 0.4).clamp(240.0, 320.0);
@@ -193,12 +244,10 @@ impl RegexUi {
         });
         ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
             self.result_bar(ui);
-            ui.add_space(6.0);
-            for tip in [
-                "Click a mod once to want it, again to avoid it, a third time to clear it.",
-                "Rows with a number take a minimum.",
-                "Right-click a preset to rename or delete it.",
-            ] {
+            ui.add_space(14.0);
+            self.preset_list(ui);
+            ui.add_space(14.0);
+            for tip in ["Click a mod once to want it, again to avoid it, a third time to clear it.", "Rows with a number take a minimum."] {
                 ui.add(egui::Label::new(txt(tip, 11.5, FAINT)).wrap());
             }
         });
@@ -227,115 +276,149 @@ impl RegexUi {
                 let b = egui::Button::new(txt(t, 11.5, MUTED)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(4);
                 if ui.add(b).on_hover_text(format!("{tip}\nRows with a minimum are always required.")).clicked() {
                     p.mode = if p.mode == Mode::Any { Mode::All } else { Mode::Any };
-                    self.active = None;
                     self.out = None;
                 }
             });
         });
     }
 
-    fn preset_strip(&mut self, ui: &mut egui::Ui) {
-        let names: Vec<String> = self.presets.list(self.cat).iter().map(|p| p.name.clone()).collect();
-        let mut load = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-            ui.label(txt("Presets", 11.0, FAINT));
-            ui.add_space(4.0);
-            for n in &names {
-                if let Edit::Renaming { old, name } = &mut self.edit
-                    && old == n
-                {
-                    let r = ui.add(egui::TextEdit::singleline(name).font(semi(11.5)).desired_width(90.0).margin(Margin::symmetric(6, 2)));
-                    if r.lost_focus() {
-                        let (old, new) = (old.clone(), name.trim().to_string());
-                        if ui.input(|i| i.key_pressed(Key::Enter)) && !new.is_empty() {
-                            match self.presets.rename(self.cat, &old, &new) {
-                                Ok(()) => {
-                                    if self.active.as_deref() == Some(old.as_str()) {
-                                        self.active = Some(new);
-                                    }
-                                    self.persist();
-                                }
-                                Err(e) => self.note = Some((e.to_string(), true)),
-                            }
-                        }
-                        self.edit = Edit::None;
-                    }
-                    continue;
-                }
-                let on = self.active.as_deref() == Some(n.as_str());
-                let b = egui::Button::new(txt(n, 11.5, if on { BG } else { TEXT }))
-                    .fill(if on { ACCENT } else { RAISED })
-                    .corner_radius(4)
-                    .min_size(vec2(0.0, 20.0));
-                let r = ui.add(b).on_hover_text("Click to load. Right-click to rename or delete.");
-                if r.clicked() {
-                    load = Some(n.clone());
-                }
-                r.context_menu(|ui| {
-                    if ui.button("Rename").clicked() {
-                        self.edit = Edit::Renaming { old: n.clone(), name: n.clone() };
-                        ui.close();
-                    }
-                    if ui.button(txt("Delete", 13.0, RED)).clicked() {
-                        self.edit = Edit::ConfirmDelete(n.clone());
-                        ui.close();
-                    }
-                });
-            }
-            match &mut self.edit {
-                Edit::Naming(name) => {
-                    let id = Id::unique("regex_preset_name");
-                    let r = ui.add(
-                        egui::TextEdit::singleline(name).id(id).hint_text(txt("Name", 11.5, FAINT)).font(semi(11.5)).desired_width(110.0).margin(Margin::symmetric(6, 2)),
-                    );
-                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    let save = ui.add(egui::Button::new(txt("Save", 11.5, ACCENT)).frame(false)).clicked() || enter;
-                    let cancel = ui.add(egui::Button::new(txt("Cancel", 11.5, FAINT)).frame(false)).clicked();
-                    if save {
-                        let n = name.trim().to_string();
-                        if n.is_empty() {
-                            self.note = Some(("Give the preset a name.".into(), true));
-                        } else {
-                            match self.save_preset(&n) {
-                                Ok(()) => self.edit = Edit::None,
-                                Err(e) => self.note = Some((e, true)),
-                            }
-                        }
-                    } else if cancel {
-                        self.edit = Edit::None;
-                    }
-                }
-                Edit::ConfirmDelete(n) => {
-                    let n = n.clone();
-                    ui.label(txt(format!("Delete \u{201C}{n}\u{201D}?"), 11.5, MUTED));
-                    if ui.add(egui::Button::new(txt("Delete", 11.5, RED)).frame(false)).clicked() {
-                        let _ = self.presets.delete(self.cat, &n);
-                        if self.active.as_deref() == Some(n.as_str()) {
-                            self.active = None;
-                        }
-                        self.edit = Edit::None;
-                        self.persist();
-                    }
-                    if ui.add(egui::Button::new(txt("Keep", 11.5, FAINT)).frame(false)).clicked() {
-                        self.edit = Edit::None;
-                    }
-                }
-                _ => {
-                    let r = ui.add(egui::Button::new(txt("+ Save", 11.5, MUTED)).frame(false));
-                    if r.on_hover_text("Save the current picks as a preset").clicked() {
-                        self.edit = Edit::Naming(String::new());
-                        self.note = None;
-                        ui.memory_mut(|m| m.request_focus(Id::unique("regex_preset_name")));
-                    }
-                }
+    /// Saved presets of this category: click to load, "⋯" (or right-click) to rename or delete.
+    fn preset_list(&mut self, ui: &mut egui::Ui) {
+        let all: Vec<(String, usize)> = self.presets.list(self.cat).iter().map(|p| (p.name.clone(), p.selections.len())).collect();
+        let modified = self.modified();
+        ui.horizontal(|ui| {
+            ui.label(txt("PRESETS", 10.5, MUTED));
+            if !all.is_empty() {
+                ui.label(txt(all.len().to_string(), 10.5, FAINT));
             }
         });
+        if let Some((msg, err)) = &self.note {
+            ui.add(egui::Label::new(txt(msg, 11.0, if *err { RED } else { MUTED })).wrap());
+        }
+        if all.is_empty() {
+            ui.add(egui::Label::new(txt("No saved presets yet \u{2014} pick mods and press Save preset.", 11.5, FAINT)).wrap());
+            return;
+        }
+        let mut load = None;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (n, picks) in &all {
+            let id = Id::unique(("regex_preset", index(self.cat), n));
+            if let Edit::Renaming { old, name } = &mut self.edit
+                && old == n
+            {
+                let r = ui.add(egui::TextEdit::singleline(name).id(id.with("rename")).font(semi(12.0)).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 5)));
+                if !r.has_focus() && !r.lost_focus() {
+                    r.request_focus();
+                }
+                if r.lost_focus() {
+                    let (old, new) = (old.clone(), name.trim().to_string());
+                    if ui.input(|i| i.key_pressed(Key::Enter)) && !new.is_empty() {
+                        match self.presets.rename(self.cat, &old, &new) {
+                            Ok(()) => {
+                                if self.active.as_deref() == Some(old.as_str()) {
+                                    self.active = Some(new);
+                                }
+                                self.persist();
+                            }
+                            Err(e) => self.note = Some((e.to_string(), true)),
+                        }
+                    }
+                    self.edit = Edit::None;
+                }
+                continue;
+            }
+            if let Edit::ConfirmDelete(d) = &self.edit
+                && d == n
+            {
+                let n = n.clone();
+                egui::Frame::new().fill(RED.gamma_multiply(0.08)).corner_radius(6).inner_margin(Margin::symmetric(10, 5)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(txt(format!("Delete \u{201C}{}\u{201D}?", short(&n, 18)), 12.0, TEXT));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add(egui::Button::new(txt("Keep", 11.5, MUTED)).frame(false)).clicked() {
+                                self.edit = Edit::None;
+                            }
+                            if ui.add(egui::Button::new(bold("Delete", 11.5, RED)).frame(false)).clicked() {
+                                let _ = self.presets.delete(self.cat, &n);
+                                if self.active.as_deref() == Some(n.as_str()) {
+                                    self.active = None;
+                                }
+                                self.edit = Edit::None;
+                                self.persist();
+                            }
+                        });
+                    });
+                });
+                continue;
+            }
+            let on = self.active.as_deref() == Some(n.as_str());
+            let changed = on && modified.is_some();
+            let hov = row_hover(ui, id);
+            let bg = ui.painter().add(Shape::Noop);
+            let mut menu = None;
+            let resp = ui
+                .scope_builder(UiBuilder::new().id_salt(id).sense(Sense::click()), |ui| {
+                    egui::Frame::new().inner_margin(Margin { left: 12, right: 4, top: 4, bottom: 4 }).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(20.0);
+                            ui.label(if on { bold(short(n, 22), 12.5, TEXT) } else { txt(short(n, 22), 12.5, MUTED.lerp_to_gamma(TEXT, hov)) });
+                            ui.label(txt(if changed { "edited".to_string() } else { format!("{picks} mod{}", if *picks == 1 { "" } else { "s" }) }, 11.0, if changed { AMBER } else { FAINT }));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                // Kebab: three painted dots in a frameless button that opens the menu.
+                                let kebab = egui::Button::new("").frame(false).min_size(vec2(24.0, 20.0));
+                                let (mr, _) = egui::containers::menu::MenuButton::from_button(kebab).ui(ui, |ui| {
+                                    if ui.button("Rename").clicked() {
+                                        menu = Some(false);
+                                    }
+                                    if ui.button(txt("Delete", 13.0, RED)).clicked() {
+                                        menu = Some(true);
+                                    }
+                                });
+                                let c = if mr.hovered() { TEXT } else { MUTED.gamma_multiply(0.5 + 0.5 * hov) };
+                                for dx in [-5.0, 0.0, 5.0] {
+                                    ui.painter().circle_filled(mr.rect.center() + vec2(dx, 0.0), 1.6, c);
+                                }
+                                mr.on_hover_text("Rename or delete");
+                            });
+                        });
+                    });
+                })
+                .response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Load this preset");
+            resp.context_menu(|ui| {
+                if ui.button("Rename").clicked() {
+                    menu = Some(false);
+                    ui.close();
+                }
+                if ui.button(txt("Delete", 13.0, RED)).clicked() {
+                    menu = Some(true);
+                    ui.close();
+                }
+            });
+            match menu {
+                Some(false) => self.edit = Edit::Renaming { old: n.clone(), name: n.clone() },
+                Some(true) => self.edit = Edit::ConfirmDelete(n.clone()),
+                None => {}
+            }
+            if resp.clicked() {
+                load = Some(n.clone());
+            }
+            let rect = resp.rect;
+            ui.ctx().data_mut(|d| d.insert_temp(id, rect));
+            let bar = Rect::from_min_max(pos2(rect.left() + 3.0, rect.top() + 6.0), pos2(rect.left() + 5.0, rect.bottom() - 6.0));
+            ui.painter().set(
+                bg,
+                Shape::Vec(vec![
+                    Shape::rect_filled(rect, 6, Color32::from_white_alpha((hov * 9.0) as u8)),
+                    Shape::rect_filled(bar, 1, if on { ACCENT.gamma_multiply(0.8) } else { Color32::TRANSPARENT }),
+                ]),
+            );
+        }
         if let Some(n) = load {
             self.load_preset(&n);
-        }
-        if let Some((msg, err)) = &self.note {
-            ui.label(txt(msg, 11.0, if *err { RED } else { MUTED }));
         }
     }
 
@@ -389,9 +472,59 @@ impl RegexUi {
             ui.vertical_centered(|ui| ui.label(txt("No mod matches that filter.", 12.0, MUTED)));
         }
         if changed {
-            self.active = None;
             self.changed();
         }
+    }
+
+    /// Copy (primary) beside Save preset / Update (secondary).
+    fn action_row(&self, ui: &mut egui::Ui, out: &Output, copied: bool, copy: &mut bool) -> Option<SaveAction> {
+        let mut act = None;
+        let picked = !self.picks[index(self.cat)].choice.is_empty();
+        let modified = self.modified();
+        let saved = self.saved.is_some_and(|t| t.elapsed() < COPIED_FOR);
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (t, fill) = if copied { ("Copied", GREEN) } else { ("Copy", ACCENT) };
+                let b = egui::Button::new(bold(t, 13.0, BG)).fill(fill).corner_radius(6).min_size(vec2(84.0, 28.0));
+                *copy = ui.add_enabled(!out.regex.is_empty(), b).on_hover_text("Copy to the clipboard, then paste into the game's search box").clicked();
+                ui.add_space(2.0);
+                let (label, c) = if !picked {
+                    ("Save preset".to_string(), FAINT)
+                } else if saved {
+                    ("Saved".to_string(), GREEN)
+                } else if let Some(n) = &modified {
+                    (format!("Update \u{201C}{}\u{201D}", short(n, 12)), TEXT)
+                } else {
+                    ("Save preset".to_string(), TEXT)
+                };
+                let b = egui::Button::new(bold(label, 13.0, c))
+                    .fill(Color32::TRANSPARENT)
+                    .stroke(Stroke::new(1.0, if saved { GREEN.gamma_multiply(0.6) } else if picked { MUTED.gamma_multiply(0.6) } else { LINE_HI }))
+                    .corner_radius(6)
+                    .min_size(vec2(0.0, 28.0));
+                let r = ui.add_enabled(picked, b);
+                let r = if picked {
+                    r.on_hover_text(if modified.is_some() { "Overwrite the loaded preset with these picks" } else { "Save these picks to reuse later" })
+                } else {
+                    r.on_disabled_hover_text("Pick some mods first")
+                };
+                if r.clicked() && !saved {
+                    act = Some(match &modified {
+                        Some(n) => SaveAction::Update(n.clone()),
+                        None => SaveAction::New,
+                    });
+                }
+            });
+        });
+        if modified.is_some() && !saved {
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                let r = ui.add(egui::Button::new(txt("Save as new", 11.5, MUTED)).frame(false)).on_hover_cursor(egui::CursorIcon::PointingHand);
+                if r.clicked() {
+                    act = Some(SaveAction::New);
+                }
+            });
+        }
+        act
     }
 
     fn result_bar(&mut self, ui: &mut egui::Ui) {
@@ -399,6 +532,8 @@ impl RegexUi {
         let out = self.output().clone();
         let mut copy = false;
         let mut clear = false;
+        let mut naming = None;
+        let mut action = None;
         egui::Frame::new().fill(RAISED).corner_radius(8).inner_margin(Margin::same(10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 6.0;
@@ -437,18 +572,47 @@ impl RegexUi {
                 if let Some(e) = &self.copy_error {
                     ui.label(txt(e, 11.0, RED)).on_hover_text(e);
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let enabled = !out.regex.is_empty();
-                    let (t, fill) = if copied { ("Copied", GREEN) } else { ("Copy", ACCENT) };
-                    let b = egui::Button::new(bold(t, 13.0, BG)).fill(fill).corner_radius(6).min_size(vec2(84.0, 28.0));
-                    copy = ui.add_enabled(enabled, b).on_hover_text("Copy to the clipboard, then paste into the game's search box").clicked();
-                    ui.add_space(6.0);
-                    if enabled {
-                        clear = ui.add(egui::Button::new(txt("Clear", 11.5, FAINT)).frame(false)).clicked();
-                    }
-                });
+                if !out.regex.is_empty() {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        clear = ui.add(egui::Button::new(txt("Clear", 11.5, FAINT)).frame(false)).on_hover_text("Clear all picks").clicked();
+                    });
+                }
             });
+            if let Edit::Naming(name) = &mut self.edit {
+                naming = Some(name_row(ui, name));
+            } else {
+                action = self.action_row(ui, &out, copied, &mut copy);
+            }
         });
+        match naming {
+            Some(NameAction::Save) => {
+                if let Edit::Naming(name) = &self.edit {
+                    let n = name.trim().to_string();
+                    if n.is_empty() {
+                        self.note = Some(("Give the preset a name.".into(), true));
+                    } else {
+                        match self.save_preset(&n) {
+                            Ok(()) => {
+                                self.edit = Edit::None;
+                                self.note = None;
+                                self.mark_saved(ui.ctx());
+                            }
+                            Err(e) => self.note = Some((e, true)),
+                        }
+                    }
+                }
+            }
+            Some(NameAction::Cancel) => self.edit = Edit::None,
+            _ => {}
+        }
+        match action {
+            Some(SaveAction::New) => self.start_naming(),
+            Some(SaveAction::Update(n)) => {
+                self.update_preset(&n);
+                self.mark_saved(ui.ctx());
+            }
+            None => {}
+        }
         if copy {
             match copy_to_clipboard(&out.regex) {
                 Ok(()) => {
@@ -464,6 +628,47 @@ impl RegexUi {
             self.clear();
         }
     }
+}
+
+enum NameAction {
+    Typing,
+    Save,
+    Cancel,
+}
+
+enum SaveAction {
+    New,
+    Update(String),
+}
+
+/// Inline preset name field: Enter or Save confirms, Esc or Cancel drops it.
+fn name_row(ui: &mut egui::Ui, name: &mut String) -> NameAction {
+    let mut act = NameAction::Typing;
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let save = egui::Button::new(bold("Save", 13.0, BG)).fill(ACCENT).corner_radius(6).min_size(vec2(64.0, 28.0));
+            if ui.add(save).clicked() {
+                act = NameAction::Save;
+            }
+            if ui.add(egui::Button::new(txt("Cancel", 11.5, FAINT)).frame(false)).clicked() {
+                act = NameAction::Cancel;
+            }
+            let id = Id::unique("regex_preset_name");
+            let frame = egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.7))).corner_radius(6).inner_margin(Margin::symmetric(8, 5));
+            let r = ui.add(egui::TextEdit::singleline(name).id(id).frame(frame).font(semi(12.5)).hint_text(txt("Preset name", 12.5, FAINT)).desired_width(f32::INFINITY));
+            if !r.has_focus() && !r.lost_focus() && matches!(act, NameAction::Typing) {
+                r.request_focus();
+            }
+            if r.lost_focus() {
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    act = NameAction::Save;
+                } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+                    act = NameAction::Cancel;
+                }
+            }
+        });
+    });
+    act
 }
 
 /// One mod. Clicking the row cycles neutral, want, avoid. Rows with a number take a minimum.
@@ -570,5 +775,12 @@ mod tests {
         assert!(r.output().regex.is_empty());
         r.load_preset("juicy");
         assert_eq!(r.output().regex, out.regex);
+        assert_eq!(r.modified(), None);
+        r.pick("pack_size>=20");
+        assert_eq!(r.modified().as_deref(), Some("juicy"));
+        r.update_preset("juicy");
+        assert_eq!(r.modified(), None);
+        r.start_naming();
+        assert!(matches!(&r.edit, Edit::Naming(n) if n == "Waystone 1"));
     }
 }
