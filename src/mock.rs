@@ -503,7 +503,12 @@ impl MockApp {
                 regex.start_naming();
             }
         }
-        let mut main = MainUi::new(crate::config::load(), regex);
+        let mut cfg = crate::config::load();
+        if cfg.league.is_empty() {
+            cfg.league = "Mock League".into();
+        }
+        let mut main = MainUi::new(cfg, regex);
+        main.mock_leagues = Some(["Mock League", "Mock Hardcore", "Standard", "Hardcore"].map(String::from).to_vec());
         main.snapshot = Some(Arc::new(snapshot(stale)));
         main.status = (panel::AMBER, "Mock mode".into(), "No game hooks: use the Dev samples below to open the price panel.".into());
         main.page = match view.as_str() {

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 #[derive(Deserialize, Serialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Config {
+    /// Empty until chosen; the first run picks the current challenge league.
     pub league: String,
     pub price_check_hotkey: String,
     pub advanced_hotkey: String,
@@ -18,7 +19,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            league: "Standard".into(),
+            league: String::new(),
             price_check_hotkey: "ctrl+d".into(),
             advanced_hotkey: "ctrl+alt+d".into(),
             regex_hotkey: "ctrl+shift+r".into(),
@@ -27,6 +28,15 @@ impl Default for Config {
             contact: "https://github.com/poex2/poex2".into(),
         }
     }
+}
+
+/// The current challenge league: first softcore, non-SSF league other than Standard.
+pub fn default_league(leagues: &[poex2_types::LeagueInfo]) -> Option<String> {
+    leagues
+        .iter()
+        .map(|l| l.name.as_str())
+        .find(|n| !n.eq_ignore_ascii_case("standard") && !n.eq_ignore_ascii_case("hardcore") && !n.starts_with("HC ") && !n.contains("SSF"))
+        .map(String::from)
 }
 
 fn candidates() -> Vec<PathBuf> {
@@ -74,6 +84,14 @@ pub fn load() -> Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn picks_challenge_league() {
+        let l = |n: &str| poex2_types::LeagueInfo { name: n.into(), tracked: false, fetched_at: None };
+        let list = [l("HC Dawn"), l("Standard"), l("SSF Dawn"), l("Dawn"), l("Hardcore")];
+        assert_eq!(super::default_league(&list).as_deref(), Some("Dawn"));
+        assert_eq!(super::default_league(&[l("Standard"), l("Hardcore")]), None);
+    }
+
     #[test]
     fn round_trips() {
         let c = super::Config { league: "Dawn".into(), ..Default::default() };

@@ -1,5 +1,5 @@
 //! PoEx2 Price Service client: `GET /v1/prices/{league}` with ETag, on EE2's frugal schedule.
-use poex2_types::PriceSnapshot;
+use poex2_types::{LeagueInfo, PriceSnapshot};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -25,6 +25,8 @@ pub struct Status {
     pub error: Option<String>,
     /// When the service last answered (200 or 304), unix seconds.
     pub checked_at: Option<u64>,
+    /// League the service is still preparing prices for (503 + Retry-After); not an error.
+    pub warming: Option<String>,
 }
 
 enum Msg {
@@ -109,12 +111,17 @@ fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str,
     loop {
         let t = now();
         let touched = Some(s.touched.load(Relaxed)).filter(|t| *t > 0);
-        if should_download(t, checked_at, touched) {
+        let mut wait = CHECK_EVERY;
+        if !league.is_empty() && should_download(t, checked_at, touched) {
             let result = download(&agent, base, &league, etag.as_deref());
             let mut st = s.status.lock().unwrap_or_else(|e| e.into_inner());
             match result {
+                Ok(Download::Warming(secs)) => {
+                    wait = Duration::from_secs(secs.clamp(5, 300));
+                    *st = Status { error: None, checked_at: st.checked_at, warming: Some(league.clone()) };
+                }
                 Ok(fresh) => {
-                    if let Some((snap, tag)) = fresh {
+                    if let Download::Fresh(snap, tag) = fresh {
                         if let Some(f) = file
                             && let Err(e) = save(f, &snap)
                         {
@@ -124,15 +131,18 @@ fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str,
                         etag = tag;
                     }
                     checked_at = Some(t);
-                    *st = Status { error: None, checked_at };
+                    *st = Status { error: None, checked_at, warming: None };
                 }
-                Err(e) => st.error = Some(e),
+                Err(e) => {
+                    st.error = Some(e);
+                    st.warming = None;
+                }
             }
             drop(st);
             on_update();
         }
         // Sleep until the next check or a message; handle everything queued meanwhile.
-        let mut msg = match rx.recv_timeout(CHECK_EVERY) {
+        let mut msg = match rx.recv_timeout(wait) {
             Ok(m) => Some(m),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
@@ -152,8 +162,26 @@ fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str,
     }
 }
 
-/// `Ok(None)` on 304 Not Modified.
-fn download(agent: &ureq::Agent, base: &str, league: &str, etag: Option<&str>) -> Result<Option<(PriceSnapshot, Option<String>)>, String> {
+enum Download {
+    Fresh(PriceSnapshot, Option<String>),
+    NotModified,
+    /// The service is preparing the league; retry after this many seconds.
+    Warming(u64),
+}
+
+/// The leagues the price service can serve, from `GET /v1/leagues`.
+pub fn fetch_leagues(base_url: &str, user_agent: &str) -> Result<Vec<LeagueInfo>, String> {
+    let url = format!("{}/v1/leagues", base_url.trim_end_matches('/'));
+    let mut resp = crate::agent(user_agent).get(&url).call().map_err(|e| format!("cannot reach the price service: {e}"))?;
+    let code = resp.status().as_u16();
+    if code != 200 {
+        return Err(format!("price service returned HTTP {code}"));
+    }
+    let body = resp.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| format!("price service: {e}"))?;
+    serde_json::from_slice(&body).map_err(|e| format!("price service sent bad data: {e}"))
+}
+
+fn download(agent: &ureq::Agent, base: &str, league: &str, etag: Option<&str>) -> Result<Download, String> {
     let url = format!("{}/v1/prices/{}", base.trim_end_matches('/'), crate::encode(league));
     let mut req = agent.get(&url);
     if let Some(t) = etag {
@@ -161,12 +189,16 @@ fn download(agent: &ureq::Agent, base: &str, league: &str, etag: Option<&str>) -
     }
     let mut resp = req.call().map_err(|e| format!("cannot reach the price service: {e}"))?;
     match resp.status().as_u16() {
-        304 => Ok(None),
+        304 => Ok(Download::NotModified),
         200 => {
             let tag = resp.headers().get("etag").and_then(|v| v.to_str().ok()).map(String::from);
             let body = resp.body_mut().with_config().limit(64 << 20).read_to_vec().map_err(|e| format!("price service: {e}"))?;
             let snap = serde_json::from_slice(&body).map_err(|e| format!("price service sent bad data: {e}"))?;
-            Ok(Some((snap, tag)))
+            Ok(Download::Fresh(snap, tag))
+        }
+        503 => {
+            let secs = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
+            Ok(Download::Warming(secs.unwrap_or(30)))
         }
         404 => Err(format!("the price service has no prices for {league}")),
         c => Err(format!("price service returned HTTP {c}")),

@@ -157,9 +157,11 @@ impl eframe::App for App {
             m.snapshot = prices.snapshot();
             // Parser trouble (red) outranks the price service's state.
             if m.status.0 != panel::RED {
-                m.status = match prices.status().error {
-                    Some(e) => (panel::AMBER, "Price service offline".into(), format!("{e}. Showing the last saved prices.")),
-                    None => ready(&m.config),
+                let st = prices.status();
+                m.status = match (st.error, st.warming) {
+                    (Some(e), _) => (panel::AMBER, "Price service offline".into(), format!("{e}. Showing the last saved prices.")),
+                    (None, Some(l)) => (panel::AMBER, format!("Preparing prices for {l}\u{2026}"), "The price service is fetching this league; prices appear shortly.".into()),
+                    (None, None) => ready(&m.config),
                 };
             }
             m.show(ui, None);
@@ -235,7 +237,23 @@ fn main() -> eframe::Result {
             }),
         );
     }
-    let cfg = config::load();
+    let mut cfg = config::load();
+    if cfg.league.trim().is_empty() {
+        // First run: take the current challenge league from the price service.
+        let ua = poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &cfg.contact);
+        match poex2_net::fetch_leagues(&cfg.price_service_url, &ua) {
+            Ok(list) => {
+                cfg.league = config::default_league(&list).unwrap_or_else(|| "Standard".into());
+                if let Err(e) = config::save(&cfg) {
+                    eprintln!("poex2: cannot save league: {e}");
+                }
+            }
+            Err(e) => {
+                eprintln!("poex2: cannot list leagues: {e}");
+                cfg.league = "Standard".into();
+            }
+        }
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("poex2 overlay")

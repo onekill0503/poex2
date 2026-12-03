@@ -7,7 +7,7 @@ mod trade;
 use poex2_parser::{ModKind, Rarity};
 use std::time::Duration;
 
-pub use prices::{Prices, Status, should_download};
+pub use prices::{Prices, fetch_leagues, Status, should_download};
 pub use trade::{Query, StatQuery, Trade, TradeError};
 
 /// `poex2/<version> (contact: <contact>)`, sent to every server.

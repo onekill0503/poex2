@@ -6,7 +6,7 @@ use crate::regex_ui::RegexUi;
 use eframe::egui::{self, Align, Color32, Id, Key, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 use global_hotkey::hotkey::HotKey;
 use poex2_types::PriceSnapshot;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub const SIDEBAR_W: f32 = 176.0;
 
@@ -26,8 +26,13 @@ pub struct MainUi {
     pub config: Config,
     /// One line about the overlay at the foot of the sidebar: dot colour, text, hover detail.
     pub status: (Color32, String, String),
+    /// Mock mode: league names for the dropdown instead of asking the price service.
+    pub mock_leagues: Option<Vec<String>>,
     settings: Settings,
 }
+
+/// League names from the price service, filled by a worker thread.
+type Leagues = Arc<Mutex<Option<Result<Vec<String>, String>>>>;
 
 struct Settings {
     draft: Config,
@@ -35,6 +40,9 @@ struct Settings {
     capturing: Option<usize>,
     /// Result of the last save or capture, and whether it is an error.
     note: Option<(String, bool)>,
+    leagues: Leagues,
+    /// A league list request was started since Settings was opened.
+    asked: bool,
 }
 
 /// "ctrl+shift+r" as "Ctrl + Shift + R".
@@ -56,7 +64,8 @@ impl MainUi {
             market: Market::default(),
             regex,
             snapshot: None,
-            settings: Settings { draft: config.clone(), capturing: None, note: None },
+            settings: Settings { draft: config.clone(), capturing: None, note: None, leagues: Leagues::default(), asked: false },
+            mock_leagues: None,
             status: (FAINT, String::new(), String::new()),
             config,
         }
@@ -69,6 +78,9 @@ impl MainUi {
             .resizable(false)
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 10, right: 10, top: 16, bottom: 12 }))
             .show(ui, |ui| self.sidebar(ui, dev));
+        if self.page != Page::Settings {
+            self.settings.asked = false;
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 18, bottom: 16 }))
             .show(ui, |ui| match self.page {
@@ -138,7 +150,61 @@ impl MainUi {
             let s = &mut self.settings;
             section(ui, "League");
             let frame = egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(5).inner_margin(Margin::symmetric(8, 5));
-            ui.add(egui::TextEdit::singleline(&mut s.draft.league).frame(frame).font(egui::FontId::proportional(13.0)).desired_width(240.0));
+            if !s.asked {
+                s.asked = true;
+                match &self.mock_leagues {
+                    Some(l) => *s.leagues.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(l.clone())),
+                    None => {
+                        *s.leagues.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        let (slot, ctx) = (s.leagues.clone(), ui.ctx().clone());
+                        let (url, ua) = (s.draft.price_service_url.clone(), poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &s.draft.contact));
+                        std::thread::spawn(move || {
+                            let r = poex2_net::fetch_leagues(&url, &ua).map(|l| l.into_iter().map(|l| l.name).collect());
+                            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+                            ctx.request_repaint();
+                        });
+                    }
+                }
+            }
+            let loaded = s.leagues.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            match loaded {
+                Some(Ok(names)) => {
+                    let before = s.draft.league.clone();
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("league")
+                            .selected_text(txt(if before.is_empty() { "Choose a league" } else { &before }, 13.0, TEXT))
+                            .width(240.0)
+                            .show_ui(ui, |ui| {
+                                let current = (!before.is_empty() && !names.contains(&before)).then(|| before.clone());
+                                for n in current.iter().chain(&names) {
+                                    ui.selectable_value(&mut s.draft.league, n.clone(), txt(n, 13.0, TEXT));
+                                }
+                            });
+                        if ui.add(egui::Button::new(txt("Refresh", 11.5, FAINT)).frame(false)).clicked() {
+                            s.asked = false;
+                        }
+                    });
+                    if s.draft.league != before {
+                        // Applies at once: the saved config carries the new league, other edits wait for Save.
+                        self.config.league = s.draft.league.clone();
+                        if let Err(e) = config::save(&self.config) {
+                            s.note = Some((format!("Could not save: {e}"), true));
+                        }
+                    }
+                }
+                None => {
+                    ui.add_enabled(false, egui::Button::new(txt(if s.draft.league.is_empty() { "Loading leagues\u{2026}" } else { &s.draft.league }, 13.0, MUTED)).min_size(vec2(240.0, 26.0)));
+                }
+                Some(Err(_)) => {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut s.draft.league).frame(frame).font(egui::FontId::proportional(13.0)).desired_width(240.0));
+                        if ui.add(egui::Button::new(txt("Retry", 11.5, FAINT)).frame(false)).clicked() {
+                            s.asked = false;
+                        }
+                    });
+                    ui.label(txt("Couldn\u{2019}t load leagues \u{2014} check the price service URL.", 11.5, MUTED));
+                }
+            }
             ui.label(txt("Trade searches and prices use this league.", 11.5, FAINT));
 
             section(ui, "Hotkeys");
