@@ -142,10 +142,11 @@ impl MainUi {
             ui.label(txt("Trade searches and prices use this league.", 11.5, FAINT));
 
             section(ui, "Hotkeys");
-            let rows: [(&str, &str); 3] = [
+            let rows: [(&str, &str); 4] = [
                 ("Price check", "Copies the item under the cursor and opens the price panel."),
                 ("Advanced price check", "Same, with mod tiers and roll ranges."),
                 ("Open regex", "Brings this window forward on the Regex page."),
+                ("Screen price check", "Reads the game screen once and prices each listed item."),
             ];
             for (k, (name, help)) in rows.into_iter().enumerate() {
                 hotkey_row(ui, s, k, name, help);
@@ -245,7 +246,8 @@ fn hotkey_field(c: &mut Config, k: usize) -> &mut String {
     match k {
         0 => &mut c.price_check_hotkey,
         1 => &mut c.advanced_hotkey,
-        _ => &mut c.regex_hotkey,
+        2 => &mut c.regex_hotkey,
+        _ => &mut c.screen_check_hotkey,
     }
 }
 

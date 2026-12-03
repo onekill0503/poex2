@@ -1,0 +1,417 @@
+//! Screen price check: on one key press, capture the game's client area once, read it with the
+//! Windows OCR engine, and put a price chip beside each line that names a priced item. The image
+//! stays in memory for the OCR call only; it is never saved or sent anywhere.
+use crate::panel::{self, ACCENT, AMBER, BG, LINE_HI, RED, TEXT};
+use eframe::egui::{self, Align2, Color32, Id, Margin, Pos2, Rect, Sense, Stroke, pos2, vec2};
+use poex2_types::{PriceEntry, PriceSnapshot};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::Sender;
+
+/// One recognised text line; `rect` is in capture pixels (game client area).
+pub struct OcrLine {
+    pub text: String,
+    pub rect: Rect,
+}
+
+/// What one key press produced: the OCR lines, or why there are none.
+pub type Outcome = Result<Vec<OcrLine>, String>;
+
+/// A line that named a priced item. `value` is in `cur` ("ex" or "div") for the whole quantity.
+pub struct Hit {
+    pub rect: Rect,
+    pub name: String,
+    pub qty: u32,
+    pub value: f64,
+    pub cur: &'static str,
+}
+
+/// What the overlay shows for one screen check.
+pub struct View {
+    pub hits: Vec<Hit>,
+    pub status: (Color32, String),
+}
+
+impl View {
+    pub fn new(outcome: Outcome, snap: Option<&PriceSnapshot>) -> Self {
+        let (hits, status) = match (outcome, snap) {
+            (Err(e), _) => (Vec::new(), (RED, e)),
+            (Ok(_), None) => (Vec::new(), (AMBER, "Prices are not loaded yet".into())),
+            (Ok(lines), Some(s)) => {
+                let hits = price_lines(&lines, s);
+                let status = match hits.len() {
+                    0 => (AMBER, "No priced items found on screen".into()),
+                    1 => (ACCENT, "1 price".into()),
+                    n => (ACCENT, format!("{n} prices")),
+                };
+                (hits, status)
+            }
+        };
+        Self { hits, status }
+    }
+}
+
+/// "6x Armourer's Scrap" -> (6, "Armourer's Scrap"); a line without a quantity counts once.
+/// OCR often reads the "1" as l, I or |.
+pub fn parse_line(text: &str) -> (u32, &str) {
+    let t = text.trim();
+    let n = t.find(|c: char| !(c.is_ascii_digit() || "lI|Oo".contains(c))).unwrap_or(t.len());
+    let (num, rest) = t.split_at(n);
+    let mut rest = rest.trim_start().chars();
+    if n > 0 && matches!(rest.next(), Some('x' | 'X' | '\u{d7}')) {
+        let name = rest.as_str();
+        let digits: String = num.chars().map(|c| match c {
+            'l' | 'I' | '|' => '1',
+            'O' | 'o' => '0',
+            c => c,
+        }).collect();
+        if name.starts_with(char::is_whitespace)
+            && let Ok(q) = digits.parse::<u32>()
+            && (1..=9999).contains(&q)
+        {
+            return (q, name.trim());
+        }
+    }
+    (1, t)
+}
+
+/// Lowercase, no punctuation (apostrophes go either way in OCR), and the usual OCR confusions
+/// folded together: 1/l/i/|, 0/o, rn/m.
+pub fn normalise(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars().flat_map(char::to_lowercase) {
+        let c = match c {
+            '1' | 'i' | '|' | '!' => 'l',
+            '0' => 'o',
+            c => c,
+        };
+        if c.is_alphanumeric() {
+            out.push(c);
+        } else if c.is_whitespace() && !out.is_empty() && !out.ends_with(' ') {
+            out.push(' ');
+        }
+    }
+    out.trim_end().replace("rn", "m")
+}
+
+fn distance(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + (ca != cb) as usize).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// The candidate `text` names: exact after `normalise`, else the single closest one within about
+/// one edit per eight characters. Ties between different names are rejected.
+pub fn best_match<'a, T>(text: &str, names: &'a [(String, T)]) -> Option<&'a T> {
+    let want = normalise(text);
+    if want.is_empty() {
+        return None;
+    }
+    if let Some((_, t)) = names.iter().find(|(n, _)| *n == want) {
+        return Some(t);
+    }
+    let a: Vec<char> = want.chars().collect();
+    let limit = a.len() / 8;
+    let mut best: Option<(usize, &str, &T)> = None;
+    let mut tied = false;
+    for (n, t) in names {
+        let b: Vec<char> = n.chars().collect();
+        if limit == 0 || a.len().abs_diff(b.len()) > limit {
+            continue;
+        }
+        let d = distance(&a, &b);
+        match best {
+            _ if d > limit => {}
+            Some((bd, bn, _)) if d > bd || (d == bd && bn == n) => {}
+            Some((bd, _, _)) if d == bd => tied = true,
+            _ => {
+                best = Some((d, n, t));
+                tied = false;
+            }
+        }
+    }
+    best.filter(|_| !tied).map(|(_, _, t)| t)
+}
+
+/// Prices every OCR line that names an item in the snapshot.
+pub fn price_lines(lines: &[OcrLine], snap: &PriceSnapshot) -> Vec<Hit> {
+    let names: Vec<(String, &PriceEntry)> = snap.entries.iter().map(|e| (normalise(&e.name), e)).collect();
+    lines
+        .iter()
+        .filter_map(|l| {
+            let (qty, name) = parse_line(&l.text);
+            let e = *best_match(name, &names)?;
+            let n = qty as f64;
+            let rate = snap.divine_in_exalted;
+            let (value, cur) = match e.value_exalted.or(rate.map(|r| e.value_divine * r)) {
+                Some(x) if rate.is_some_and(|r| x * n >= r) => (e.value_divine * n, "div"),
+                Some(x) => (x * n, "ex"),
+                None => (e.value_divine * n, "div"),
+            };
+            Some(Hit { rect: l.rect, name: e.name.clone(), qty, value, cur })
+        })
+        .collect()
+}
+
+/// Capture pixels to screen points: pixel (0, 0) lands on `origin`, one pixel is `scale` points.
+pub fn to_points(r: Rect, origin: Pos2, scale: f32) -> Rect {
+    Rect::from_min_max(origin + r.min.to_vec2() * scale, origin + r.max.to_vec2() * scale)
+}
+
+/// Where a chip's left-centre goes for a line drawn at `line` (points).
+pub fn chip_anchor(line: Rect) -> Pos2 {
+    pos2(line.right() + 10.0, line.center().y)
+}
+
+/// Chips beside each hit and the status pill at the top of `screen`.
+pub fn draw(ctx: &egui::Context, view: &View, screen: Rect, origin: Pos2, scale: f32) {
+    for (i, h) in view.hits.iter().enumerate() {
+        let at = chip_anchor(to_points(h.rect, origin, scale));
+        egui::Area::new(Id::unique(("screen_chip", i)))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(at)
+            .pivot(Align2::LEFT_CENTER)
+            .constrain_to(screen)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(BG.gamma_multiply(0.94))
+                    .stroke(Stroke::new(1.0, LINE_HI))
+                    .corner_radius(5)
+                    .inner_margin(Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        let tip = if h.qty > 1 { format!("{} \u{d7} {}", h.qty, h.name) } else { h.name.clone() };
+                        panel::amount(ui, panel::bold(panel::num(h.value), 13.5, ACCENT), h.cur, 16.0).on_hover_text(tip);
+                    });
+            });
+    }
+    let (color, text) = &view.status;
+    egui::Area::new(Id::unique("screen_status"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(screen.center_top() + vec2(0.0, 10.0))
+        .pivot(Align2::CENTER_TOP)
+        .constrain_to(screen)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            egui::Frame::new().fill(BG.gamma_multiply(0.96)).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(13).inner_margin(Margin::symmetric(11, 5)).show(ui, |ui| {
+                ui.set_max_width(520.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    let (r, _) = ui.allocate_exact_size(vec2(6.0, 6.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 3.0, *color);
+                    ui.label(panel::bold("Screen check", 12.5, TEXT));
+                    ui.label(panel::txt("\u{b7}", 12.5, panel::FAINT));
+                    ui.add(egui::Label::new(panel::txt(text, 12.5, *color)).wrap());
+                    ui.label(panel::txt("\u{b7}  Esc to close", 12.5, panel::MUTED));
+                });
+            });
+        });
+}
+
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Called per hotkey press: one capture and one OCR pass on a worker thread. Nothing is sent to
+/// the game. Ignored unless the game is in front, and while a previous press is still running.
+pub fn on_hotkey(tx: Sender<Outcome>, ctx: egui::Context) {
+    if !crate::win::game_foreground() || BUSY.swap(true, SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _ = tx.send(ocr::read());
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+        BUSY.store(false, SeqCst);
+    });
+}
+
+#[cfg(windows)]
+mod ocr {
+    use super::{OcrLine, Outcome};
+    use eframe::egui::{Rect, pos2};
+    use windows::Globalization::Language;
+    use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Storage::Streams::DataWriter;
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PW_CLIENTONLY, PrintWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, PW_RENDERFULLCONTENT};
+    use windows::core::h;
+
+    const NO_OCR: &str = "Windows text recognition is not installed. Add it in Windows Settings > Time & language > Language & region: add English (United States), or open its Language options and install Optical character recognition. Then press the key again.";
+
+    /// One BGRA copy of the client area, top-down. `screen` copies that area of the desktop
+    /// instead of asking the window to draw itself.
+    fn grab(hwnd: HWND, w: i32, h: i32, screen: bool) -> Option<Vec<u8>> {
+        let owner = if screen { None } else { Some(hwnd) };
+        unsafe {
+            let src = GetDC(owner);
+            let mem = CreateCompatibleDC(Some(src));
+            let bmp = CreateCompatibleBitmap(src, w, h);
+            let old = SelectObject(mem, bmp.into());
+            let ok = if screen {
+                let mut p = POINT::default();
+                ClientToScreen(hwnd, &mut p).as_bool() && BitBlt(mem, 0, 0, w, h, Some(src), p.x, p.y, SRCCOPY).is_ok()
+            } else {
+                PrintWindow(hwnd, mem, PRINT_WINDOW_FLAGS(PW_CLIENTONLY.0 | PW_RENDERFULLCONTENT)).as_bool()
+            };
+            SelectObject(mem, old);
+            let mut info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut px = vec![0u8; w as usize * h as usize * 4];
+            let rows = if ok { GetDIBits(mem, bmp, 0, h as u32, Some(px.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS) } else { 0 };
+            let _ = DeleteObject(bmp.into());
+            let _ = DeleteDC(mem);
+            ReleaseDC(owner, src);
+            (rows == h).then_some(px)
+        }
+    }
+
+    /// The game's client area. PrintWindow reads the game's own surface, so the overlay is not in
+    /// it; when that comes back black (some GPU paths), the same area is copied from the screen.
+    fn capture(hwnd: HWND) -> Option<(i32, i32, Vec<u8>)> {
+        let mut r = RECT::default();
+        unsafe { GetClientRect(hwnd, &mut r).ok()? };
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let lit = |p: &Vec<u8>| p.as_chunks::<4>().0.iter().any(|c| c[..3] != [0, 0, 0]);
+        let mut px = grab(hwnd, w, h, false).filter(lit).or_else(|| grab(hwnd, w, h, true))?;
+        // GDI leaves alpha undefined; the OCR bitmap wants it opaque.
+        px.as_chunks_mut::<4>().0.iter_mut().for_each(|c| c[3] = 255);
+        Some((w, h, px))
+    }
+
+    fn engine() -> Option<OcrEngine> {
+        Language::CreateLanguage(h!("en-US"))
+            .and_then(|l| OcrEngine::TryCreateFromLanguage(&l))
+            .or_else(|_| OcrEngine::TryCreateFromUserProfileLanguages())
+            .ok()
+    }
+
+    fn recognise(engine: &OcrEngine, w: i32, h: i32, px: &[u8]) -> windows::core::Result<Vec<OcrLine>> {
+        let writer = DataWriter::new()?;
+        writer.WriteBytes(px)?;
+        let bitmap = SoftwareBitmap::CreateCopyFromBuffer(&writer.DetachBuffer()?, BitmapPixelFormat::Bgra8, w, h)?;
+        let result = engine.RecognizeAsync(&bitmap)?.join()?;
+        let mut out = Vec::new();
+        for line in result.Lines()? {
+            let mut rect = Rect::NOTHING;
+            for word in line.Words()? {
+                let b = word.BoundingRect()?;
+                rect = rect.union(Rect::from_min_size(pos2(b.X, b.Y), eframe::egui::vec2(b.Width, b.Height)));
+            }
+            if rect.is_positive() {
+                out.push(OcrLine { text: line.Text()?.to_string_lossy(), rect });
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn read() -> Outcome {
+        let engine = engine().ok_or(NO_OCR)?;
+        let hwnd = crate::win::game_window().ok_or("The game window was not found.")?;
+        let (w, h, px) = capture(hwnd).ok_or("Could not capture the game window.")?;
+        let max = OcrEngine::MaxImageDimension().unwrap_or(10_000) as i32;
+        if w > max || h > max {
+            return Err(format!("The game window is larger than Windows OCR accepts ({max} px)."));
+        }
+        recognise(&engine, w, h, &px).map_err(|e| format!("Text recognition failed: {}", e.message()))
+    }
+}
+
+#[cfg(not(windows))]
+mod ocr {
+    pub fn read() -> super::Outcome {
+        Err("Screen check needs Windows text recognition.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quantities() {
+        assert_eq!(parse_line("1x Ancient Rune of Splinters"), (1, "Ancient Rune of Splinters"));
+        assert_eq!(parse_line(" 6X  Armourer's Scrap "), (6, "Armourer's Scrap"));
+        assert_eq!(parse_line("12 x Glacial Rune"), (12, "Glacial Rune"));
+        assert_eq!(parse_line("4\u{d7} Rune of Vitality"), (4, "Rune of Vitality"));
+        assert_eq!(parse_line("lx Adept Rune"), (1, "Adept Rune"));
+        assert_eq!(parse_line("Ix Glacial Rune"), (1, "Glacial Rune"));
+        assert_eq!(parse_line("1O x Iron Rune"), (10, "Iron Rune"));
+        // No quantity: the whole line is the name.
+        assert_eq!(parse_line("Iron Rune"), (1, "Iron Rune"));
+        assert_eq!(parse_line("Orb of Annulment"), (1, "Orb of Annulment"));
+        assert_eq!(parse_line("1xAdept Rune"), (1, "1xAdept Rune"));
+        assert_eq!(parse_line("0x Adept Rune"), (1, "0x Adept Rune"));
+    }
+
+    fn names(list: &[&'static str]) -> Vec<(String, &'static str)> {
+        list.iter().map(|n| (normalise(n), *n)).collect()
+    }
+
+    #[test]
+    fn matching() {
+        let n = names(&["Armourer's Scrap", "Rune of Culmination", "Glacial Rune", "Greater Glacial Rune", "Adept Rune", "Iron Rune", "Storm Rune"]);
+        let m = |t: &str| best_match(t, &n).copied();
+        assert_eq!(m("Armourer\u{2019}s Scrap"), Some("Armourer's Scrap"));
+        assert_eq!(m("Armourers Scrap"), Some("Armourer's Scrap"));
+        assert_eq!(m("ARMOURER'S SCRAP"), Some("Armourer's Scrap"));
+        assert_eq!(m("Rune of Cu1mination"), Some("Rune of Culmination"));
+        assert_eq!(m("Rune of Culrnination"), Some("Rune of Culmination"));
+        assert_eq!(m("Rune of Culmlnatlon"), Some("Rune of Culmination"));
+        assert_eq!(m("Rune ot Culmination"), Some("Rune of Culmination"));
+        assert_eq!(m("Greater Glacial Rune"), Some("Greater Glacial Rune"));
+        assert_eq!(m("Glaclal Rune"), Some("Glacial Rune"));
+        // Unrelated or too far off.
+        assert_eq!(m("Runeshape Combinations"), None);
+        assert_eq!(m("Rune of Vitality"), None);
+        assert_eq!(m("Adept"), None);
+        assert_eq!(m("Storm Rme"), None);
+        assert_eq!(m(""), None);
+    }
+
+    #[test]
+    fn prices_lines() {
+        let snap = crate::mock::snapshot(false);
+        let line = |t: &str| OcrLine { text: t.into(), rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(10.0, 10.0)) };
+        let hits = price_lines(&[line("Runeshape Combinations"), line("6x Armourer\u{2019}s Scrap"), line("1x Mirror of Kalandra")], &snap);
+        assert_eq!(hits.len(), 2);
+        let scrap = snap.entries.iter().find(|e| e.name == "Armourer's Scrap").unwrap();
+        assert_eq!((hits[0].qty, hits[0].cur), (6, "ex"));
+        assert!((hits[0].value - scrap.value_exalted.unwrap() * 6.0).abs() < 1e-9);
+        assert_eq!((hits[1].name.as_str(), hits[1].cur), ("Mirror of Kalandra", "div"));
+    }
+
+    #[test]
+    fn layout() {
+        let line = Rect::from_min_max(pos2(600.0, 160.0), pos2(1000.0, 200.0));
+        // 200% scaling: 2 px per point, overlay at the client origin.
+        let r = to_points(line, Pos2::ZERO, 1.0 / 2.0);
+        assert_eq!(r, Rect::from_min_max(pos2(300.0, 80.0), pos2(500.0, 100.0)));
+        assert_eq!(chip_anchor(r), pos2(510.0, 90.0));
+        // 125% scaling: within a hair of the exact quotient.
+        let a = chip_anchor(to_points(line, Pos2::ZERO, 1.0 / 1.25));
+        assert!((a.x - 810.0).abs() < 1e-3 && (a.y - 144.0).abs() < 1e-3);
+        // Mock: image drawn at (176, 0), half size.
+        let m = to_points(line, pos2(176.0, 0.0), 0.5);
+        assert_eq!(m.min, pos2(476.0, 80.0));
+        assert_eq!(chip_anchor(m), pos2(686.0, 90.0));
+    }
+}

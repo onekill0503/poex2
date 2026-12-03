@@ -8,6 +8,7 @@ pub struct Config {
     pub price_check_hotkey: String,
     pub advanced_hotkey: String,
     pub regex_hotkey: String,
+    pub screen_check_hotkey: String,
     /// PoEx2 Price Service base URL.
     pub price_service_url: String,
     /// Contact sent in the User-Agent so server operators can reach the maintainer.
@@ -21,6 +22,7 @@ impl Default for Config {
             price_check_hotkey: "ctrl+d".into(),
             advanced_hotkey: "ctrl+alt+d".into(),
             regex_hotkey: "ctrl+shift+r".into(),
+            screen_check_hotkey: "ctrl+shift+d".into(),
             price_service_url: "http://127.0.0.1:8080".into(),
             contact: "https://github.com/poex2/poex2".into(),
         }

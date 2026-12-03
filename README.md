@@ -32,10 +32,25 @@ The Windows exe icon is `assets/logo/poex2.ico`; it is to be embedded later with
 | Ctrl+D | Price check: sends Ctrl+C to the game |
 | Ctrl+Alt+D | Advanced: sends Ctrl+Alt+C to the game |
 | Ctrl+Shift+R | Bring the main window forward on the Regex page (stash / vendor search strings) |
+| Ctrl+Shift+D | Screen price check (see below) |
 | Esc, click outside the panel, or return to the game | Close the panel |
 
 Hotkeys work only while the game is the foreground window. One key press sends one copy command; nothing is automated.
 The previous clipboard text is restored after the copy (images and files in the clipboard are not preserved).
+
+## Screen price check
+
+Some in-game lists can't be copied with Ctrl+C, such as the Runeshape Combinations panel. Press
+Ctrl+Shift+D while the game is in front and PoEx2 reads the screen **once**: it captures the game
+window one time for that key press, runs the Windows built-in text recognition (OCR) on it, and
+shows a price beside every line that names a priced item ("6x Armourer's Scrap" counts the
+quantity). Lines it can't match get nothing. Esc, a click anywhere, or leaving the game closes it.
+
+- One key press, one capture. No timer, no repeat, and nothing is sent to the game.
+- The captured image is only held in memory for the OCR call. It is never saved or sent anywhere;
+  only the recognised text is used, and only to look up prices from the price snapshot.
+- Needs the English OCR language: Windows Settings > Time & language > Language & region, add
+  English (United States) or install "Optical character recognition" in its language options.
 
 ## Main window
 
@@ -45,7 +60,9 @@ and **Settings** (league, hotkeys, about). The price panel itself only appears i
 on the price-check hotkey. Minimize the window while playing; closing it quits PoEx2.
 
 Dev on macOS/Linux (or `--mock` on Windows): the window runs on mock data, and the sidebar's Dev
-section opens the price panel for sample items as the hotkey would.
+section opens the price panel for sample items as the hotkey would. Its "Screen check" entry shows
+the screen-check chips for a fixed OCR result; set `POEX2_SCREEN_BG=<png>` to draw them over a
+capture of the Runeshape Combinations panel.
 
 ## Config
 
@@ -57,6 +74,7 @@ league = "Standard"
 price_check_hotkey = "ctrl+d"
 advanced_hotkey = "ctrl+alt+d"
 regex_hotkey = "ctrl+shift+r"
+screen_check_hotkey = "ctrl+shift+d"
 ```
 
 ## Regex page

@@ -7,6 +7,7 @@ mod market;
 mod mock;
 mod panel;
 mod regex_ui;
+mod screen;
 mod win;
 
 use eframe::egui;
@@ -62,6 +63,9 @@ struct App {
     main: Arc<Mutex<main_ui::MainUi>>,
     passthrough: bool,
     rx: Receiver<copy::Copied>,
+    /// Price chips over the game from the last screen check.
+    screen: Option<screen::View>,
+    screen_rx: Receiver<screen::Outcome>,
     hotkeys: GlobalHotKeyManager,
     esc: HotKey,
     prices: Prices,
@@ -72,9 +76,16 @@ struct App {
 
 impl App {
     fn close(&mut self) {
-        if self.panel.take().is_some() {
+        if self.panel.take().is_some() | self.screen.take().is_some() {
             let _ = self.hotkeys.unregister(self.esc);
             win::return_focus_to_game();
+        }
+    }
+
+    /// Esc closes whichever of the panel and the screen check is about to show.
+    fn opening(&mut self) {
+        if self.panel.is_none() && self.screen.is_none() {
+            let _ = self.hotkeys.register(self.esc);
         }
     }
 }
@@ -93,15 +104,20 @@ impl eframe::App for App {
             ctx.request_repaint_of(id);
         }
         while let Ok(c) = self.rx.try_recv() {
-            if self.panel.is_none() {
-                let _ = self.hotkeys.register(self.esc);
-            }
+            self.opening();
+            self.screen = None;
             let state = match &self.data {
                 Ok(d) => panel::PanelState::from_text(c.text, d),
                 Err(e) => panel::PanelState::error(c.text, e.clone()),
             };
             self.prices.touch();
             self.panel = Some(Panel { state, cursor: c.cursor, advanced: c.advanced, result: Default::default() });
+        }
+        while let Ok(o) = self.screen_rx.try_recv() {
+            self.opening();
+            self.panel = None;
+            self.prices.touch();
+            self.screen = Some(screen::View::new(o, self.prices.snapshot().as_deref()));
         }
         if let Some(p) = &mut self.panel
             && let Some(s) = p.result.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -113,7 +129,7 @@ impl eframe::App for App {
             self.prices.set_league(league.clone());
             self.league = league;
         }
-        let want = self.panel.is_none();
+        let want = self.panel.is_none() && self.screen.is_none();
         if want != self.passthrough {
             self.passthrough = want;
             ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want));
@@ -140,9 +156,18 @@ impl eframe::App for App {
             }
             m.show(ui, None);
         });
+        let ppp = ctx.pixels_per_point();
+        if let Some(v) = &self.screen {
+            // The overlay covers the game's client area, so capture pixel (0, 0) is point (0, 0).
+            screen::draw(&ctx, v, ctx.content_rect(), egui::Pos2::ZERO, 1.0 / ppp);
+            if ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape)) {
+                self.close();
+                ctx.request_repaint();
+            }
+            return;
+        }
         let Some(panel) = &mut self.panel else { return };
         let league = lock(&self.main).config.league.clone();
-        let ppp = ctx.pixels_per_point();
         let pos = egui::pos2(panel.cursor.0 as f32 / ppp + 12.0, panel.cursor.1 as f32 / ppp + 12.0);
         let snap = self.prices.snapshot();
         let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), &league, panel.advanced);
@@ -218,17 +243,19 @@ fn main() -> eframe::Result {
         let ctx = cc.egui_ctx.clone();
         panel::apply_theme(&ctx);
         let (tx, rx) = channel();
+        let (screen_tx, screen_rx) = channel();
         let hotkeys = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
         let price = parse(&cfg.price_check_hotkey, "ctrl+d");
         let adv = parse(&cfg.advanced_hotkey, "ctrl+alt+d");
         let regex = parse(&cfg.regex_hotkey, "ctrl+shift+r");
-        for hk in [price, adv, regex] {
+        let scan = parse(&cfg.screen_check_hotkey, "ctrl+shift+d");
+        for hk in [price, adv, regex, scan] {
             if let Err(e) = hotkeys.register(hk) {
                 eprintln!("poex2: cannot register hotkey: {e}");
             }
         }
         let esc = HotKey::new(None, Code::Escape);
-        let (price_id, adv_id, esc_id, regex_id) = (price.id(), adv.id(), esc.id(), regex.id());
+        let (price_id, adv_id, esc_id, regex_id, scan_id) = (price.id(), adv.id(), esc.id(), regex.id(), scan.id());
         let handler_ctx = ctx.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
             if e.state != HotKeyState::Pressed {
@@ -243,6 +270,9 @@ fn main() -> eframe::Result {
                 handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
             } else if e.id == price_id || e.id == adv_id {
                 copy::on_hotkey(e.id == adv_id, tx.clone(), handler_ctx.clone());
+            } else if e.id == scan_id {
+                // Reads the screen once for this press; never sends input to the game.
+                screen::on_hotkey(screen_tx.clone(), handler_ctx.clone());
             }
         }));
         win::install(ctx);
@@ -271,6 +301,8 @@ fn main() -> eframe::Result {
             main: Arc::new(Mutex::new(main)),
             passthrough: true,
             rx,
+            screen: None,
+            screen_rx,
             hotkeys,
             esc,
             prices,

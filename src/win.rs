@@ -129,6 +129,10 @@ mod imp {
         GAME_FG.load(Relaxed)
     }
 
+    pub fn game_window() -> Option<HWND> {
+        Some(h(&POE)).filter(|w| !w.0.is_null())
+    }
+
     /// Cursor position relative to the game client area, in physical pixels.
     pub fn cursor_in_game() -> Option<(i32, i32)> {
         let (x, y, _, _) = game_rect(h(&POE))?;

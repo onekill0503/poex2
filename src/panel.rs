@@ -45,10 +45,15 @@ pub(crate) fn decode_png(bytes: &[u8]) -> Option<([usize; 2], Vec<u8>)> {
     let mut r = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().ok()?;
     let mut buf = vec![0; r.output_buffer_size()?];
     let info = r.next_frame(&mut buf).ok()?;
-    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+    if info.bit_depth != png::BitDepth::Eight {
         return None;
     }
     buf.truncate(info.buffer_size());
+    match info.color_type {
+        png::ColorType::Rgba => {}
+        png::ColorType::Rgb => buf = buf.as_chunks::<3>().0.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect(),
+        _ => return None,
+    }
     Some(([info.width as usize, info.height as usize], buf))
 }
 

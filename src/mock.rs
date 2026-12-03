@@ -1,5 +1,6 @@
 //! Sample items, a fake price snapshot and fake trade listings for `--mock`. No network.
 use crate::main_ui::{MainUi, Page};
+use crate::screen::{self, OcrLine};
 use crate::panel::{self, ListedItem, ListedMod, ListedProperty, Listing, PanelState, Search};
 use eframe::egui;
 use poex2_parser::{Data, ModKind, Rarity};
@@ -177,7 +178,7 @@ pub fn snapshot(stale: bool) -> PriceSnapshot {
     let age = if stale { 5 * 3600 } else { 420 };
     let ex = 1.0 / DIVINE_IN_EXALTED;
     #[rustfmt::skip]
-    let currency: [(&str, &str, f64, f64, f64); 34] = [
+    let currency: [(&str, &str, f64, f64, f64); 42] = [
         ("Currency", "Divine Orb", 1.0, 48200.0, 0.4),
         ("Currency", "Exalted Orb", ex, 61500.0, -0.2),
         ("Currency", "Chaos Orb", 8.0 * ex, 9200.0, 0.9),
@@ -203,7 +204,15 @@ pub fn snapshot(stale: bool) -> PriceSnapshot {
         ("Essences", "Greater Essence of Electricity", 0.012, 260.0, 0.4),
         ("Essences", "Essence of the Body", 0.002, 300.0, -0.2),
         ("Runes", "Greater Iron Rune", 0.005, 380.0, 0.9),
-        ("Runes", "Glacial Rune", 0.0013, 170.0, -0.7),
+        ("Currency", "Armourer's Scrap", 2.72 * ex, 2400.0, -0.1),
+        ("Runes", "Glacial Rune", 13.3 * ex, 170.0, -0.7),
+        ("Runes", "Greater Glacial Rune", 0.3074 * ex, 120.0, 0.4),
+        ("Runes", "Adept Rune", 37.0 * ex, 90.0, 1.1),
+        ("Runes", "Greater Adept Rune", 1.13 * ex, 110.0, -0.5),
+        ("Runes", "Rune of Vitality", 24.7 * ex, 60.0, 0.8),
+        ("Runes", "Rune of Culmination", 2.73 * ex, 70.0, -1.3),
+        ("Runes", "Rune of the Blossom", 29.1 * ex, 55.0, 2.1),
+        ("Runes", "Ancient Rune of Splinters", 1.89 * ex, 140.0, 0.2),
         ("Runes", "Storm Rune", 0.0013, 160.0, 0.0),
         ("Runes", "Desert Rune", 0.0011, 140.0, -0.3),
         ("Runes", "Iron Rune", 0.0007, 210.0, -1.0),
@@ -381,6 +390,8 @@ pub struct MockApp {
     pending: Option<Instant>,
     searches: usize,
     shot: Option<Shot>,
+    /// The simulated screen check and its background.
+    screen: Option<(screen::View, Option<egui::TextureHandle>)>,
 }
 
 /// The sidebar's Dev section: stands in for the price-check hotkey.
@@ -392,9 +403,11 @@ struct Dev {
     /// Set by the section, handled after the frame's UI.
     pick: Option<usize>,
     parse: bool,
+    screen: bool,
 }
 
-/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price`] [`POEX2_STALE=1`].
+/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen`] [`POEX2_STALE=1`].
+/// Screen: [`POEX2_SCREEN_BG=<png>`] (a Runeshape Combinations capture, 1264 x 1202).
 /// Currency: [`POEX2_ROW=<entry index>`]. Price (the simulated overlay; also the default when
 /// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`]
 /// [`POEX2_HOVER=<row>`]. Regex: [`POEX2_REGEX_CAT=0..3`] [`POEX2_REGEX_PICK=id,id!,id>=70`]
@@ -498,8 +511,8 @@ impl MockApp {
             _ => Page::Currency,
         };
         main.market.selected = env_usize("POEX2_ROW");
-        let dev = Dev { selected: None, stale, paste_open: false, pasted: String::new(), pick: None, parse: false };
-        let mut app = Self { main, dev, data, state: None, pending: None, searches: 0, shot };
+        let dev = Dev { selected: None, stale, paste_open: false, pasted: String::new(), pick: None, parse: false, screen: view == "screen" };
+        let mut app = Self { main, dev, data, state: None, pending: None, searches: 0, shot, screen: None };
         let price = view == "price" || (view.is_empty() && sample.is_some());
         if price {
             app.select(sample.unwrap_or(0));
@@ -568,6 +581,9 @@ impl Dev {
             if link(ui, "Stale prices", self.stale) {
                 self.stale = !self.stale;
             }
+            if link(ui, "Screen check", false) {
+                self.screen = true;
+            }
         });
     }
 }
@@ -610,6 +626,22 @@ impl eframe::App for MockApp {
         if let Some(i) = self.dev.pick.take() {
             self.select(i);
         }
+        if std::mem::take(&mut self.dev.screen) {
+            self.state = None;
+            self.dev.selected = None;
+            let bg = std::env::var("POEX2_SCREEN_BG").ok().and_then(|p| {
+                let (size, buf) = panel::decode_png(&std::fs::read(p).ok()?)?;
+                Some(ctx.load_texture("screen_bg", egui::ColorImage::from_rgba_unmultiplied(size, &buf), egui::TextureOptions::LINEAR))
+            });
+            self.screen = Some((screen::View::new(Ok(ocr_lines()), self.main.snapshot.as_deref()), bg));
+        }
+        if let Some((view, bg)) = &self.screen {
+            show_screen(&ctx, view, bg.as_ref());
+            if ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape)) {
+                self.screen = None;
+            }
+            return;
+        }
         if self.dev.paste_open {
             let mut open = true;
             egui::Window::new("Paste item text").open(&mut open).default_width(360.0).collapsible(false).show(&ctx, |ui| {
@@ -643,6 +675,42 @@ impl eframe::App for MockApp {
             self.pending = None;
         }
     }
+}
+
+/// What Windows OCR returns for the Runeshape Combinations panel at 1264 x 1202, with some of its
+/// usual misreads.
+const OCR_SIZE: egui::Vec2 = egui::vec2(1264.0, 1202.0);
+
+fn ocr_lines() -> Vec<OcrLine> {
+    #[rustfmt::skip]
+    let lines: [(&str, [f32; 4]); 11] = [
+        ("Runeshape Combinations", [388.0, 85.0, 703.0, 118.0]),
+        ("1x Ancient Rune of Splinters", [563.0, 160.0, 1005.0, 196.0]),
+        ("1x Rune of the Blossom", [640.0, 250.0, 1005.0, 284.0]),
+        ("1x Rune of Cu1mination", [638.0, 338.0, 1005.0, 373.0]),
+        ("1x Rune of Vitality", [717.0, 426.0, 1005.0, 462.0]),
+        ("6x Armourer\u{2019}s Scrap", [688.0, 515.0, 1005.0, 550.0]),
+        ("1x Greater Adept Rune", [656.0, 603.0, 1005.0, 639.0]),
+        ("lx Greater Glacial Rune", [643.0, 692.0, 1005.0, 727.0]),
+        ("4x Armourers Scrap", [688.0, 781.0, 1005.0, 816.0]),
+        ("1x Adept Rune", [785.0, 869.0, 1005.0, 904.0]),
+        ("1x Glacial Rune", [771.0, 958.0, 1005.0, 993.0]),
+    ];
+    lines.iter().map(|(t, [x0, y0, x1, y1])| OcrLine { text: t.to_string(), rect: egui::Rect::from_min_max(egui::pos2(*x0, *y0), egui::pos2(*x1, *y1)) }).collect()
+}
+
+/// The screen check over the background image (or a dark backdrop), fitted to the window.
+fn show_screen(ctx: &egui::Context, view: &screen::View, bg: Option<&egui::TextureHandle>) {
+    let full = ctx.content_rect();
+    let size = bg.map_or(OCR_SIZE, |t| t.resolution_vec2());
+    let scale = (full.width() / size.x).min(full.height() / size.y);
+    let img = egui::Rect::from_center_size(full.center(), size * scale);
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("screen_bg")));
+    p.rect_filled(full, 0.0, egui::Color32::from_rgb(0x0A, 0x0B, 0x0D));
+    if let Some(t) = bg {
+        p.image(t.id(), img, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+    }
+    screen::draw(ctx, view, full, img.min, scale);
 }
 
 #[cfg(test)]
