@@ -2,14 +2,27 @@ name: ci
 on:
   push:
   pull_request:
+defaults:
+  run:
+    working-directory: app
 jobs:
   check:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: app
+      # poex2-types lives in the service repo and is used as ../service/types.
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.SERVICE_REPO }}
+          token: ${{ secrets.SERVICE_REPO_TOKEN || github.token }}
+          path: service
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

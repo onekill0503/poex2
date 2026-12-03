@@ -5,13 +5,26 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+defaults:
+  run:
+    working-directory: app
 jobs:
   release:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: app
+      # poex2-types lives in the service repo and is used as ../service/types.
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.SERVICE_REPO }}
+          token: ${{ secrets.SERVICE_REPO_TOKEN || github.token }}
+          path: service
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
       - run: cargo test --workspace
       - name: Package zip
         run: packaging\package.ps1
@@ -24,12 +37,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: |
-            dist/*.zip
-            dist/*-setup.exe
+            app/dist/*.zip
+            app/dist/*-setup.exe
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
           name: release
           path: |
-            dist/*.zip
-            dist/*-setup.exe
+            app/dist/*.zip
+            app/dist/*-setup.exe

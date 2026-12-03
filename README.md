@@ -91,6 +91,11 @@ macOS/Linux cross-build: `rustup target add x86_64-pc-windows-gnu`, install ming
 CI: pushing a tag `v*` runs `.github/workflows/release.yml` (tests, MSVC build, zip, installer) and
 attaches both files to the GitHub release. `ci.yml` runs clippy and tests on every push and PR.
 
+The shared `poex2-types` crate lives in the separate service repo and is used as `../service/types`,
+so clone both repos side by side. CI checks the service repo out next to this one: set the repository
+variable `SERVICE_REPO` (`owner/name`) and, if that repo is private, a secret `SERVICE_REPO_TOKEN`
+(fine-grained token with read access to its contents).
+
 ## License
 
 MIT OR Apache-2.0, see `LICENSE-MIT` and `LICENSE-APACHE`. See `NOTICE` for attribution.
