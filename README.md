@@ -77,6 +77,20 @@ Get-Process poex2 | select PM,WS
 
 or use Task Manager, Details tab, column "Memory (private working set)". Target: under 100 MB.
 
+## Build & release
+
+Windows: `cargo build --release`, or `packaging\package.ps1` to produce `dist\poex2-<version>-windows-x64.zip`.
+Installer (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)): after the script above,
+`iscc /DAppVersion=<version> packaging\poex2.iss` writes `dist\poex2-<version>-setup.exe`
+(per-user install, no admin; `%APPDATA%\poex2` is kept on uninstall).
+
+macOS/Linux cross-build: `rustup target add x86_64-pc-windows-gnu`, install mingw-w64
+(`brew install mingw-w64`), then `packaging/package.sh`. The icon and version info are embedded by
+`build.rs` through `windres`; set `WINDRES=<path to x86_64-w64-mingw32-windres>` if it is not on `PATH`.
+
+CI: pushing a tag `v*` runs `.github/workflows/release.yml` (tests, MSVC build, zip, installer) and
+attaches both files to the GitHub release. `ci.yml` runs clippy and tests on every push and PR.
+
 ## License
 
 MIT OR Apache-2.0, see `LICENSE-MIT` and `LICENSE-APACHE`. See `NOTICE` for attribution.

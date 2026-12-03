@@ -27,5 +27,13 @@ windows = { version = "0.101", features = [
   "Win32_Graphics_Gdi",
 ] }
 
+[build-dependencies]
+winresource = "0.1"
+
 [workspace]
 members = ["parser", "regex", "net"]
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
