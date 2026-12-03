@@ -65,10 +65,14 @@ RePoE-fork (see `data/README` and `NOTICE`).
 
 ## Main window
 
-PoEx2 opens a normal window with three pages: **Currency** (exchange prices from the price
-snapshot: search, category filter, sortable columns, 7-day chart for the selected row), **Regex**
-and **Settings** (league, hotkeys, about). The price panel itself only appears in the overlay,
-on the price-check hotkey. Minimize the window while playing; closing it quits PoEx2.
+PoEx2 opens a window with its own title bar and three pages: **Prices** (the price snapshot,
+split into Currency and Uniques: search, category chips, sortable columns, and a detail pane with
+a 7-day chart for the selected row), **Regex** and **Settings** (league, hotkeys, about). The price
+panel itself only appears in the overlay, on the price-check hotkey.
+
+Closing the window hides it to the tray; the overlay and hotkeys keep running. Click the tray icon
+to bring the window back; its menu opens Regex or Settings directly, or quits PoEx2. The first
+close shows a one-time note about this (remembered as `tray_hint_shown` in config.toml).
 
 Dev on macOS/Linux (or `--mock` on Windows): the window runs on mock data, and the sidebar's Dev
 section opens the price panel for sample items as the hotkey would. "Desecrated reveal"

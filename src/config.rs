@@ -14,6 +14,8 @@ pub struct Config {
     pub price_service_url: String,
     /// Contact sent in the User-Agent so server operators can reach the maintainer.
     pub contact: String,
+    /// The "keeps running in the tray" note was shown once.
+    pub tray_hint_shown: bool,
 }
 
 impl Default for Config {
@@ -26,6 +28,7 @@ impl Default for Config {
             screen_check_hotkey: "ctrl+shift+d".into(),
             price_service_url: "https://poex-svc.alwaysbedream.dev".into(),
             contact: "https://github.com/poex2/poex2".into(),
+            tray_hint_shown: false,
         }
     }
 }

@@ -9,6 +9,8 @@ mod panel;
 mod regex_ui;
 mod reveal;
 mod screen;
+#[cfg(windows)]
+mod tray;
 mod win;
 
 use eframe::egui;
@@ -62,10 +64,25 @@ fn main_viewport() -> egui::ViewportId {
 pub fn main_window(title: &str) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title(title)
-        .with_inner_size([900.0, 600.0])
-        .with_min_inner_size([760.0, 460.0])
+        .with_inner_size([1200.0, 760.0])
+        .with_min_inner_size([1040.0, 660.0])
+        // main_ui draws the title bar, window buttons and resize edges.
+        .with_decorations(false)
+        .with_resizable(true)
         .with_transparent(false)
         .with_icon(panel::window_icon().unwrap_or_default())
+}
+
+/// Shows, restores and focuses the main window, optionally on `page`.
+fn show_main(ctx: &egui::Context, main: &Mutex<main_ui::MainUi>, page: Option<main_ui::Page>) {
+    if let Some(p) = page {
+        lock(main).page = p;
+    }
+    let id = main_viewport();
+    for cmd in [egui::ViewportCommand::Visible(true), egui::ViewportCommand::Minimized(false), egui::ViewportCommand::Focus] {
+        ctx.send_viewport_cmd_to(id, cmd);
+    }
+    ctx.request_repaint_of(id);
 }
 
 fn lock(m: &Mutex<main_ui::MainUi>) -> MutexGuard<'_, main_ui::MainUi> {
@@ -90,6 +107,9 @@ struct App {
     trade: Arc<Trade>,
     /// League the price thread was last told about.
     league: String,
+    /// Kept alive for the tray icon to stay; `None` when it could not be created.
+    #[cfg(windows)]
+    _tray: Option<tray_icon::TrayIcon>,
 }
 
 impl App {
@@ -115,11 +135,16 @@ impl eframe::App for App {
         }
         if REGEX_OPEN.swap(false, Relaxed) {
             self.close();
-            lock(&self.main).page = main_ui::Page::Regex;
-            let id = main_viewport();
-            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
-            ctx.request_repaint_of(id);
+            show_main(ctx, &self.main, Some(main_ui::Page::Regex));
+        }
+        #[cfg(windows)]
+        if let Some(a) = tray::take() {
+            match a {
+                tray::Action::Open => show_main(ctx, &self.main, None),
+                tray::Action::Regex => show_main(ctx, &self.main, Some(main_ui::Page::Regex)),
+                tray::Action::Settings => show_main(ctx, &self.main, Some(main_ui::Page::Settings)),
+                tray::Action::Quit => ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close),
+            }
         }
         while let Ok(c) = self.rx.try_recv() {
             self.opening();
@@ -164,11 +189,17 @@ impl eframe::App for App {
         let main = self.main.clone();
         let prices = self.prices.clone();
         ctx.show_viewport_deferred(main_viewport(), main_window("PoEx2"), move |ui, _| {
-            // ponytail: closing the main window quits; no tray to bring it back from.
-            if ui.input(|i| i.viewport().close_requested()) {
-                ui.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
-            }
             let mut m = lock(&main);
+            // With a tray icon, closing hides the window (the overlay and hotkeys keep running);
+            // without one, it quits.
+            if ui.input(|i| i.viewport().close_requested()) {
+                if m.tray {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    m.request_hide();
+                } else {
+                    m.quit = true;
+                }
+            }
             m.snapshot = prices.snapshot();
             // Parser trouble (red) outranks the price service's state.
             if m.status.0 != panel::RED {
@@ -180,6 +211,12 @@ impl eframe::App for App {
                 };
             }
             m.show(ui, None);
+            if std::mem::take(&mut m.hide) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
+            if std::mem::take(&mut m.quit) {
+                ui.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+            }
         });
         let ppp = ctx.pixels_per_point();
         if let Some(v) = &mut self.screen {
@@ -317,6 +354,9 @@ fn main() -> eframe::Result {
                 screen::on_hotkey(screen_tx.clone(), handler_ctx.clone());
             }
         }));
+        // Created here, on the main thread, so winit's message loop services it.
+        #[cfg(windows)]
+        let tray = tray::install(&ctx).inspect_err(|e| eprintln!("poex2: no tray icon: {e}")).ok();
         win::install(ctx);
         let data = load_data();
         let ua = poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &cfg.contact);
@@ -333,6 +373,10 @@ fn main() -> eframe::Result {
         );
         let league = cfg.league.clone();
         let mut main = main_ui::MainUi::new(cfg, regex_ui::RegexUi::new());
+        #[cfg(windows)]
+        {
+            main.tray = tray.is_some();
+        }
         main.status = match &data {
             Ok(_) => ready(&main.config),
             Err(e) => (panel::RED, "Parser data missing".into(), e.clone()),
@@ -351,6 +395,8 @@ fn main() -> eframe::Result {
             prices,
             trade: Arc::new(Trade::new(&ua)),
             league,
+            #[cfg(windows)]
+            _tray: tray,
         }))
     }))
 }

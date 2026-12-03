@@ -680,7 +680,8 @@ fn market(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
         ui.spacing_mut().item_spacing.x = 6.0;
         let days: Vec<f64> = e.sparkline.iter().map(|v| v.unwrap_or(0.0)).collect();
         if !days.is_empty() {
-            let total: f64 = days.iter().sum();
+            // The sparkline is cumulative (change against 7 days ago): the week's change is its last point.
+            let total = e.sparkline.iter().rev().find_map(|v| *v).unwrap_or(0.0);
             let (rect, _) = ui.allocate_exact_size(vec2(days.len() as f32 * 5.0 - 2.0, 18.0), Sense::hover());
             let max = days.iter().fold(0.1_f64, |m, v| m.max(v.abs()));
             let mid = rect.center().y;

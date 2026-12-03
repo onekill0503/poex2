@@ -145,16 +145,19 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// Seven daily % changes, varied but stable per name; `drift` tilts the week up or down.
+/// Seven points of % change against 7 days ago (poe.ninja's cumulative sparkline), varied but
+/// stable per name; `drift` tilts the week up or down.
 fn week(name: &str, drift: f64) -> Vec<Option<f64>> {
     let mut x = name.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    let mut total = 0.0;
     (0..7)
         .map(|_| {
             x ^= x << 13;
             x ^= x >> 17;
             x ^= x << 5;
             let noise = (x % 1000) as f64 / 1000.0 - 0.5;
-            Some(((drift + noise * 5.0) * 10.0).round() / 10.0)
+            total += drift + noise * 5.0;
+            Some((total * 10.0).round() / 10.0)
         })
         .collect()
 }
@@ -508,7 +511,21 @@ impl MockApp {
         }
         let mut main = MainUi::new(cfg, regex);
         main.mock_leagues = Some(["Mock League", "Mock Hardcore", "Standard", "Hardcore"].map(String::from).to_vec());
-        main.snapshot = Some(Arc::new(snapshot(stale)));
+        // Screenshots: a saved price-service snapshot instead of the small mock one.
+        let real = std::env::var("POEX2_SNAPSHOT").ok().and_then(|p| {
+            let mut s: PriceSnapshot = serde_json::from_slice(&std::fs::read(&p).ok()?).inspect_err(|e| eprintln!("poex2: {p}: {e}")).ok()?;
+            s.fetched_at = now().saturating_sub(if stale { 5 * 3600 } else { 420 });
+            Some(s)
+        });
+        main.snapshot = Some(Arc::new(real.unwrap_or_else(|| snapshot(stale))));
+        if std::env::var("POEX2_TAB").as_deref() == Ok("uniques") {
+            main.market.tab = Kind::Unique;
+        }
+        if let Ok(q) = std::env::var("POEX2_QUERY") {
+            main.market.query = q;
+        }
+        main.hint = std::env::var("POEX2_HINT").is_ok();
+        main.hover_button = env_usize("POEX2_TITLE_HOVER");
         main.status = (panel::AMBER, "Mock mode".into(), "No game hooks: use the Dev samples below to open the price panel.".into());
         main.page = match view.as_str() {
             "regex" => Page::Regex,
@@ -618,7 +635,7 @@ impl eframe::App for MockApp {
         if let Some(sh) = &mut self.shot {
             sh.frame += 1;
             ctx.request_repaint();
-            if sh.frame > 5 && !sh.asked {
+            if sh.frame > 20 && !sh.asked {
                 sh.asked = true;
                 let path = sh.path.clone();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
