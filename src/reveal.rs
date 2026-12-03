@@ -6,7 +6,6 @@ use crate::screen::{self, OcrLine};
 use eframe::egui::{self, Align2, Color32, Id, Margin, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Options the reveal screen offers.
@@ -71,10 +70,11 @@ impl Db {
         Self { mods, bases, lines }
     }
 
-    pub fn load(dir: &Path) -> Result<Self, String> {
-        let read = |f: &str| std::fs::read_to_string(dir.join(f)).map_err(|e| format!("{}: {e}", dir.join(f).display()));
-        let mods = serde_json::from_str(&read("mods.json")?).map_err(|e| format!("mods.json: {e}"))?;
-        let bases = serde_json::from_str(&read("bases.json")?).map_err(|e| format!("bases.json: {e}"))?;
+    pub fn load() -> Result<Self, String> {
+        let mods = crate::data_file("mods.json", include_bytes!("../data/mods.json"));
+        let bases = crate::data_file("bases.json", include_bytes!("../data/bases.json"));
+        let mods = serde_json::from_slice(&mods).map_err(|e| format!("mods.json: {e}"))?;
+        let bases = serde_json::from_slice(&bases).map_err(|e| format!("bases.json: {e}"))?;
         Ok(Self::new(mods, bases))
     }
 
@@ -93,16 +93,10 @@ impl Db {
     }
 }
 
-/// Mod data beside the exe (`data/`), else the source tree's `data/`.
-fn data_dir() -> PathBuf {
-    let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("data")));
-    beside.filter(|d| d.join("mods.json").is_file()).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data"))
-}
-
 /// Loaded on first use.
 pub fn db() -> Result<&'static Db, &'static str> {
     static DB: OnceLock<Result<Db, String>> = OnceLock::new();
-    DB.get_or_init(|| Db::load(&data_dir())).as_ref().map_err(|e| e.as_str())
+    DB.get_or_init(Db::load).as_ref().map_err(|e| e.as_str())
 }
 
 /// Match key and numbers: "+10 TO DEXTERITY" -> ("# to dexterity", [10]). Case, signs and
@@ -605,7 +599,7 @@ mod tests {
 
     #[test]
     fn shipped_data() {
-        let db = Db::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data")).unwrap();
+        let db = Db::load().unwrap();
         assert!(db.mods.len() > 1000 && db.bases.len() > 500);
         assert!(db.mods.iter().all(|m| matches!(m.domain.as_str(), "desecrated" | "item") && matches!(m.affix.as_str(), "prefix" | "suffix")));
         assert!(db.mods.iter().all(|m| m.text.matches('#').count() == m.ranges.len() && !m.text.contains('[')));

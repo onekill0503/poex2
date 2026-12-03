@@ -99,28 +99,18 @@ pub(crate) fn currency(name: &str) -> (&str, &str) {
     }
 }
 
-/// Item icons live in `assets/items` next to the exe (or the source tree in dev); decoded on first use.
+include!(concat!(env!("OUT_DIR"), "/item_icons.rs"));
+
+/// Item icons are embedded (see `build.rs`); decoded on first use.
 struct Items {
     ctx: egui::Context,
-    dir: std::path::PathBuf,
-    files: HashMap<String, String>,
+    files: HashMap<&'static str, &'static [u8]>,
     cache: Mutex<HashMap<String, Option<egui::TextureHandle>>>,
 }
 static ITEMS: OnceLock<Items> = OnceLock::new();
 
 fn init_items(ctx: &egui::Context) {
-    ITEMS.get_or_init(|| {
-        let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("assets/items")));
-        let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/items");
-        let dir = beside.filter(|d| d.join("index.tsv").is_file()).unwrap_or(dev);
-        let files = std::fs::read_to_string(dir.join("index.tsv"))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| l.split_once('\t'))
-            .map(|(n, f)| (n.trim().to_string(), f.trim().to_string()))
-            .collect();
-        Items { ctx: ctx.clone(), dir, files, cache: Mutex::new(HashMap::new()) }
-    });
+    ITEMS.get_or_init(|| Items { ctx: ctx.clone(), files: ITEM_ICONS.iter().copied().collect(), cache: Mutex::new(HashMap::new()) });
 }
 
 fn item_tex(name: &str) -> Option<egui::TextureHandle> {
@@ -129,14 +119,13 @@ fn item_tex(name: &str) -> Option<egui::TextureHandle> {
     cache
         .entry(name.to_string())
         .or_insert_with(|| {
-            let bytes = std::fs::read(it.dir.join(it.files.get(name)?)).ok()?;
-            let (size, buf) = decode_png(&bytes)?;
+            let (size, buf) = decode_png(it.files.get(name)?)?;
             Some(it.ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied(size, &buf), egui::TextureOptions::LINEAR))
         })
         .clone()
 }
 
-/// Embedded currency icon, else the item icon from the assets folder.
+/// Embedded currency icon, else the embedded item icon.
 pub(crate) fn icon_tex(full: &str) -> Option<egui::TextureHandle> {
     ICONS.get().and_then(|v| v.iter().find(|(n, _)| *n == full)).map(|(_, t)| t.clone()).or_else(|| item_tex(full))
 }
@@ -1411,7 +1400,7 @@ mod tests {
     }
 
     fn query(text: &str, edit: impl FnOnce(&mut super::PanelState)) -> String {
-        let data = poex2_parser::Data::load(crate::data_dir()).unwrap();
+        let data = crate::load_data().unwrap();
         let mut st = super::PanelState::from_text(text.into(), &data);
         edit(&mut st);
         st.trade_query(&data).unwrap().to_json().to_string()

@@ -476,8 +476,7 @@ fn env_usize(k: &str) -> Option<usize> {
 
 impl MockApp {
     pub fn new() -> Self {
-        let dir = crate::data_dir();
-        let data = Data::load(&dir).map_err(|e| format!("cannot load parser data from {}: {e}", dir.display()));
+        let data = crate::load_data();
         let shot = std::env::var("POEX2_SCREENSHOT").ok().map(|path| Shot { path, frame: 0, asked: false });
         let stale = std::env::var("POEX2_STALE").is_ok();
         let mut regex = crate::regex_ui::RegexUi::new();
@@ -757,7 +756,7 @@ mod tests {
 
     #[test]
     fn samples_parse_and_price() {
-        let data = Data::load(crate::data_dir()).unwrap();
+        let data = crate::load_data().unwrap();
         let snap = snapshot(false);
         for (name, text) in SAMPLES {
             let st = PanelState::from_text(text.to_string(), &data);

@@ -15,7 +15,7 @@ cargo run --release
 
 Cross-check from another OS: `cargo check --target x86_64-pc-windows-gnu`.
 
-Packaging: ship the `assets/items` folder (item icons and `index.tsv`) next to the exe; icons are read from it on demand, and missing ones fall back to a dot or short text.
+Packaging: the exe is self-contained (icons and data are embedded); see "Build & release".
 
 The Windows exe icon is `assets/logo/poex2.ico`; it is to be embedded later with `winresource` or `embed-resource`. The window icon is already set from `assets/logo/poex2-256.png`.
 
@@ -110,17 +110,27 @@ or use Task Manager, Details tab, column "Memory (private working set)". Target:
 
 ## Build & release
 
-Windows: `cargo build --release`, or `packaging\package.ps1` to produce `dist\poex2-<version>-windows-x64.zip`.
+The release is ONE self-contained exe: item icons, parser data and reveal data are embedded, and
+the MSVC build links the C runtime statically (`.cargo/config.toml`).
+
+- Windows: `cargo build --release --target x86_64-pc-windows-msvc`, output
+  `target\x86_64-pc-windows-msvc\release\poex2.exe`.
+- macOS/Linux cross-build: `rustup target add x86_64-pc-windows-gnu`, install mingw-w64
+  (`brew install mingw-w64`), then `cargo build --release --target x86_64-pc-windows-gnu`, output
+  `target/x86_64-pc-windows-gnu/release/poex2.exe`. The icon and version info are embedded by
+  `build.rs` through `windres`; set `WINDRES=<path to x86_64-w64-mingw32-windres>` if it is not on `PATH`.
+- After a game patch, files placed in `data/` next to the exe (`items.ndjson`, `stats.ndjson`,
+  `mods.json`, `bases.json`) override the embedded copies, file by file; missing ones fall back to
+  the embedded data.
+
+`packaging\package.ps1` (or `packaging/package.sh` when cross-building) writes
+`dist/poex2-<version>-windows-x64.exe` and a small `.zip` (exe, licenses, NOTICE, README).
 Installer (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)): after the script above,
 `iscc /DAppVersion=<version> packaging\poex2.iss` writes `dist\poex2-<version>-setup.exe`
 (per-user install, no admin; `%APPDATA%\poex2` is kept on uninstall).
 
-macOS/Linux cross-build: `rustup target add x86_64-pc-windows-gnu`, install mingw-w64
-(`brew install mingw-w64`), then `packaging/package.sh`. The icon and version info are embedded by
-`build.rs` through `windres`; set `WINDRES=<path to x86_64-w64-mingw32-windres>` if it is not on `PATH`.
-
-CI: pushing a tag `v*` runs `.github/workflows/release.yml` (tests, MSVC build, zip, installer) and
-attaches both files to the GitHub release. `ci.yml` runs clippy and tests on every push and PR.
+CI: pushing a tag `v*` runs `.github/workflows/release.yml` (tests, MSVC build, exe, zip, installer) and
+attaches the files to the GitHub release. `ci.yml` runs clippy and tests on every push and PR.
 
 The shared `poex2-types` crate lives in the separate service repo and is used as `../service/types`,
 so clone both repos side by side. CI checks the service repo out next to this one: set the repository

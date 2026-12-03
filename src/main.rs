@@ -16,7 +16,6 @@ use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use poex2_net::{Prices, Trade, TradeError};
 use poex2_parser::Data;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -33,10 +32,26 @@ struct Panel {
     result: Arc<Mutex<Option<panel::Search>>>,
 }
 
-/// Parser data: `data` next to the executable, else the one in the source tree.
-pub fn data_dir() -> PathBuf {
-    let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("data")));
-    beside.filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("parser/data"))
+/// Data file `name`: `<exe dir>/data/<name>` if present (per-patch update), else the embedded copy.
+pub fn data_file(name: &str, embedded: &'static [u8]) -> std::borrow::Cow<'static, [u8]> {
+    let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("data").join(name)));
+    match beside.and_then(|p| std::fs::read(&p).ok().map(|b| (p, b))) {
+        Some((p, b)) => {
+            eprintln!("data: {name} from {}", p.display());
+            b.into()
+        }
+        None => {
+            eprintln!("data: {name} embedded");
+            embedded.into()
+        }
+    }
+}
+
+/// Parser data, from `data_file` for both files.
+pub fn load_data() -> Result<Data, String> {
+    let items = data_file("items.ndjson", include_bytes!("../parser/data/items.ndjson"));
+    let stats = data_file("stats.ndjson", include_bytes!("../parser/data/stats.ndjson"));
+    Data::from_readers(items.as_ref(), stats.as_ref()).map_err(|e| format!("cannot load parser data: {e}"))
 }
 
 /// The main window, a second viewport next to the overlay (the root viewport).
@@ -303,7 +318,7 @@ fn main() -> eframe::Result {
             }
         }));
         win::install(ctx);
-        let data = Data::load(data_dir()).map_err(|e| format!("cannot load parser data: {e}"));
+        let data = load_data();
         let ua = poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &cfg.contact);
         let repaint = cc.egui_ctx.clone();
         let prices = Prices::start(
