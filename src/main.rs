@@ -165,6 +165,7 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        panel::set_upstream(&self.prices.status());
         if win::CLOSE_PANEL.swap(false, Relaxed) || ESC_PRESSED.swap(false, Relaxed) {
             self.close();
         }

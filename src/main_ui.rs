@@ -323,10 +323,11 @@ impl MainUi {
                     panel::amount(ui, panel::bold(panel::num(rate), 12.0, TEXT), "ex", 15.0);
                 });
             }
-            let age = panel::now().saturating_sub(snap.fetched_at);
+            let f = panel::freshness(snap);
+            let age = f.changed_age;
             let source = snap.source.split(" (").next().unwrap_or(&snap.source);
-            let (t, c) = if age > panel::STALE_SECS { (format!("{} old \u{b7} {source}", panel::ago(age)), AMBER) } else { (format!("{} ago \u{b7} {source}", panel::ago(age)), FAINT) };
-            ui.add(egui::Label::new(txt(t, 11.0, c)).truncate()).on_hover_text(&snap.source);
+            let (t, c) = if f.stale { (format!("{} old \u{b7} {source}", panel::ago(age)), AMBER) } else { (format!("{} ago \u{b7} {source}", panel::ago(age)), FAINT) };
+            ui.add(egui::Label::new(txt(t, 11.0, c)).truncate()).on_hover_text(format!("{}\nchecked {} ago", snap.source, panel::ago(f.checked_age)));
         });
     }
 
@@ -529,7 +530,7 @@ fn about_section(ui: &mut egui::Ui) {
         for line in [
             "Window tracking and the copy-item flow are modelled on Exiled Exchange 2 (MIT). No source code was copied.",
             "Inter and Cinzel typefaces, SIL Open Font License 1.1.",
-            "Currency icons are Path of Exile 2 game art, \u{a9} Grinding Gear Games, via poe2wiki.net, used for identification only.",
+            "Item and currency icons are Path of Exile 2 game art, \u{a9} Grinding Gear Games, used for identification only.",
             "Licensed under MIT or Apache-2.0.",
         ] {
             ui.add(egui::Label::new(txt(line, 11.5, FAINT)).wrap());

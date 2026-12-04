@@ -25,6 +25,8 @@ pub struct Status {
     pub error: Option<String>,
     /// When the service last answered (200 or 304), unix seconds.
     pub checked_at: Option<u64>,
+    /// When the service last refreshed from upstream (`X-Prices-Checked-At`), unix seconds.
+    pub upstream_checked_at: Option<u64>,
     /// League the service is still preparing prices for (503 + Retry-After); not an error.
     pub warming: Option<String>,
 }
@@ -124,10 +126,14 @@ fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str,
             match result {
                 Ok(Download::Warming(secs)) => {
                     wait = Duration::from_secs(secs.clamp(5, 300));
-                    *st = Status { error: None, checked_at: st.checked_at, warming: Some(league.clone()) };
+                    *st = Status { error: None, warming: Some(league.clone()), ..st.clone() };
                 }
                 Ok(fresh) => {
-                    if let Download::Fresh(snap, tag) = fresh {
+                    let upstream = match &fresh {
+                        Download::Fresh(.., u) | Download::NotModified(u) => *u,
+                        Download::Warming(_) => None,
+                    };
+                    if let Download::Fresh(snap, tag, _) = fresh {
                         if let Some(f) = file
                             && persist(&snap.league, &league)
                             && let Err(e) = save(f, &snap)
@@ -138,7 +144,7 @@ fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str,
                         etag = tag;
                     }
                     checked_at = Some(t);
-                    *st = Status { error: None, checked_at, warming: None };
+                    *st = Status { error: None, checked_at, upstream_checked_at: upstream, warming: None };
                 }
                 Err(e) => {
                     st.error = Some(e);
@@ -169,8 +175,8 @@ fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str,
 }
 
 enum Download {
-    Fresh(PriceSnapshot, Option<String>),
-    NotModified,
+    Fresh(PriceSnapshot, Option<String>, Option<u64>),
+    NotModified(Option<u64>),
     /// The service is preparing the league; retry after this many seconds.
     Warming(u64),
 }
@@ -194,13 +200,14 @@ fn download(agent: &ureq::Agent, base: &str, league: &str, etag: Option<&str>) -
         req = req.header("If-None-Match", t);
     }
     let mut resp = req.call().map_err(|e| format!("cannot reach the price service: {e}"))?;
+    let upstream = resp.headers().get("x-prices-checked-at").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
     match resp.status().as_u16() {
-        304 => Ok(Download::NotModified),
+        304 => Ok(Download::NotModified(upstream)),
         200 => {
             let tag = resp.headers().get("etag").and_then(|v| v.to_str().ok()).map(String::from);
             let body = resp.body_mut().with_config().limit(64 << 20).read_to_vec().map_err(|e| format!("price service: {e}"))?;
             let snap = serde_json::from_slice(&body).map_err(|e| format!("price service sent bad data: {e}"))?;
-            Ok(Download::Fresh(snap, tag))
+            Ok(Download::Fresh(snap, tag, upstream))
         }
         503 => {
             let secs = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());

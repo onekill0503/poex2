@@ -13,7 +13,33 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const ABOUT: &str =
     "This product isn't affiliated with or endorsed by Grinding Gear Games in any way.";
-pub(crate) const STALE_SECS: u64 = 3 * 3600;
+const STALE_SECS: u64 = 3 * 3600;
+
+/// Latest price-client state for the stale decision: (upstream checked at, last fetch failed).
+static UPSTREAM: Mutex<(Option<u64>, bool)> = Mutex::new((None, false));
+
+pub(crate) fn set_upstream(st: &poex2_net::Status) {
+    *UPSTREAM.lock().unwrap_or_else(|e| e.into_inner()) = (st.upstream_checked_at, st.error.is_some());
+}
+
+/// How fresh a snapshot is. `fetched_at` is when prices last changed, `checked_at` when the
+/// service last confirmed them (falls back to `fetched_at` when the service does not say).
+#[derive(Clone, Copy)]
+pub(crate) struct Freshness {
+    pub changed_age: u64,
+    pub checked_age: u64,
+    pub stale: bool,
+}
+
+pub(crate) fn freshness_at(now: u64, fetched_at: u64, checked_at: Option<u64>, failed: bool) -> Freshness {
+    let checked_age = now.saturating_sub(checked_at.unwrap_or(fetched_at));
+    Freshness { changed_age: now.saturating_sub(fetched_at), checked_age, stale: failed || checked_age > STALE_SECS }
+}
+
+pub(crate) fn freshness(snap: &PriceSnapshot) -> Freshness {
+    let (checked, failed) = *UPSTREAM.lock().unwrap_or_else(|e| e.into_inner());
+    freshness_at(now(), snap.fetched_at, checked, failed)
+}
 
 // ── Design system ────────────────────────────────────────────────────────────────────────
 // Ink and aged metal, after the logo kit: warm near-black surfaces, parchment text, aged gold
@@ -1066,15 +1092,16 @@ fn market(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
             ui.label(txt(d, 11.0, MUTED));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let age = now().saturating_sub(snap.fetched_at);
+            let f = freshness(snap);
+            let age = f.changed_age;
             let source = snap.source.split(" (").next().unwrap_or(&snap.source);
-            if age > STALE_SECS {
+            if f.stale {
                 ui.label(txt(format!("{} old", ago(age)), 11.0, AMBER))
-                    .on_hover_text(format!("{} prices are stale and may be out of date", snap.source));
+                    .on_hover_text(format!("{} prices are stale and may be out of date (checked {} ago)", snap.source, ago(f.checked_age)));
                 let (r, _) = ui.allocate_exact_size(vec2(5.0, 5.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 2.5, AMBER);
             } else {
-                ui.label(txt(format!("{source} \u{b7} {}", ago(age)), 11.0, FAINT)).on_hover_text(&snap.source);
+                ui.label(txt(format!("{source} \u{b7} {}", ago(age)), 11.0, FAINT)).on_hover_text(format!("{}\nchecked {} ago", snap.source, ago(f.checked_age)));
             }
         });
     });
@@ -1763,6 +1790,18 @@ pub fn overlay(
 
 #[cfg(test)]
 mod tests {
+    use super::freshness_at;
+    #[test]
+    fn freshness_rules() {
+        let (now, h) = (1_000_000, 3600);
+        assert!(!freshness_at(now, now - 5 * h, Some(now - 60), false).stale, "quiet league, recently checked");
+        assert!(freshness_at(now, now - 5 * h, None, false).stale, "no header: falls back to fetched_at");
+        assert!(freshness_at(now, now - h, Some(now - 4 * h), false).stale, "checked long ago");
+        assert!(freshness_at(now, now - h, Some(now - 60), true).stale, "last fetch failed");
+        let f = freshness_at(now, now - 5 * h, Some(now - 240), false);
+        assert_eq!((f.changed_age, f.checked_age), (5 * h, 240));
+    }
+
     #[allow(dead_code)]
     mod fixtures {
         include!("../parser/tests/fixtures/mod.rs");

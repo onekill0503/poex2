@@ -89,7 +89,7 @@ pub fn load() -> Config {
 mod tests {
     #[test]
     fn picks_challenge_league() {
-        let l = |n: &str| poex2_types::LeagueInfo { name: n.into(), tracked: false, fetched_at: None };
+        let l = |n: &str| poex2_types::LeagueInfo { name: n.into(), tracked: false, fetched_at: None, checked_at: None };
         let list = [l("HC Dawn"), l("Standard"), l("SSF Dawn"), l("Dawn"), l("Hardcore")];
         assert_eq!(super::default_league(&list).as_deref(), Some("Dawn"));
         assert_eq!(super::default_league(&[l("Standard"), l("Hardcore")]), None);

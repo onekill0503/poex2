@@ -1,8 +1,8 @@
 //! Prices page: the price snapshot as a sortable table, split into Currency (exchange kinds) and
 //! Uniques, with category chips, and a detail pane with a 7-day chart for the selected row.
 use crate::panel::{
-    self, ACCENT, AMBER, BG, Btn, FAINT, GREEN, LINE, LINE_HI, MUTED, RAISED, RED, SP_L, SP_M, STALE_SECS, TEXT, ago, amount,
-    bold, caps, caps_galley, cinzel_b, currency, icon_tex, now, num, row_hover, semi, txt,
+    self, ACCENT, AMBER, BG, Btn, FAINT, GREEN, LINE, LINE_HI, MUTED, RAISED, RED, SP_L, SP_M, TEXT, ago, amount,
+    bold, caps, caps_galley, cinzel_b, currency, icon_tex, num, row_hover, semi, txt,
 };
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Shape, Stroke, pos2, vec2};
 use poex2_types::{Kind, PriceEntry, PriceSnapshot};
@@ -597,14 +597,15 @@ fn footer(ui: &mut egui::Ui, r: Rect, snap: &PriceSnapshot, shown: usize, total:
         let n = if shown == total { format!("{total} items") } else { format!("{shown} of {total}") };
         ui.label(txt(n, 11.5, FAINT));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (age, stale) = stale_age(snap);
+            let f = panel::freshness(snap);
+            let (age, stale) = (f.changed_age, f.stale);
             let source = snap.source.split(" (").next().unwrap_or(&snap.source);
             if stale {
-                ui.label(txt(format!("{} old", ago(age)), 11.5, AMBER)).on_hover_text("These prices may be out of date");
+                ui.label(txt(format!("{} old", ago(age)), 11.5, AMBER)).on_hover_text(format!("These prices may be out of date (checked {} ago)", ago(f.checked_age)));
                 let (d, _) = ui.allocate_exact_size(vec2(6.0, 6.0), Sense::hover());
                 ui.painter().circle_filled(d.center(), 3.0, AMBER);
             } else {
-                ui.label(txt(format!("updated {} ago", ago(age)), 11.5, FAINT));
+                ui.label(txt(format!("updated {} ago", ago(age)), 11.5, FAINT)).on_hover_text(format!("Prices last changed {} ago; checked {} ago", ago(age), ago(f.checked_age)));
             }
             ui.label(txt(format!("{source} \u{b7}"), 11.5, FAINT)).on_hover_text(&snap.source);
         });
@@ -618,11 +619,6 @@ fn empty(ui: &mut egui::Ui, title: &str, body: &str) {
         ui.add_space(4.0);
         ui.label(txt(body, 12.5, MUTED));
     });
-}
-
-fn stale_age(snap: &PriceSnapshot) -> (u64, bool) {
-    let age = now().saturating_sub(snap.fetched_at);
-    (age, age > STALE_SECS)
 }
 
 /// Name and kind, the value (in divines from 1 div up, else exalted), the week's chart, then a
@@ -693,7 +689,8 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
 
     let (lo, hi) = history(e, hero).iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
     let day = daily(e).last().copied().flatten();
-    let (age, stale) = stale_age(snap);
+    let f = panel::freshness(snap);
+    let (age, stale) = (f.changed_age, f.stale);
     let dash = || txt("\u{2014}", 13.0, FAINT);
     let cells: [(&str, egui::RichText); 4] = [
         ("Last 24h", day.map_or_else(dash, |d| bold(format!("{d:+.1}%"), 13.0, change_color(d)))),
@@ -725,7 +722,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     ui.label(txt(format!("Source: {source}"), 11.5, FAINT)).on_hover_text(&snap.source);
     if stale {
         ui.add_space(10.0);
-        crate::panel::status(ui, AMBER, "Prices are more than 3 hours old.");
+        crate::panel::status(ui, AMBER, "Prices may be out of date.");
     }
 }
 
