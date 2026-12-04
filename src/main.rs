@@ -18,7 +18,7 @@ use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use poex2_net::{Prices, Trade, TradeError};
 use poex2_parser::Data;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -103,6 +103,13 @@ struct App {
     last_item: Option<reveal::Item>,
     hotkeys: GlobalHotKeyManager,
     esc: HotKey,
+    /// Price check, advanced, regex and screen check: what is registered now, as configured.
+    bound: [String; 4],
+    keys: [HotKey; 4],
+    /// Ids of `keys`, read by the event handler.
+    key_ids: Arc<[AtomicU32; 4]>,
+    /// Price service address and contact the clients were started with.
+    service: (String, String),
     prices: Prices,
     trade: Arc<Trade>,
     /// League the price thread was last told about.
@@ -118,6 +125,34 @@ impl App {
             let _ = self.hotkeys.unregister(self.esc);
             win::return_focus_to_game();
         }
+    }
+
+    /// Moves the global hotkeys to the configured combinations. On failure everything stays as
+    /// it was and the error says which combination was refused.
+    fn rebind(&mut self, want: &[String; 4]) -> Result<(), String> {
+        let new: Vec<HotKey> = want.iter().zip(DEFAULT_KEYS).map(|(w, d)| parse(w, d)).collect();
+        let changed: Vec<usize> = (0..4).filter(|&i| new[i].id() != self.keys[i].id()).collect();
+        for &i in &changed {
+            let _ = self.hotkeys.unregister(self.keys[i]);
+        }
+        let mut done = Vec::new();
+        for &i in &changed {
+            if let Err(e) = self.hotkeys.register(new[i]) {
+                for j in done {
+                    let _ = self.hotkeys.unregister(new[j]);
+                }
+                for &j in &changed {
+                    let _ = self.hotkeys.register(self.keys[j]);
+                }
+                return Err(format!("{} can't be used as a hotkey ({e}); keeping the previous one.", main_ui::pretty(&want[i])));
+            }
+            done.push(i);
+        }
+        for &i in &changed {
+            self.keys[i] = new[i];
+            self.key_ids[i].store(new[i].id(), Relaxed);
+        }
+        Ok(())
     }
 
     /// Esc closes whichever of the panel and the screen check is about to show.
@@ -155,7 +190,7 @@ impl eframe::App for App {
             };
             self.prices.touch();
             if let Ok(it) = &state.item
-                && let Some(i) = reveal::Item::from_parsed(it)
+                && let Some(i) = reveal::Item::from_parsed(it, reveal::db().ok())
             {
                 self.last_item = Some(i);
             }
@@ -172,7 +207,27 @@ impl eframe::App for App {
         {
             p.state.search = s;
         }
-        let league = lock(&self.main).config.league.clone();
+        let (league, hk, service) = {
+            let m = lock(&self.main);
+            let c = &m.config;
+            let hk = [c.price_check_hotkey.clone(), c.advanced_hotkey.clone(), c.regex_hotkey.clone(), c.screen_check_hotkey.clone()];
+            (c.league.clone(), hk, (c.price_service_url.clone(), c.contact.clone()))
+        };
+        if hk != self.bound {
+            match self.rebind(&hk) {
+                Ok(()) => self.bound = hk,
+                Err(e) => lock(&self.main).hotkeys_rejected(&self.bound, e),
+            }
+        }
+        if service != self.service {
+            let mut cfg = lock(&self.main).config.clone();
+            (cfg.price_service_url, cfg.contact) = service.clone();
+            let ua = poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &cfg.contact);
+            self.prices = start_prices(&cfg, &ua, ctx);
+            self.trade = Arc::new(Trade::new(&ua));
+            self.league = cfg.league;
+            self.service = service;
+        }
         if league != self.league {
             self.prices.set_league(league.clone());
             self.league = league;
@@ -201,10 +256,15 @@ impl eframe::App for App {
                 }
             }
             m.snapshot = prices.snapshot();
+            let other = panel::other_league(m.snapshot.as_deref(), &m.config.league);
             // Parser trouble (red) outranks the price service's state.
             if m.status.0 != panel::RED {
                 let st = prices.status();
                 m.status = match (st.error, st.warming) {
+                    (e, _) if other.is_some() => {
+                        let detail = e.map_or("The new league's prices are on their way.".into(), |e| format!("{e}. Keeping the previous league's prices."));
+                        (panel::AMBER, other.clone().unwrap_or_default(), detail)
+                    }
                     (Some(e), _) => (panel::AMBER, "Price service offline".into(), format!("{e}. Showing the last saved prices.")),
                     (None, Some(l)) => (panel::AMBER, format!("Preparing prices for {l}\u{2026}"), "The price service is fetching this league; prices appear shortly.".into()),
                     (None, None) => ready(&m.config),
@@ -270,6 +330,23 @@ fn ready(cfg: &config::Config) -> (egui::Color32, String, String) {
     (panel::GREEN, "Overlay ready".into(), format!("{} on an item in game", main_ui::pretty(&cfg.price_check_hotkey)))
 }
 
+const DEFAULT_KEYS: [&str; 4] = ["ctrl+d", "ctrl+alt+d", "ctrl+shift+r", "ctrl+shift+d"];
+
+/// Starts the price thread for `cfg`; every download repaints both windows.
+fn start_prices(cfg: &config::Config, ua: &str, ctx: &egui::Context) -> Prices {
+    let repaint = ctx.clone();
+    Prices::start(
+        cfg.price_service_url.clone(),
+        cfg.league.clone(),
+        ua.to_string(),
+        config::path().and_then(|p| Some(p.parent()?.join("prices.json"))),
+        move || {
+            repaint.request_repaint_of(egui::ViewportId::ROOT);
+            repaint.request_repaint_of(main_viewport());
+        },
+    )
+}
+
 fn parse(s: &str, fallback: &str) -> HotKey {
     s.parse().unwrap_or_else(|e| {
         eprintln!("poex2: bad hotkey {s:?}: {e}; using {fallback}");
@@ -279,7 +356,11 @@ fn parse(s: &str, fallback: &str) -> HotKey {
 
 fn main() -> eframe::Result {
     if std::env::args().any(|a| a == "--mock") || !cfg!(windows) {
-        let options = eframe::NativeOptions { viewport: main_window("PoEx2 (mock)"), ..Default::default() };
+        let mut viewport = main_window("PoEx2 (mock)");
+        if let Some(w) = std::env::var("POEX2_WIDTH").ok().and_then(|w| w.parse::<f32>().ok()) {
+            viewport = viewport.with_inner_size([w, 760.0]);
+        }
+        let options = eframe::NativeOptions { viewport, ..Default::default() };
         return eframe::run_native(
             "poex2",
             options,
@@ -324,17 +405,17 @@ fn main() -> eframe::Result {
         let (tx, rx) = channel();
         let (screen_tx, screen_rx) = channel();
         let hotkeys = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
-        let price = parse(&cfg.price_check_hotkey, "ctrl+d");
-        let adv = parse(&cfg.advanced_hotkey, "ctrl+alt+d");
-        let regex = parse(&cfg.regex_hotkey, "ctrl+shift+r");
-        let scan = parse(&cfg.screen_check_hotkey, "ctrl+shift+d");
-        for hk in [price, adv, regex, scan] {
+        let bound = [cfg.price_check_hotkey.clone(), cfg.advanced_hotkey.clone(), cfg.regex_hotkey.clone(), cfg.screen_check_hotkey.clone()];
+        let keys: [HotKey; 4] = std::array::from_fn(|i| parse(&bound[i], DEFAULT_KEYS[i]));
+        let key_ids = Arc::new(keys.map(|k| AtomicU32::new(k.id())));
+        for hk in keys {
             if let Err(e) = hotkeys.register(hk) {
                 eprintln!("poex2: cannot register hotkey: {e}");
             }
         }
         let esc = HotKey::new(None, Code::Escape);
-        let (price_id, adv_id, esc_id, regex_id, scan_id) = (price.id(), adv.id(), esc.id(), regex.id(), scan.id());
+        let esc_id = esc.id();
+        let ids = key_ids.clone();
         let handler_ctx = ctx.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
             if e.state != HotKeyState::Pressed {
@@ -343,7 +424,10 @@ fn main() -> eframe::Result {
             if e.id == esc_id {
                 ESC_PRESSED.store(true, Relaxed);
                 handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
-            } else if e.id == regex_id {
+                return;
+            }
+            let [price_id, adv_id, regex_id, scan_id] = [0, 1, 2, 3].map(|i| ids[i].load(Relaxed));
+            if e.id == regex_id {
                 // Brings the main window forward only; never sends input to the game.
                 REGEX_OPEN.store(true, Relaxed);
                 handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
@@ -359,18 +443,12 @@ fn main() -> eframe::Result {
         let tray = tray::install(&ctx).inspect_err(|e| eprintln!("poex2: no tray icon: {e}")).ok();
         win::install(ctx);
         let data = load_data();
+        if let Ok(d) = &data {
+            panel::init_tags(d);
+        }
         let ua = poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &cfg.contact);
-        let repaint = cc.egui_ctx.clone();
-        let prices = Prices::start(
-            cfg.price_service_url.clone(),
-            cfg.league.clone(),
-            ua.clone(),
-            config::path().and_then(|p| Some(p.parent()?.join("prices.json"))),
-            move || {
-                repaint.request_repaint_of(egui::ViewportId::ROOT);
-                repaint.request_repaint_of(main_viewport());
-            },
-        );
+        let prices = start_prices(&cfg, &ua, &cc.egui_ctx);
+        let service = (cfg.price_service_url.clone(), cfg.contact.clone());
         let league = cfg.league.clone();
         let mut main = main_ui::MainUi::new(cfg, regex_ui::RegexUi::new());
         #[cfg(windows)]
@@ -392,6 +470,10 @@ fn main() -> eframe::Result {
             last_item: None,
             hotkeys,
             esc,
+            bound,
+            keys,
+            key_ids,
+            service,
             prices,
             trade: Arc::new(Trade::new(&ua)),
             league,

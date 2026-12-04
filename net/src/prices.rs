@@ -48,6 +48,11 @@ pub struct Prices {
     tx: Sender<Msg>,
 }
 
+/// Only a snapshot of the configured league may replace the saved file.
+fn persist(snapshot_league: &str, configured: &str) -> bool {
+    snapshot_league == configured
+}
+
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -69,7 +74,7 @@ impl Prices {
     /// Starts the price thread. `file` keeps the last snapshot across restarts; `on_update`
     /// runs on the thread after every download attempt (e.g. to request a repaint).
     pub fn start(base_url: String, league: String, user_agent: String, file: Option<PathBuf>, on_update: impl Fn() + Send + 'static) -> Self {
-        let disk = file.as_deref().and_then(load).filter(|s| s.league == league);
+        let disk = file.as_deref().and_then(load);
         let shared = Arc::new(Shared {
             snapshot: RwLock::new(disk.map(Arc::new)),
             status: Mutex::new(Status::default()),
@@ -98,7 +103,8 @@ impl Prices {
         let _ = self.tx.send(Msg::Touch);
     }
 
-    /// Switches league; the next download happens right away.
+    /// Switches league; the next download happens right away. The previous league's snapshot
+    /// stays available (`snapshot().league` differs from the configured league) until it arrives.
     pub fn set_league(&self, league: String) {
         let _ = self.tx.send(Msg::League(league));
     }
@@ -123,6 +129,7 @@ fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str,
                 Ok(fresh) => {
                     if let Download::Fresh(snap, tag) = fresh {
                         if let Some(f) = file
+                            && persist(&snap.league, &league)
                             && let Err(e) = save(f, &snap)
                         {
                             eprintln!("poex2: cannot save {}: {e}", f.display());
@@ -154,8 +161,7 @@ fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str,
                 league = l;
                 etag = None;
                 checked_at = None;
-                // Another league's prices would be wrong, not just old.
-                *s.snapshot.write().unwrap_or_else(|e| e.into_inner()) = None;
+                // The old snapshot stays visible (marked by its league) until the new one arrives.
             }
             msg = rx.try_recv().ok();
         }
@@ -208,6 +214,12 @@ fn download(agent: &ureq::Agent, base: &str, league: &str, etag: Option<&str>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn persists_only_configured_league() {
+        assert!(persist("Fate", "Fate"));
+        assert!(!persist("Standard", "Fate"));
+    }
 
     #[test]
     fn schedule() {

@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 
 pub const SIDEBAR_W: f32 = 176.0;
 pub const TITLE_H: f32 = 38.0;
+/// Window width from which Settings lays its plates out in two columns.
+const WIDE_AT: f32 = 1400.0;
 /// Window button width, as Windows sizes them.
 const BUTTON_W: f32 = 46.0;
 
@@ -120,7 +122,13 @@ impl MainUi {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 20, bottom: 18 }))
             .show(ui, |ui| match self.page {
-                Page::Currency => self.market.show(ui, self.snapshot.as_deref()),
+                Page::Currency => {
+                    if let Some(n) = panel::other_league(self.snapshot.as_deref(), &self.config.league) {
+                        panel::status(ui, AMBER, &n);
+                        ui.add_space(SP_S);
+                    }
+                    self.market.show(ui, self.snapshot.as_deref())
+                }
                 Page::Regex => {
                     title(ui, "Regex", "Search strings for the stash and vendor windows. Copy, then paste into the game's search box.");
                     self.regex.show(ui);
@@ -323,9 +331,15 @@ impl MainUi {
     }
 
     fn settings(&mut self, ui: &mut egui::Ui) {
-        title(ui, "Settings", "Saved to config.toml. Hotkey and price service changes apply the next time PoEx2 starts.");
+        title(ui, "Settings", "Saved to config.toml. Changes apply as soon as you save.");
+        egui::Panel::bottom("settings_bar")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 0, right: 0, top: 10, bottom: 0 }))
+            .show(ui, |ui| self.settings_bar(ui));
+        let wide = ui.ctx().content_rect().width() >= WIDE_AT;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_max_width(600.0);
+            ui.set_max_width(ui.available_width().min(if wide { 1180.0 } else { 600.0 }));
             ui.spacing_mut().item_spacing.y = 0.0;
             let s = &mut self.settings;
             if !s.asked {
@@ -344,138 +358,185 @@ impl MainUi {
                     }
                 }
             }
-            let loaded = s.leagues.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let mut league_note = None;
-            section(ui, "League", |ui| {
-                form_row(ui, "League", "Trade searches and prices use this league.", |ui| match loaded {
-                    Some(Ok(names)) => {
-                        let before = s.draft.league.clone();
-                        if button(ui, "Refresh", Btn::Ghost, true, 0.0).on_hover_text("Ask the price service for the league list again").clicked() {
-                            s.asked = false;
-                        }
-                        egui::ComboBox::from_id_salt("league")
-                            .selected_text(txt(if before.is_empty() { "Choose a league" } else { &before }, 13.0, TEXT))
-                            .width(220.0)
-                            .height(240.0)
-                            .show_ui(ui, |ui| {
-                                let current = (!before.is_empty() && !names.contains(&before)).then(|| before.clone());
-                                for n in current.iter().chain(&names) {
-                                    ui.selectable_value(&mut s.draft.league, n.clone(), txt(n, 13.0, TEXT));
-                                }
-                            });
-                        if s.draft.league != before {
-                            // Applies at once: the saved config carries the new league, other edits wait for Save.
-                            self.config.league = s.draft.league.clone();
-                            if let Err(e) = config::save(&self.config) {
-                                s.note = Some((format!("Could not save: {e}"), true));
-                            }
-                        }
-                    }
-                    None => {
-                        ui.add_enabled(false, egui::Button::new(txt(if s.draft.league.is_empty() { "Loading leagues\u{2026}" } else { &s.draft.league }, 13.0, MUTED)).min_size(vec2(220.0, 28.0)));
-                    }
-                    Some(Err(_)) => {
-                        if button(ui, "Retry", Btn::Ghost, true, 0.0).clicked() {
-                            s.asked = false;
-                        }
-                        panel::input(ui, &mut s.draft.league, Id::unique("league_text"), "League name", 200.0);
-                        league_note = Some("Couldn\u{2019}t load leagues \u{2014} check the price service address.");
-                    }
+            if wide {
+                ui.columns(2, |cols| {
+                    league_section(&mut cols[0], s, &mut self.config);
+                    service_section(&mut cols[0], s);
+                    hotkeys_section(&mut cols[1], s);
                 });
-                if let Some(n) = league_note {
-                    ui.label(txt(n, 11.5, AMBER));
-                }
-            });
-
-            section(ui, "Hotkeys", |ui| {
-                let rows: [(&str, &str); 4] = [
-                    ("Price check", "Copies the item under the cursor and opens the price panel."),
-                    ("Advanced price check", "Same, with mod tiers and roll ranges."),
-                    ("Open regex", "Brings this window forward on the Regex page."),
-                    ("Screen price check", "Reads the game screen once and prices each listed item."),
-                ];
-                for (k, (name, help)) in rows.into_iter().enumerate() {
-                    if k > 0 {
-                        rule(ui);
-                    }
-                    hotkey_row(ui, s, k, name, help);
-                }
-            });
-
-            section(ui, "Price service", |ui| {
-                form_row(ui, "Service address", "PoEx2 Price Service, for currency and unique prices.", |ui| {
-                    panel::input(ui, &mut s.draft.price_service_url, Id::unique("service_url"), "https://\u{2026}", 250.0);
-                });
-                rule(ui);
-                form_row(ui, "Contact", "Sent in the User-Agent to the price service and the trade site.", |ui| {
-                    panel::input(ui, &mut s.draft.contact, Id::unique("contact"), "you@example.com", 250.0);
-                });
-            });
-
-            ui.add_space(SP_L);
-            ui.horizontal(|ui| {
-                ui.set_min_height(30.0);
-                let dirty = s.draft != self.config;
-                if button(ui, "Save", Btn::Primary, dirty, 96.0).clicked() {
-                    for v in [&mut s.draft.league, &mut s.draft.price_service_url, &mut s.draft.contact] {
-                        *v = v.trim().to_string();
-                    }
-                    match config::save(&s.draft) {
-                        Ok(path) => {
-                            self.config = s.draft.clone();
-                            s.note = Some((format!("Saved to {}", path.display()), false));
-                        }
-                        Err(e) => s.note = Some((format!("Could not save: {e}"), true)),
-                    }
-                }
-                if dirty && button(ui, "Revert", Btn::Ghost, true, 0.0).clicked() {
-                    s.draft = self.config.clone();
-                    s.capturing = None;
-                    s.note = None;
-                }
-                ui.add_space(SP_S);
-                match &s.note {
-                    Some((n, err)) => {
-                        ui.add(egui::Label::new(txt(n, 11.5, if *err { RED } else { MUTED })).truncate());
-                    }
-                    None if !dirty => {
-                        ui.label(txt("No unsaved changes", 11.5, FAINT));
-                    }
-                    None => {}
-                }
-            });
-
-            section(ui, "About", |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(t) = logo_tex(ui, "poex2-hero", LOGO_HERO) {
-                        let h = 80.0;
-                        ui.add(egui::Image::new(&t).fit_to_exact_size(vec2(h * t.resolution_vec2().x / t.resolution_vec2().y, h)));
-                        ui.add_space(SP_M);
-                    }
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        ui.horizontal(|ui| {
-                            ui.label(disp("PoEx2", 17.0, TEXT));
-                            ui.label(txt(env!("CARGO_PKG_VERSION"), 12.0, FAINT));
-                        });
-                        ui.add(egui::Label::new(txt(ABOUT, 12.0, MUTED)).wrap());
-                    });
-                });
-                ui.add_space(SP_M);
-                ui.spacing_mut().item_spacing.y = 4.0;
-                for line in [
-                    "Window tracking and the copy-item flow are modelled on Exiled Exchange 2 (MIT). No source code was copied.",
-                    "Inter and Cinzel typefaces, SIL Open Font License 1.1.",
-                    "Currency icons are Path of Exile 2 game art, \u{a9} Grinding Gear Games, via poe2wiki.net, used for identification only.",
-                    "Licensed under MIT or Apache-2.0.",
-                ] {
-                    ui.add(egui::Label::new(txt(line, 11.5, FAINT)).wrap());
-                }
-            });
+            } else {
+                league_section(ui, s, &mut self.config);
+                hotkeys_section(ui, s);
+                service_section(ui, s);
+            }
+            about_section(ui);
             ui.add_space(panel::SP_XL);
         });
     }
+
+    /// Save / Revert and the unsaved state; always visible at the foot of the page.
+    fn settings_bar(&mut self, ui: &mut egui::Ui) {
+        let s = &mut self.settings;
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.x_range(), r.top() - 5.0, Stroke::new(1.0, LINE));
+        ui.horizontal(|ui| {
+            ui.set_min_height(30.0);
+            let dirty = s.draft != self.config;
+            if button(ui, "Save", Btn::Primary, dirty, 96.0).clicked() {
+                for v in [&mut s.draft.league, &mut s.draft.price_service_url, &mut s.draft.contact] {
+                    *v = v.trim().to_string();
+                }
+                match config::save(&s.draft) {
+                    Ok(path) => {
+                        self.config = s.draft.clone();
+                        s.note = Some((format!("Saved to {}", path.display()), false));
+                    }
+                    Err(e) => s.note = Some((format!("Could not save: {e}"), true)),
+                }
+            }
+            let dirty = s.draft != self.config;
+            if dirty && button(ui, "Revert", Btn::Ghost, true, 0.0).clicked() {
+                s.draft = self.config.clone();
+                s.capturing = None;
+                s.note = None;
+            }
+            ui.add_space(SP_S);
+            match &s.note {
+                Some((n, true)) => {
+                    ui.add(egui::Label::new(txt(n, 11.5, RED)).truncate());
+                }
+                _ if dirty => {
+                    ui.label(txt("Unsaved changes", 11.5, AMBER));
+                }
+                Some((n, false)) => {
+                    ui.add(egui::Label::new(txt(n, 11.5, MUTED)).truncate());
+                }
+                None => {
+                    ui.label(txt("No unsaved changes", 11.5, FAINT));
+                }
+            }
+        });
+    }
+
+    /// A hotkey could not be registered: the live binding stays, the config goes back to it.
+    pub fn hotkeys_rejected(&mut self, bound: &[String; 4], msg: String) {
+        let c = &mut self.config;
+        [c.price_check_hotkey, c.advanced_hotkey, c.regex_hotkey, c.screen_check_hotkey] = bound.clone();
+        if let Err(e) = config::save(&self.config) {
+            eprintln!("poex2: cannot save config: {e}");
+        }
+        self.settings.note = Some((msg, true));
+    }
 }
+
+/// League dropdown. Picking one applies at once: the saved config carries it, other edits wait for Save.
+fn league_section(ui: &mut egui::Ui, s: &mut Settings, config: &mut Config) {
+    let loaded = s.leagues.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut league_note = None;
+    section(ui, "League", |ui| {
+        form_row(ui, "League", "Trade searches and prices use this league.", |ui| match loaded {
+            Some(Ok(names)) => {
+                let before = s.draft.league.clone();
+                if button(ui, "Refresh", Btn::Ghost, true, 0.0).on_hover_text("Ask the price service for the league list again").clicked() {
+                    s.asked = false;
+                }
+                egui::ComboBox::from_id_salt("league")
+                    .selected_text(txt(if before.is_empty() { "Choose a league" } else { &before }, 13.0, TEXT))
+                    .width(220.0)
+                    .height(240.0)
+                    .show_ui(ui, |ui| {
+                        let current = (!before.is_empty() && !names.contains(&before)).then(|| before.clone());
+                        for n in current.iter().chain(&names) {
+                            ui.selectable_value(&mut s.draft.league, n.clone(), txt(n, 13.0, TEXT));
+                        }
+                    });
+                if s.draft.league != before {
+                    // Applies at once: the saved config carries the new league, other edits wait for Save.
+                    config.league = s.draft.league.clone();
+                    if let Err(e) = config::save(config) {
+                        s.note = Some((format!("Could not save: {e}"), true));
+                    }
+                }
+            }
+            None => {
+                ui.add_enabled(false, egui::Button::new(txt(if s.draft.league.is_empty() { "Loading leagues\u{2026}" } else { &s.draft.league }, 13.0, MUTED)).min_size(vec2(220.0, 28.0)));
+            }
+            Some(Err(_)) => {
+                if button(ui, "Retry", Btn::Ghost, true, 0.0).clicked() {
+                    s.asked = false;
+                }
+                panel::input(ui, &mut s.draft.league, Id::unique("league_text"), "League name", 200.0);
+                league_note = Some("Couldn\u{2019}t load leagues \u{2014} check the price service address.");
+            }
+        });
+        if let Some(n) = league_note {
+            ui.label(txt(n, 11.5, AMBER));
+        }
+    });
+
+}
+
+fn hotkeys_section(ui: &mut egui::Ui, s: &mut Settings) {
+    section(ui, "Hotkeys", |ui| {
+        let rows: [(&str, &str); 4] = [
+            ("Price check", "Copies the item under the cursor and opens the price panel."),
+            ("Advanced price check", "Same, with mod tiers and roll ranges."),
+            ("Open regex", "Brings this window forward on the Regex page."),
+            ("Screen price check", "Reads the game screen once and prices each listed item."),
+        ];
+        for (k, (name, help)) in rows.into_iter().enumerate() {
+            if k > 0 {
+                rule(ui);
+            }
+            hotkey_row(ui, s, k, name, help);
+        }
+    });
+
+}
+
+fn service_section(ui: &mut egui::Ui, s: &mut Settings) {
+    section(ui, "Price service", |ui| {
+        form_row(ui, "Service address", "PoEx2 Price Service, for currency and unique prices.", |ui| {
+            panel::input(ui, &mut s.draft.price_service_url, Id::unique("service_url"), "https://\u{2026}", 250.0);
+        });
+        rule(ui);
+        form_row(ui, "Contact", "Sent in the User-Agent to the price service and the trade site.", |ui| {
+            panel::input(ui, &mut s.draft.contact, Id::unique("contact"), "you@example.com", 250.0);
+        });
+    });
+
+}
+
+fn about_section(ui: &mut egui::Ui) {
+    section(ui, "About", |ui| {
+        ui.horizontal(|ui| {
+            if let Some(t) = logo_tex(ui, "poex2-hero", LOGO_HERO) {
+                let h = 80.0;
+                ui.add(egui::Image::new(&t).fit_to_exact_size(vec2(h * t.resolution_vec2().x / t.resolution_vec2().y, h)));
+                ui.add_space(SP_M);
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.horizontal(|ui| {
+                    ui.label(disp("PoEx2", 17.0, TEXT));
+                    ui.label(txt(env!("CARGO_PKG_VERSION"), 12.0, FAINT));
+                });
+                ui.add(egui::Label::new(txt(ABOUT, 12.0, MUTED)).wrap());
+            });
+        });
+        ui.add_space(SP_M);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for line in [
+            "Window tracking and the copy-item flow are modelled on Exiled Exchange 2 (MIT). No source code was copied.",
+            "Inter and Cinzel typefaces, SIL Open Font License 1.1.",
+            "Currency icons are Path of Exile 2 game art, \u{a9} Grinding Gear Games, via poe2wiki.net, used for identification only.",
+            "Licensed under MIT or Apache-2.0.",
+        ] {
+            ui.add(egui::Label::new(txt(line, 11.5, FAINT)).wrap());
+        }
+    });
+}
+
 
 /// Invisible strips along the window's edges and corners that start an OS resize.
 fn resize_edges(ui: &egui::Ui) {

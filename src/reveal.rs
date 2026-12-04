@@ -4,6 +4,7 @@
 use crate::panel::{self, ACCENT, FAINT, LINE, LINE_HI, MUTED, TEXT, WELL};
 use crate::screen::{self, OcrLine};
 use eframe::egui::{self, Align2, Color32, Id, Margin, Pos2, Rect, Sense, Stroke, pos2, vec2};
+use poex2_parser::ModKind;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -78,6 +79,21 @@ impl Db {
         Ok(Self::new(mods, bases))
     }
 
+    /// Groups of the mods whose template matches one of `lines` (unmatched lines are skipped).
+    pub fn groups_of(&self, lines: &[&str]) -> Vec<String> {
+        let mut groups: Vec<String> = Vec::new();
+        for l in lines {
+            let (k, nums) = key(l);
+            if let Some(cands) = self.lines.iter().find(|(n, _)| *n == k).map(|(_, c)| c) {
+                let (i, _) = pick(self, cands, &nums, None);
+                if !groups.contains(&self.mods[i].group) {
+                    groups.push(self.mods[i].group.clone());
+                }
+            }
+        }
+        groups
+    }
+
     /// Tier within the mod's ladder (same domain, group and affix): 1 is the highest level.
     pub fn tier(&self, i: usize) -> u32 {
         let m = &self.mods[i];
@@ -137,13 +153,17 @@ pub fn key(s: &str) -> (String, Vec<f64>) {
 pub struct Item {
     pub base: String,
     pub ilvl: u32,
+    /// Mod groups already on the item; a mod of the same group cannot be offered.
+    pub groups: Vec<String>,
 }
 
 impl Item {
     /// Base type and item level of a copied item, when it has both.
-    pub fn from_parsed(it: &poex2_parser::ParsedItem) -> Option<Self> {
+    pub fn from_parsed(it: &poex2_parser::ParsedItem, db: Option<&Db>) -> Option<Self> {
         let base = it.base.as_ref().or(it.info.as_ref()).map(|i| i.name.to_string()).or_else(|| it.base_line.clone())?;
-        Some(Self { base, ilvl: it.item_level? })
+        let texts = it.mods.iter().filter(|m| matches!(m.kind, ModKind::Explicit | ModKind::Desecrated | ModKind::Fractured | ModKind::Crafted));
+        let lines: Vec<&str> = texts.flat_map(|m| &m.stats).flat_map(|s| s.text.lines()).collect();
+        Some(Self { base, ilvl: it.item_level?, groups: db.map_or_else(Vec::new, |db| db.groups_of(&lines)) })
     }
 }
 
@@ -181,8 +201,9 @@ pub fn offer_chance(w: &[f64], i: usize, k: usize) -> f64 {
     go(w, &mut vec![false; w.len()], w.iter().filter(|x| **x > 0.0).sum(), i, k)
 }
 
-/// Desecrated mods that can be offered for `affix` on an item with `tags` at `ilvl`, and their weights.
-pub fn pool(db: &Db, affix: &str, tags: &[String], ilvl: u32, omens: &Omens) -> Vec<(usize, f64)> {
+/// Desecrated mods that can be offered for `affix` on an item with `tags` at `ilvl` that has
+/// none of `groups` yet, and their weights.
+pub fn pool(db: &Db, affix: &str, tags: &[String], ilvl: u32, groups: &[String], omens: &Omens) -> Vec<(usize, f64)> {
     let any_lord = omens.lords.iter().any(|b| *b);
     if (omens.prefix_only && affix != "prefix") || (omens.suffix_only && affix != "suffix") {
         return Vec::new();
@@ -190,7 +211,7 @@ pub fn pool(db: &Db, affix: &str, tags: &[String], ilvl: u32, omens: &Omens) -> 
     db.mods
         .iter()
         .enumerate()
-        .filter(|(_, m)| m.desecrated() && m.affix == affix && m.level <= ilvl)
+        .filter(|(_, m)| m.desecrated() && m.affix == affix && m.level <= ilvl && !groups.contains(&m.group))
         .filter(|(_, m)| !any_lord || LORDS.iter().zip(omens.lords).any(|(l, on)| on && m.lord.as_deref() == Some(l)))
         .map(|(i, m)| (i, m.weight(tags)))
         .filter(|(_, w)| *w > 0.0)
@@ -216,7 +237,7 @@ pub fn chance(db: &Db, i: usize, item: Option<&Item>, omens: &Omens) -> Chance {
     }
     let Some(item) = item else { return Chance::NoItem };
     let Some(base) = db.bases.get(&item.base) else { return Chance::UnknownBase };
-    let pool = pool(db, &m.affix, &base.tags, item.ilvl, omens);
+    let pool = pool(db, &m.affix, &base.tags, item.ilvl, &item.groups, omens);
     let Some(at) = pool.iter().position(|(j, _)| *j == i) else { return Chance::NotEligible };
     let w: Vec<f64> = pool.iter().map(|(_, w)| *w).collect();
     Chance::Offered { p: offer_chance(&w, at, OFFERED), pool: pool.len() }
@@ -519,7 +540,7 @@ mod tests {
     #[test]
     fn reveal_lines() {
         let db = tiny();
-        let item = Item { base: "Ruby Ring".into(), ilvl: 70 };
+        let item = Item { base: "Ruby Ring".into(), ilvl: 70, groups: vec![] };
         let lines = [
             line("+10 TO DEXTERITY AND INTELLIGENCE", 80.0),
             line("20% INCREASED ENERGY SHIELD RECHARGE RATE", 230.0),
@@ -569,10 +590,10 @@ mod tests {
         assert_eq!(offer_chance(&[0.0, 1.0], 0, 3), 0.0);
 
         let db = tiny();
-        let ring = Item { base: "Ruby Ring".into(), ilvl: 70 };
+        let ring = Item { base: "Ruby Ring".into(), ilvl: 70, groups: vec![] };
         let idx = |id: &str| db.mods.iter().position(|m| m.id == id).unwrap();
         // Ring suffixes at ilvl 70: A, B, C (weight 2); D needs 80, F is amulet only.
-        let p = pool(&db, "suffix", &db.bases["Ruby Ring"].tags, 70, &Omens::default());
+        let p = pool(&db, "suffix", &db.bases["Ruby Ring"].tags, 70, &[], &Omens::default());
         assert_eq!(p.iter().map(|(i, _)| db.mods[*i].id.as_str()).collect::<Vec<_>>(), ["A", "B", "C"]);
         assert_eq!(chance(&db, idx("A"), Some(&ring), &Omens::default()), Chance::Offered { p: 1.0, pool: 3 });
         assert_eq!(chance(&db, idx("D"), Some(&ring), &Omens::default()), Chance::NotEligible);
@@ -582,6 +603,11 @@ mod tests {
         assert_eq!(chance(&db, idx("B"), Some(&ring), &kurgal), Chance::NotEligible);
         let prefixes = Omens { prefix_only: true, ..Default::default() };
         assert_eq!(chance(&db, idx("A"), Some(&ring), &prefixes), Chance::NotEligible);
+        // A mod whose group is already on the item leaves the pool.
+        let with_a = Item { groups: vec![db.mods[idx("A")].group.clone()], ..ring.clone() };
+        assert_eq!(chance(&db, idx("A"), Some(&with_a), &Omens::default()), Chance::NotEligible);
+        assert_eq!(chance(&db, idx("B"), Some(&with_a), &Omens::default()), Chance::Offered { p: 1.0, pool: 2 });
+        assert_eq!(db.groups_of(&["+12 to Dexterity and Intelligence", "nonsense"]), vec![db.mods[idx("A")].group.clone()]);
         let high = Item { ilvl: 85, ..ring.clone() };
         let Chance::Offered { p, pool } = chance(&db, idx("D"), Some(&high), &Omens::default()) else { panic!() };
         // A, B, D weight 1 and C weight 2 (total 5), three drawn.
@@ -599,7 +625,7 @@ mod tests {
         assert_eq!((m.text.as_str(), m.ranges.as_slice(), m.lord.as_deref(), m.level), ("+# to Dexterity and Intelligence", &[[9.0, 15.0]][..], Some("Kurgal"), 65));
         assert!(db.bases["Arcane Raiment"].tags.contains(&"int_armour".to_string()));
         // The reference reveal screen, against the real data, on an ES body armour.
-        let item = Item { base: "Arcane Raiment".into(), ilvl: 70 };
+        let item = Item { base: "Arcane Raiment".into(), ilvl: 70, groups: vec![] };
         let lines = [
             line("+10 TO DEXTERITY AND INTELLIGENCE", 80.0),
             line("20% INCREASED ENERGY SHIELD RECHARGE RATE", 230.0),

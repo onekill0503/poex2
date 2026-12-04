@@ -359,14 +359,16 @@ fn listed_item(sample: usize, i: usize) -> ListedItem {
 }
 
 fn listings(n: usize, sample: usize) -> Search {
-    const CUR: [&str; 3] = ["exalted", "divine", "chaos"];
+    const CUR: [&str; 5] = ["exalted", "divine", "chaos", "regal", "annul"];
     const ACC: [&str; 5] = ["Maraketh#1234", "Vaal_Trader#8812", "ZizArc#4021", "exiled_one#7777", "Karui#3030"];
     let mut rows: Vec<Listing> = (0..10)
         .map(|i| {
-            let (amount, currency) = ((3 + i * 2 + n) as f64, CUR[(i / 4) % 3]);
+            let (amount, currency) = ((3 + i * 2 + n) as f64, CUR[(i / 2) % 5]);
             let rate = match currency {
                 "divine" => DIVINE_IN_EXALTED,
                 "chaos" => 0.4,
+                "regal" => 0.2,
+                "annul" => 3.0,
                 _ => 1.0,
             };
             Listing {
@@ -410,7 +412,7 @@ struct Dev {
     screen: Option<bool>,
 }
 
-/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`].
+/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`] [`POEX2_OTHER_LEAGUE=1`] [`POEX2_WIDTH=<points>`].
 /// Screen: [`POEX2_SCREEN_BG=<png>`] (a Runeshape Combinations capture, 1264 x 1202).
 /// Currency: [`POEX2_ROW=<entry index>`]. Price (the simulated overlay; also the default when
 /// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`]
@@ -480,6 +482,9 @@ fn env_usize(k: &str) -> Option<usize> {
 impl MockApp {
     pub fn new() -> Self {
         let data = crate::load_data();
+        if let Ok(d) = &data {
+            panel::init_tags(d);
+        }
         let shot = std::env::var("POEX2_SCREENSHOT").ok().map(|path| Shot { path, frame: 0, asked: false });
         let stale = std::env::var("POEX2_STALE").is_ok();
         let mut regex = crate::regex_ui::RegexUi::new();
@@ -517,7 +522,11 @@ impl MockApp {
             s.fetched_at = now().saturating_sub(if stale { 5 * 3600 } else { 420 });
             Some(s)
         });
-        main.snapshot = Some(Arc::new(real.unwrap_or_else(|| snapshot(stale))));
+        let mut snap = real.unwrap_or_else(|| snapshot(stale));
+        if std::env::var("POEX2_OTHER_LEAGUE").is_ok() {
+            snap.league = "Standard".into();
+        }
+        main.snapshot = Some(Arc::new(snap));
         if std::env::var("POEX2_TAB").as_deref() == Ok("uniques") {
             main.market.tab = Kind::Unique;
         }
@@ -662,7 +671,7 @@ impl eframe::App for MockApp {
             });
             let (lines, size, item) = if reveal {
                 // An ES body armour, as the reference reveal's mods suit; POEX2_NO_ITEM=1 leaves it out.
-                let item = std::env::var("POEX2_NO_ITEM").is_err().then(|| crate::reveal::Item { base: "Arcane Raiment".into(), ilvl: 70 });
+                let item = std::env::var("POEX2_NO_ITEM").is_err().then(|| crate::reveal::Item { base: "Arcane Raiment".into(), ilvl: 70, groups: vec![] });
                 (reveal_lines(), REVEAL_SIZE, item)
             } else {
                 (ocr_lines(), OCR_SIZE, None)

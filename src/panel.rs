@@ -413,13 +413,28 @@ pub(crate) fn logo_tex(ui: &egui::Ui, id: &'static str, bytes: &[u8]) -> Option<
     Some(t)
 }
 
+/// Trade tag (e.g. "annul") to item name, for every item that has an embedded icon.
+static TAGS: OnceLock<HashMap<String, String>> = OnceLock::new();
+
+/// Builds the tag table from the parser data; call once at startup.
+pub fn init_tags(data: &Data) {
+    TAGS.get_or_init(|| {
+        let names = ITEM_ICONS.iter().map(|(n, _)| *n).chain(ICON_BYTES.iter().map(|(n, _)| *n));
+        names.filter_map(|n| Some((data.item(Ns::Item, n)?.trade_tag.as_deref()?.to_string(), n.to_string()))).collect()
+    });
+}
+
 /// Canonical (full name, short label) for a currency name or trade id.
 pub(crate) fn currency(name: &str) -> (&str, &str) {
-    match name.to_lowercase().trim_end_matches(" orb") {
+    let lower = name.to_lowercase();
+    match lower.trim_end_matches(" orb") {
         "exalted" | "ex" => ("Exalted Orb", "ex"),
         "divine" | "div" => ("Divine Orb", "div"),
         "chaos" => ("Chaos Orb", "chaos"),
-        _ => (name, name),
+        _ => match TAGS.get().and_then(|t| t.get(name)) {
+            Some(full) => (full, name),
+            None => (name, name),
+        },
     }
 }
 
@@ -793,6 +808,12 @@ fn kind_tag(k: ModKind) -> Option<(&'static str, Color32)> {
         ModKind::Sanctum => ("sanctum", Color32::from_rgb(240, 110, 110)),
         ModKind::Skill => ("skill", Color32::from_rgb(120, 200, 200)),
     })
+}
+
+/// Notice for a snapshot of another league than the configured one (kept while the new one loads).
+pub fn other_league(snap: Option<&PriceSnapshot>, league: &str) -> Option<String> {
+    let s = snap.filter(|s| !league.is_empty() && s.league != league)?;
+    Some(format!("Showing {} prices while {league} loads", s.league))
 }
 
 pub fn find_price<'a>(snap: &'a PriceSnapshot, item: &ParsedItem) -> Option<&'a PriceEntry> {
@@ -1418,11 +1439,13 @@ fn listing(ui: &mut egui::Ui, r: &Listing, id: Id, pinned: bool, wanted: &[(ModK
         Some(t) => {
             let ir = Rect::from_center_size(pos2(col + 12.0, y), vec2(18.0, 18.0));
             p.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            ui.interact(ir, id.with("cur"), Sense::hover()).on_hover_text(full);
         }
         None => {
             p.text(pos2(col + 4.0, y), Align2::LEFT_CENTER, short, FontId::proportional(11.5), MUTED);
         }
     }
+    let p = ui.painter();
     p.text(pos2(col + 34.0, y), Align2::LEFT_CENTER, &r.account, FontId::proportional(12.0), MUTED);
     p.text(pos2(rect.right() - 10.0, y), Align2::RIGHT_CENTER, ago(r.listed_secs_ago), FontId::proportional(11.5), FAINT);
 }
@@ -1665,6 +1688,9 @@ pub fn show(
         Err(e) => status(ui, RED, &format!("Cannot read item: {e}")),
         Ok(it) => hero(ui, it, snap, &st.search),
     }
+    if let Some(n) = other_league(snap, league) {
+        status(ui, AMBER, &n);
+    }
     let gear = rarity.is_some_and(|r| matches!(r, Rarity::Normal | Rarity::Magic | Rarity::Rare | Rarity::Unique));
     if let Some(r) = rarity
         && gear
@@ -1770,5 +1796,18 @@ mod tests {
     fn shape_ignores_numbers() {
         assert_eq!(super::shape("+4.4% to Critical Hit Chance"), "+#% to Critical Hit Chance");
         assert_eq!(super::shape("Adds 32 to 59 Physical Damage"), super::shape("Adds 1 to 2 Physical Damage"));
+    }
+}
+
+#[cfg(test)]
+mod other_league_tests {
+    use super::*;
+
+    #[test]
+    fn notice_only_for_other_league() {
+        let snap = PriceSnapshot { league: "Standard".into(), source: String::new(), fetched_at: 0, divine_in_exalted: None, entries: vec![] };
+        assert_eq!(other_league(Some(&snap), "Fate"), Some("Showing Standard prices while Fate loads".into()));
+        assert_eq!(other_league(Some(&snap), "Standard"), None);
+        assert_eq!(other_league(None, "Fate"), None);
     }
 }
