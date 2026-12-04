@@ -15,24 +15,348 @@ pub const ABOUT: &str =
     "This product isn't affiliated with or endorsed by Grinding Gear Games in any way.";
 pub(crate) const STALE_SECS: u64 = 3 * 3600;
 
-// Obsidian surfaces, warm ivory text, one exalted-gold accent. Surfaces differ by a few
-// points of lightness only; structure comes from spacing, not boxes.
-pub const BG: Color32 = Color32::from_rgb(0x0F, 0x10, 0x13);
-pub const RAISED: Color32 = Color32::from_rgb(0x18, 0x1A, 0x1F);
+// ── Design system ────────────────────────────────────────────────────────────────────────
+// Ink and aged metal, after the logo kit: warm near-black surfaces, parchment text, aged gold
+// for what matters, bronze for structure. Blood red only for danger, closing and corruption.
+
+/// Ink: the canvas.
+pub const BG: Color32 = Color32::from_rgb(0x0F, 0x0C, 0x0A);
+/// Panels (plates) sit on the canvas.
+pub const SURFACE: Color32 = Color32::from_rgb(0x17, 0x12, 0x0E);
+/// Raised: selected rows, pressed plates, the top of a plate's gradient.
+pub const RAISED: Color32 = Color32::from_rgb(0x1F, 0x18, 0x13);
 /// Inset fill for editable values: darker than the surface it sits on.
-pub const WELL: Color32 = Color32::from_rgb(0x08, 0x09, 0x0B);
-/// Hairline: ~7% white.
-pub const LINE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
-pub const LINE_HI: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
-pub const ACCENT: Color32 = Color32::from_rgb(0xE3, 0xB8, 0x61);
-pub const TEXT: Color32 = Color32::from_rgb(0xE8, 0xE4, 0xDA);
-pub const MUTED: Color32 = Color32::from_rgb(0x8E, 0x8B, 0x83);
-pub const FAINT: Color32 = Color32::from_rgb(0x5C, 0x5A, 0x55);
-pub const GREEN: Color32 = Color32::from_rgb(0x6C, 0xC0, 0x84);
-pub const RED: Color32 = Color32::from_rgb(0xE0, 0x6C, 0x66);
-pub const AMBER: Color32 = Color32::from_rgb(0xE6, 0x9E, 0x48);
+pub const WELL: Color32 = Color32::from_rgb(0x0A, 0x08, 0x06);
+/// Soft hairline: row rules and dividers inside a plate.
+pub const LINE: Color32 = Color32::from_rgb(0x26, 0x1E, 0x17);
+/// Hairline for edges: inputs, chips, plates.
+pub const LINE_HI: Color32 = Color32::from_rgb(0x3A, 0x2E, 0x22);
+/// Bronze edge of a plate (bronze worn into the ink).
+pub const FRAME: Color32 = Color32::from_rgb(0x4A, 0x38, 0x1F);
+/// Aged Gold: the one accent.
+pub const ACCENT: Color32 = Color32::from_rgb(0xD4, 0xAE, 0x62);
+/// Light gold for text set on gold-edged controls.
+pub const GOLD_LIGHT: Color32 = Color32::from_rgb(0xF0, 0xD9, 0xA2);
+/// Bronze: secondary edges, heading ornaments.
+pub const BRONZE: Color32 = Color32::from_rgb(0x9A, 0x75, 0x36);
+/// Parchment text, then three quieter steps.
+pub const TEXT: Color32 = Color32::from_rgb(0xE8, 0xDF, 0xC9);
+pub const MUTED: Color32 = Color32::from_rgb(0xA3, 0x97, 0x82);
+pub const FAINT: Color32 = Color32::from_rgb(0x6E, 0x64, 0x55);
+pub const GREEN: Color32 = Color32::from_rgb(0x8F, 0xBE, 0x6E);
+/// Falling prices and errors: Blood Red lifted for legibility as text.
+pub const RED: Color32 = Color32::from_rgb(0xD4, 0x5E, 0x4A);
+/// Blood Red itself: close button, destructive actions, corruption.
+pub const BLOOD: Color32 = Color32::from_rgb(0xC4, 0x38, 0x2A);
+pub const AMBER: Color32 = Color32::from_rgb(0xE0, 0x9A, 0x45);
+/// Unique item names (the app's take on the in-game unique colour).
+pub const UNIQUE: Color32 = Color32::from_rgb(222, 138, 66);
+/// Engraved caption colour: bronze lifted toward parchment, for Cinzel labels.
+pub const ENGRAVE: Color32 = Color32::from_rgb(0xB3, 0x97, 0x63);
+
+// Type scale (ratio ~1.25 from a 13 px body). Cinzel is for display only: page titles, section
+// headings, item names, navigation, buttons. Inter carries body text, data and every number.
+pub const T_HERO: f32 = 28.0;
+pub const T_DISPLAY: f32 = 22.0;
+pub const T_TITLE: f32 = 17.0;
+pub const T_BODY: f32 = 13.0;
+pub const T_SMALL: f32 = 11.5;
+pub const T_CAPTION: f32 = 10.5;
+
+// Spacing scale (4 px base).
+pub const SP_XS: f32 = 4.0;
+pub const SP_S: f32 = 8.0;
+pub const SP_M: f32 = 12.0;
+pub const SP_L: f32 = 16.0;
+pub const SP_XL: f32 = 24.0;
 
 const SEMIBOLD: &str = "semibold";
+const DISPLAY: &str = "display";
+const DISPLAY_BOLD: &str = "display-bold";
+
+/// Fine grain laid over plates; generated at startup.
+static GRAIN: OnceLock<egui::TextureHandle> = OnceLock::new();
+const GRAIN_PX: usize = 96;
+
+fn make_grain(ctx: &egui::Context) -> egui::TextureHandle {
+    let mut seed: u32 = 0x9E37_79B9;
+    let mut px = Vec::with_capacity(GRAIN_PX * GRAIN_PX * 4);
+    for _ in 0..GRAIN_PX * GRAIN_PX {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let n = (seed >> 24) as u8;
+        // Half the speckles lift toward parchment, half sink toward black.
+        if n & 1 == 0 { px.extend([255, 236, 200, n % 9]) } else { px.extend([0, 0, 0, n % 22]) }
+    }
+    ctx.load_texture("grain", egui::ColorImage::from_rgba_unmultiplied([GRAIN_PX, GRAIN_PX], &px), egui::TextureOptions::NEAREST_REPEAT)
+}
+
+/// Cinzel, regular (large titles).
+pub(crate) fn cinzel(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(DISPLAY.into()))
+}
+
+/// Cinzel, bold (headings, labels, buttons: reads better small).
+pub(crate) fn cinzel_b(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(DISPLAY_BOLD.into()))
+}
+
+/// Display text: Cinzel bold, tracked a little.
+pub(crate) fn disp(s: impl Into<String>, size: f32, c: Color32) -> RichText {
+    RichText::new(s).font(cinzel_b(size)).color(c).extra_letter_spacing(size * 0.05)
+}
+
+fn hfade(p: &egui::Painter, x0: f32, x1: f32, y: f32, c0: Color32, c1: Color32) {
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(pos2(x0, y - 0.5), c0);
+    m.colored_vertex(pos2(x1, y - 0.5), c1);
+    m.colored_vertex(pos2(x1, y + 0.5), c1);
+    m.colored_vertex(pos2(x0, y + 0.5), c0);
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(Shape::mesh(m));
+}
+
+/// A small filled lozenge.
+pub(crate) fn diamond(p: &egui::Painter, c: egui::Pos2, r: f32, fill: Color32) {
+    p.add(Shape::convex_polygon(vec![c + vec2(0.0, -r), c + vec2(r, 0.0), c + vec2(0.0, r), c + vec2(-r, 0.0)], fill, Stroke::NONE));
+}
+
+/// The ornamental rule: a line fading out at both ends with a lozenge at its centre.
+pub(crate) fn ornament_rule(p: &egui::Painter, x: egui::Rangef, y: f32, color: Color32) {
+    let mid = x.center();
+    hfade(p, x.min, mid - 7.0, y, Color32::TRANSPARENT, color);
+    hfade(p, mid + 7.0, x.max, y, color, Color32::TRANSPARENT);
+    diamond(p, pos2(mid, y), 3.0, color);
+}
+
+/// The plate everything sits on: a vertical gradient, faint grain, a bronze edge with a dark
+/// inner line, and gold ticks at the corners.
+pub(crate) fn plate_shapes(r: Rect, top: Color32, bottom: Color32) -> Vec<Shape> {
+    let mut out = Vec::with_capacity(8);
+    let mut m = egui::Mesh::default();
+    for (pt, c) in [(r.left_top(), top), (r.right_top(), top), (r.right_bottom(), bottom), (r.left_bottom(), bottom)] {
+        m.colored_vertex(pt, c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    out.push(Shape::mesh(m));
+    if let Some(g) = GRAIN.get() {
+        let uv = Rect::from_min_size(pos2(0.0, 0.0), r.size() / GRAIN_PX as f32);
+        out.push(Shape::image(g.id(), r.shrink(1.0), uv, Color32::WHITE));
+    }
+    out.push(Shape::rect_stroke(r.shrink(1.0), 1, Stroke::new(1.0, Color32::from_black_alpha(150)), egui::StrokeKind::Inside));
+    out.push(Shape::rect_stroke(r, 1, Stroke::new(1.0, FRAME), egui::StrokeKind::Inside));
+    let (t, k) = (7.0, Stroke::new(1.0, ACCENT.gamma_multiply(0.75)));
+    let i = 0.5;
+    for (c, dx, dy) in [(r.left_top(), 1.0, 1.0), (r.right_top(), -1.0, 1.0), (r.right_bottom(), -1.0, -1.0), (r.left_bottom(), 1.0, -1.0)] {
+        let c = c + vec2(i * dx, i * dy);
+        out.push(Shape::line(vec![c + vec2(t * dx, 0.0), c, c + vec2(0.0, t * dy)], k));
+    }
+    out
+}
+
+/// Paints a plate behind `rect`.
+pub(crate) fn plate(p: &egui::Painter, r: Rect) {
+    p.extend(plate_shapes(r, RAISED, SURFACE));
+}
+
+/// Content on a plate with the given inner margin.
+pub(crate) fn plated<R>(ui: &mut egui::Ui, margin: impl Into<Margin>, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    plated_in(ui, margin, (RAISED, SURFACE), add)
+}
+
+/// `plated` with its own gradient (top, bottom).
+pub(crate) fn plated_in<R>(ui: &mut egui::Ui, margin: impl Into<Margin>, fill: (Color32, Color32), add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    let bg = ui.painter().add(Shape::Noop);
+    let r = egui::Frame::new().inner_margin(margin).show(ui, add);
+    ui.painter().set(bg, Shape::Vec(plate_shapes(r.response.rect, fill.0, fill.1)));
+    egui::InnerResponse::new(r.inner, r.response)
+}
+
+/// Section heading: Cinzel caps, flanked by short ornamental rules, centred in the width.
+pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
+    let w = ui.available_width();
+    let g = ui.painter().layout_no_wrap(text.to_uppercase(), cinzel_b(12.0), MUTED);
+    let (r, _) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
+    let p = ui.painter();
+    let c = r.center();
+    let gw = tracked_width(&g, 1.6);
+    paint_tracked(p, pos2(c.x - gw / 2.0, c.y - g.size().y / 2.0), text.to_uppercase(), 12.0, ENGRAVE, 1.6);
+    let len = 44.0_f32.min((w - gw) / 2.0 - 14.0);
+    if len > 8.0 {
+        let gap = gw / 2.0 + 12.0;
+        let col = BRONZE.gamma_multiply(0.85);
+        hfade(p, c.x - gap - len, c.x - gap, c.y, Color32::TRANSPARENT, col);
+        hfade(p, c.x + gap, c.x + gap + len, c.y, col, Color32::TRANSPARENT);
+        diamond(p, pos2(c.x - gap + 3.0, c.y), 2.0, col);
+        diamond(p, pos2(c.x + gap - 3.0, c.y), 2.0, col);
+    }
+}
+
+/// Left-aligned list heading: Cinzel caps with a rule fading out to the right.
+pub(crate) fn subheading(ui: &mut egui::Ui, text: &str, indent: f32) {
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
+    let p = ui.painter();
+    let x = r.left() + indent;
+    let end = paint_tracked(p, pos2(x, r.center().y - 6.0), text.to_uppercase(), 10.5, ENGRAVE, 1.4);
+    hfade(p, end + 10.0, r.right() - 4.0, r.center().y, LINE_HI, Color32::TRANSPARENT);
+}
+
+/// Small engraved caption: Cinzel bold caps, tracked.
+pub(crate) fn caps(s: &str, size: f32) -> RichText {
+    RichText::new(s.to_uppercase()).font(cinzel_b(size)).color(ENGRAVE).extra_letter_spacing(size * 0.12)
+}
+
+/// The same caption as a galley, for painting.
+pub(crate) fn caps_galley(p: &egui::Painter, s: &str, size: f32, color: Color32) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(&s.to_uppercase(), 0.0, egui::TextFormat { font_id: cinzel_b(size), color, extra_letter_spacing: size * 0.12, ..Default::default() });
+    p.layout_job(job)
+}
+
+/// Horizontal wash of `color` from the left edge, fading out to the right.
+pub(crate) fn wash(p: &egui::Painter, r: Rect, color: Color32) {
+    let mut m = egui::Mesh::default();
+    let z = Color32::TRANSPARENT;
+    for (pt, c) in [(r.left_top(), color), (r.right_top(), z), (r.right_bottom(), z), (r.left_bottom(), color)] {
+        m.colored_vertex(pt, c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(Shape::mesh(m));
+}
+
+fn tracked_width(g: &egui::Galley, track: f32) -> f32 {
+    g.size().x + track * g.job.text.chars().count().saturating_sub(1) as f32
+}
+
+/// Cinzel bold caps with letter spacing; returns the right edge.
+fn paint_tracked(p: &egui::Painter, at: egui::Pos2, text: String, size: f32, color: Color32, track: f32) -> f32 {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(&text, 0.0, egui::TextFormat { font_id: cinzel_b(size), color, extra_letter_spacing: track, ..Default::default() });
+    let g = p.layout_job(job);
+    let right = at.x + g.size().x;
+    p.galley(at, g, color);
+    right
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Btn {
+    /// Gold on dark, engraved: one per view.
+    Primary,
+    /// Bronze outline.
+    Secondary,
+    /// Text only.
+    Ghost,
+}
+
+/// The one button. `min_w` widens it; the height follows the kind.
+pub(crate) fn button(ui: &mut egui::Ui, label: &str, kind: Btn, enabled: bool, min_w: f32) -> egui::Response {
+    let (font, h, pad) = match kind {
+        Btn::Ghost => (FontId::proportional(12.0), 24.0, 4.0),
+        _ => (cinzel_b(12.5), 30.0, 14.0),
+    };
+    let track = if kind == Btn::Ghost { 0.0 } else { 0.6 };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(label, 0.0, egui::TextFormat { font_id: font, color: TEXT, extra_letter_spacing: track, ..Default::default() });
+    let g = ui.painter().layout_job(job);
+    let size = vec2((g.size().x + pad * 2.0).max(min_w), h);
+    let (r, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), enabled && resp.hovered(), 0.12);
+    let down = enabled && resp.is_pointer_button_down_on();
+    let p = ui.painter();
+    let text_c = match (kind, enabled) {
+        (_, false) => FAINT,
+        (Btn::Primary, _) => GOLD_LIGHT.lerp_to_gamma(Color32::WHITE, 0.25 * hov),
+        (Btn::Secondary, _) => MUTED.lerp_to_gamma(TEXT, 0.4 + 0.6 * hov),
+        (Btn::Ghost, _) => MUTED.lerp_to_gamma(TEXT, hov),
+    };
+    match kind {
+        Btn::Primary if enabled => {
+            if hov > 0.0 {
+                p.add(egui::Shadow { offset: [0, 0], blur: 10, spread: 0, color: ACCENT.gamma_multiply(0.22 * hov) }.as_shape(r, 2));
+            }
+            let lift = if down { -0.04 } else { 0.1 * hov };
+            let top = Color32::from_rgb(0x55, 0x40, 0x1E).lerp_to_gamma(ACCENT, lift.max(0.0));
+            let bot = Color32::from_rgb(0x2A, 0x1E, 0x0F);
+            p.extend(plate_shapes(r, if down { bot } else { top }, if down { top } else { bot }).into_iter().take(2));
+            p.hline(r.x_range().shrink(2.0), r.top() + 1.5, Stroke::new(1.0, GOLD_LIGHT.gamma_multiply(0.3)));
+            p.rect_stroke(r, 2, Stroke::new(1.0, ACCENT.gamma_multiply(0.75 + 0.25 * hov)), egui::StrokeKind::Inside);
+        }
+        Btn::Primary | Btn::Secondary => {
+            if hov > 0.0 || down {
+                p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, if down { 4 } else { (hov * 8.0) as u8 }));
+            }
+            let edge = if enabled { FRAME.lerp_to_gamma(BRONZE, 0.35 + 0.65 * hov) } else { LINE_HI };
+            p.rect_stroke(r, 2, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+        }
+        Btn::Ghost => {}
+    }
+    let at = r.center() - g.size() / 2.0 + vec2(0.0, if down { 0.5 } else { 0.0 });
+    p.galley(at, g, text_c);
+    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+/// Single-line text field: an inset well with a bronze ring on focus.
+pub(crate) fn input(ui: &mut egui::Ui, s: &mut String, id: Id, hint: &str, width: f32) -> egui::Response {
+    let focused = ui.memory(|m| m.has_focus(id));
+    let hovered = ui.ctx().read_response(id).is_some_and(|r| r.hovered());
+    let edge = if focused { BRONZE } else if hovered { FRAME } else { LINE_HI };
+    let frame = egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, edge)).corner_radius(2).inner_margin(Margin::symmetric(10, 7));
+    ui.add(egui::TextEdit::singleline(s).id(id).frame(frame).hint_text(txt(hint, 12.5, FAINT)).font(FontId::proportional(12.5)).desired_width(width).clip_text(true))
+}
+
+/// Filter chip: label and count; the active one sits on a raised plate with a bronze edge.
+pub(crate) fn chip(ui: &mut egui::Ui, label: &str, n: Option<usize>, on: bool) -> egui::Response {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(label, 0.0, egui::TextFormat::simple(FontId::proportional(12.5), TEXT));
+    if let Some(n) = n {
+        job.append(&n.to_string(), 6.0, egui::TextFormat::simple(FontId::proportional(11.0), FAINT));
+    }
+    let g = ui.painter().layout_job(job);
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 26.0), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
+    let p = ui.painter();
+    if on {
+        p.rect_filled(r, 2, RAISED);
+        p.rect_stroke(r, 2, Stroke::new(1.0, FRAME), egui::StrokeKind::Inside);
+        p.hline(r.x_range().shrink(6.0), r.bottom() - 1.5, Stroke::new(1.0, ACCENT.gamma_multiply(0.7)));
+    } else if hov > 0.0 {
+        p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8));
+    }
+    let c = if on { GOLD_LIGHT } else { MUTED.lerp_to_gamma(TEXT, hov) };
+    p.galley(r.center() - g.size() / 2.0, g, c);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Page tab: Cinzel label and a count; the active tab is gold over an ornamental rule.
+pub(crate) fn tab(ui: &mut egui::Ui, label: &str, n: Option<usize>, on: bool, size: f32) -> egui::Response {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(label, 0.0, egui::TextFormat { font_id: cinzel_b(size), color: TEXT, extra_letter_spacing: 0.8, ..Default::default() });
+    if let Some(n) = n {
+        job.append(&n.to_string(), 7.0, egui::TextFormat::simple(FontId::proportional(11.0), FAINT));
+    }
+    let g = ui.painter().layout_job(job);
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 8.0, g.size().y + 12.0), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
+    let p = ui.painter();
+    let c = if on { ACCENT } else { FAINT.lerp_to_gamma(TEXT, 0.35 + 0.5 * hov) };
+    p.galley(pos2(r.left() + 4.0, r.top() + 2.0), g, c);
+    if on {
+        ornament_rule(p, r.x_range(), r.bottom() - 3.0, ACCENT.gamma_multiply(0.85));
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A socket: the dark ring item icons sit in (the logo's socket, as a frame).
+pub(crate) fn socket(p: &egui::Painter, c: egui::Pos2, r: f32) {
+    p.circle_filled(c, r, WELL);
+    p.circle_stroke(c, r, Stroke::new(1.0, FRAME));
+    p.circle_stroke(c, r - 2.0, Stroke::new(1.0, Color32::from_black_alpha(160)));
+}
 
 const ICON_BYTES: [(&str, &[u8]); 3] = [
     ("Exalted Orb", include_bytes!("../assets/currency/exalted.png")),
@@ -174,57 +498,72 @@ pub(crate) fn amount(ui: &mut egui::Ui, value: RichText, cur: &str, px: f32) -> 
 /// Fonts, dark theme and type scale; call once at startup.
 pub fn apply_theme(ctx: &egui::Context) {
     ICONS.get_or_init(|| load_icons(ctx));
+    GRAIN.get_or_init(|| make_grain(ctx));
     init_items(ctx);
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("inter".into(), Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf"))));
-    fonts.font_data.insert("inter-semibold".into(), Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-SemiBold.ttf"))));
+    for (name, bytes) in [
+        ("inter", &include_bytes!("../assets/fonts/Inter-Regular.ttf")[..]),
+        ("inter-semibold", include_bytes!("../assets/fonts/Inter-SemiBold.ttf")),
+        ("cinzel", include_bytes!("../assets/fonts/Cinzel-Regular.ttf")),
+        ("cinzel-bold", include_bytes!("../assets/fonts/Cinzel-Bold.ttf")),
+    ] {
+        fonts.font_data.insert(name.into(), Arc::new(egui::FontData::from_static(bytes)));
+    }
     let prop = fonts.families.entry(FontFamily::Proportional).or_default();
     prop.insert(0, "inter".into());
     // Same fallbacks (symbols, emoji) as the regular face.
-    let semibold: Vec<String> = std::iter::once("inter-semibold".to_string()).chain(prop.iter().skip(1).cloned()).collect();
-    fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), semibold);
+    let rest: Vec<String> = prop.iter().skip(1).cloned().collect();
+    for (family, face) in [(SEMIBOLD, "inter-semibold"), (DISPLAY, "cinzel"), (DISPLAY_BOLD, "cinzel-bold")] {
+        let list = std::iter::once(face.to_string()).chain(rest.iter().cloned()).collect();
+        fonts.families.insert(FontFamily::Name(family.into()), list);
+    }
     ctx.set_fonts(fonts);
 
     ctx.set_theme(egui::Theme::Dark);
     let mut v = egui::Visuals::dark();
-    let r = CornerRadius::same(5);
+    let r = CornerRadius::same(2);
     v.panel_fill = BG;
-    v.window_fill = BG;
+    v.window_fill = SURFACE;
     v.extreme_bg_color = WELL;
     v.faint_bg_color = RAISED;
-    v.window_corner_radius = CornerRadius::same(10);
-    v.window_stroke = Stroke::new(1.0, LINE_HI);
-    v.selection.bg_fill = ACCENT.gamma_multiply(0.25);
+    v.window_corner_radius = CornerRadius::same(2);
+    v.menu_corner_radius = CornerRadius::same(2);
+    v.window_stroke = Stroke::new(1.0, FRAME);
+    v.window_shadow = egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(150) };
+    v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(140) };
+    v.selection.bg_fill = ACCENT.gamma_multiply(0.22);
     v.selection.stroke = Stroke::new(1.0, ACCENT);
     v.text_cursor.stroke = Stroke::new(1.5, ACCENT);
     v.hyperlink_color = ACCENT;
+    v.warn_fg_color = AMBER;
+    v.error_fg_color = RED;
     let w = &mut v.widgets;
     w.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
     w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
     w.noninteractive.corner_radius = r;
-    for (s, fill) in [(&mut w.inactive, RAISED), (&mut w.hovered, Color32::from_rgb(0x22, 0x25, 0x2B)), (&mut w.active, Color32::from_rgb(0x2A, 0x2D, 0x34))] {
+    for (s, fill, edge) in [(&mut w.inactive, WELL, LINE_HI), (&mut w.hovered, RAISED, BRONZE), (&mut w.active, RAISED, ACCENT), (&mut w.open, RAISED, BRONZE)] {
         s.bg_fill = fill;
         s.weak_bg_fill = fill;
-        s.bg_stroke = Stroke::NONE;
+        s.bg_stroke = Stroke::new(1.0, edge);
         s.fg_stroke = Stroke::new(1.0, TEXT);
         s.corner_radius = r;
         s.expansion = 0.0;
     }
-    w.hovered.bg_stroke = Stroke::new(1.0, LINE_HI);
-    w.open.corner_radius = r;
+    w.inactive.fg_stroke = Stroke::new(1.0, MUTED);
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = vec2(6.0, 6.0);
         s.spacing.button_padding = vec2(8.0, 3.0);
         s.spacing.interact_size.y = 22.0;
         s.spacing.window_margin = Margin::same(12);
+        s.spacing.menu_margin = Margin::same(6);
         s.spacing.scroll.floating = true;
         s.interaction.selectable_labels = false;
         for (t, size) in [
-            (TextStyle::Heading, 17.0),
-            (TextStyle::Body, 13.0),
-            (TextStyle::Button, 13.0),
-            (TextStyle::Small, 11.0),
+            (TextStyle::Heading, T_TITLE),
+            (TextStyle::Body, T_BODY),
+            (TextStyle::Button, T_BODY),
+            (TextStyle::Small, T_SMALL),
             (TextStyle::Monospace, 11.5),
         ] {
             if let Some(f) = s.text_styles.get_mut(&t) {
@@ -434,7 +773,7 @@ fn rarity_color(r: Rarity) -> Color32 {
         Rarity::Normal => Color32::from_gray(215),
         Rarity::Magic => Color32::from_rgb(136, 150, 255),
         Rarity::Rare => Color32::from_rgb(255, 240, 130),
-        Rarity::Unique => Color32::from_rgb(222, 138, 66),
+        Rarity::Unique => UNIQUE,
         Rarity::Currency => Color32::from_rgb(200, 186, 150),
         Rarity::Gem => Color32::from_rgb(40, 190, 182),
     }
@@ -543,11 +882,11 @@ fn plural(n: usize) -> &'static str {
 
 /// One tinted line for search status and errors.
 pub(crate) fn status(ui: &mut egui::Ui, color: Color32, text: &str) {
-    egui::Frame::new().fill(color.gamma_multiply(0.09)).corner_radius(6).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {
+    egui::Frame::new().fill(color.gamma_multiply(0.08)).stroke(Stroke::new(1.0, color.gamma_multiply(0.25))).corner_radius(2).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(6.0, 6.0), Sense::hover());
-            ui.painter().circle_filled(r.center(), 3.0, color);
+            diamond(ui.painter(), r.center(), 3.0, color);
             ui.add(egui::Label::new(txt(text, 12.5, color)).wrap());
         });
     });
@@ -574,42 +913,43 @@ fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search
     let color = rarity_color(it.rarity);
     let priced = matches!(it.rarity, Rarity::Currency | Rarity::Unique | Rarity::Gem);
     let entry = snap.and_then(|s| find_price(s, it));
-    let plate = RAISED.lerp_to_gamma(color, 0.035);
-    let r = egui::Frame::new().fill(plate).corner_radius(8).inner_margin(Margin { left: 14, right: 14, top: 13, bottom: 12 }).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                if priced {
-                    price_block(ui, it, snap, entry);
-                    ui.add_space(10.0);
-                } else if let Some((first, mid)) = spread(search) {
-                    // No reference price for rares: the trade result is the price.
-                    ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        amount(ui, bold(num(mid), 26.0, ACCENT), "ex", 24.0).on_hover_text("Median of the cheapest listings");
-                        amount(ui, txt(format!("from {}", num(first)), 12.0, MUTED), "ex", 15.0);
-                    });
-                    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            if priced {
+                price_block(ui, it, snap, entry);
+                ui.add_space(10.0);
+            } else if let Some((first, mid)) = spread(search) {
+                // No reference price for rares: the trade result is the price.
+                ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    amount(ui, bold(num(mid), 26.0, ACCENT), "ex", 24.0).on_hover_text("Median of the cheapest listings");
+                    amount(ui, txt(format!("from {}", num(first)), 12.0, MUTED), "ex", 15.0);
+                });
+                ui.add_space(10.0);
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                if let Some(t) = icon_tex(currency(&it.name).0) {
+                    let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
+                    socket(ui.painter(), r.center(), 20.0);
+                    ui.painter().image(t.id(), Rect::from_center_size(r.center(), vec2(30.0, 30.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    ui.add_space(4.0);
                 }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    if let Some(t) = icon_tex(currency(&it.name).0) {
-                        ui.add(egui::Image::new((t.id(), vec2(30.0, 30.0))));
-                    }
-                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        ui.add(egui::Label::new(bold(&it.name, 17.0, color)).wrap());
-                        subline(ui, it);
-                    });
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.add(egui::Label::new(RichText::new(&it.name).font(cinzel_b(17.0)).color(color).extra_letter_spacing(0.4)).wrap());
+                    subline(ui, it);
                 });
             });
         });
-        if let (Some(s), Some(e)) = (snap, entry) {
-            ui.add_space(6.0);
-            market(ui, s, e);
-        }
     });
-    let rc = r.response.rect;
-    glow_rule(ui, rc.left() + 8.0, rc.right() - 8.0, rc.top(), color.gamma_multiply(0.9));
+    if let (Some(s), Some(e)) = (snap, entry) {
+        ui.add_space(6.0);
+        market(ui, s, e);
+    }
+    ui.add_space(8.0);
+    let r = ui.available_rect_before_wrap();
+    ornament_rule(ui.painter(), r.x_range(), r.top(), color.lerp_to_gamma(BRONZE, 0.5).gamma_multiply(0.85));
+    ui.add_space(6.0);
 }
 
 /// "Crystal Focus · iLvl 81 · Corrupted", with flags in their own colors.
@@ -733,7 +1073,7 @@ pub(crate) fn value_chip(ui: &mut egui::Ui, s: &mut String, id: Id, hint: &str, 
     let frame = egui::Frame::new()
         .fill(WELL.gamma_multiply(0.55 + 0.45 * on.max(focused as u8 as f32)))
         .stroke(Stroke::new(1.0, stroke))
-        .corner_radius(4)
+        .corner_radius(2)
         .inner_margin(Margin::symmetric(6, 2));
     ui.add(
         egui::TextEdit::singleline(s)
@@ -756,7 +1096,7 @@ pub(crate) fn tag(ui: &mut egui::Ui, text: &str, color: Color32, dim: f32, cycle
         let b = egui::Button::new(bold(text.to_uppercase(), 9.5, c))
             .fill(c.gamma_multiply(0.14))
             .stroke(Stroke::NONE)
-            .corner_radius(3)
+            .corner_radius(2)
             .min_size(vec2(0.0, 17.0))
             .sense(if cycle { Sense::click() } else { Sense::hover() });
         let r = ui.add(b);
@@ -822,12 +1162,12 @@ fn mod_row(ui: &mut egui::Ui, f: &mut StatFilter, id: Id) {
     }
     let rect = resp.rect;
     ctx.data_mut(|d| d.insert_temp(id, rect));
-    let bar = Rect::from_min_max(pos2(rect.left() + 3.0, rect.top() + 7.0), pos2(rect.left() + 5.0, rect.bottom() - 7.0));
+    let bar = Rect::from_min_max(pos2(rect.left() + 3.0, rect.top() + 6.0), pos2(rect.left() + 5.0, rect.bottom() - 6.0));
     ui.painter().set(
         bg,
         Shape::Vec(vec![
-            Shape::rect_filled(rect, 6, Color32::from_white_alpha((hov * 9.0) as u8)),
-            Shape::rect_filled(bar, 1, ACCENT.gamma_multiply(0.6 * on)),
+            Shape::rect_filled(rect, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8)),
+            Shape::rect_filled(bar, 0, ACCENT.gamma_multiply(0.75 * on)),
         ]),
     );
 }
@@ -949,20 +1289,18 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
             Tri::Yes => ("corrupted", RED, Tri::No),
             Tri::No => ("not corrupted", GREEN, Tri::Any),
         };
-        let b = egui::Button::new(txt(t, 12.0, c)).fill(if st.corrupted == Tri::Any { Color32::TRANSPARENT } else { c.gamma_multiply(0.12) }).corner_radius(4);
+        let b = egui::Button::new(txt(t, 12.0, c))
+            .fill(if st.corrupted == Tri::Any { Color32::TRANSPARENT } else { c.gamma_multiply(0.10) })
+            .stroke(if st.corrupted == Tri::Any { Stroke::NONE } else { Stroke::new(1.0, c.gamma_multiply(0.35)) })
+            .corner_radius(2);
         if ui.add(b).on_hover_text("Click to cycle: any / corrupted / not corrupted").clicked() {
             st.corrupted = next;
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let busy = matches!(st.search, Search::Searching);
             let n = st.filters.iter().filter(|f| f.enabled).count();
-            let id = ui.next_auto_id();
-            let hovered = ui.ctx().read_response(id).is_some_and(|r| r.hovered());
-            let fill = if hovered { ACCENT.lerp_to_gamma(Color32::WHITE, 0.12) } else { ACCENT };
-            let label = if busy { "Searching\u{2026}".to_string() } else { format!("Search \u{b7} {n}") };
-            let b = egui::Button::new(bold(label, 13.0, BG)).fill(fill).corner_radius(6).min_size(vec2(104.0, 28.0));
-            clicked = ui
-                .add_enabled(searchable && !busy, b)
+            let label = if busy { "Searching\u{2026}".to_string() } else { format!("Search  {n}") };
+            clicked = button(ui, &label, Btn::Primary, searchable && !busy, 112.0)
                 .on_hover_text(format!("Search trade with {n} mod{}", plural(n)))
                 .clicked();
         });
@@ -1012,14 +1350,14 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool) {
         Search::RateLimited(n) => status(ui, AMBER, &format!("Rate limited \u{2014} retry in {n}s")),
         Search::Failed(e) => status(ui, RED, e),
         Search::Done { total, rows } => {
-            ui.add_space(2.0);
-            let r = ui.available_rect_before_wrap();
-            ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, LINE));
             ui.add_space(6.0);
+            let r = ui.available_rect_before_wrap();
+            ornament_rule(ui.painter(), r.x_range(), r.top(), BRONZE.gamma_multiply(0.6));
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
                 if let Some((first, mid)) = spread(search) {
-                    ui.label(bold(format!("{total} listed"), 13.0, TEXT));
+                    ui.label(caps(&format!("{total} listed"), 11.5));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if !summary {
                             ui.add_space(6.0);
@@ -1035,7 +1373,7 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool) {
                         ui.label(txt("from", 11.5, FAINT));
                     });
                 } else {
-                    ui.label(bold("No listings found", 13.0, MUTED));
+                    ui.label(caps("No listings found", 11.5));
                 }
             });
             ui.add_space(2.0);
@@ -1067,8 +1405,10 @@ fn listing(ui: &mut egui::Ui, r: &Listing, id: Id, pinned: bool, wanted: &[(ModK
         }
     }
     let p = ui.painter();
-    if hov > 0.0 {
-        p.rect_filled(rect, 5, Color32::from_white_alpha((hov * 9.0) as u8));
+    if pinned {
+        wash(p, rect, ACCENT.gamma_multiply(0.10));
+    } else if hov > 0.0 {
+        p.rect_filled(rect, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8));
     }
     let y = rect.center().y;
     let col = rect.left() + 46.0;
@@ -1155,16 +1495,13 @@ fn item_card(ui: &egui::Ui, row: Rect, id: Id, l: &Listing, it: &ListedItem, wan
         .interactable(false)
         .fade_in(false)
         .show(ui.ctx(), |ui| {
-            egui::Frame::new()
-                .fill(Color32::from_rgb(6, 6, 8))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(0x2E, 0x2A, 0x24)))
-                .corner_radius(3)
-                .shadow(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(140) })
-                .show(ui, |ui| {
-                    ui.set_width(CARD_W);
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    card_body(ui, l, it, wanted);
-                });
+            let shadow = ui.painter().add(Shape::Noop);
+            let r = plated_in(ui, Margin::same(1), (Color32::from_rgb(9, 7, 6), Color32::from_rgb(5, 4, 3)), |ui| {
+                ui.set_width(CARD_W);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                card_body(ui, l, it, wanted);
+            });
+            ui.painter().set(shadow, egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(r.response.rect, 2));
         });
 }
 
@@ -1207,7 +1544,7 @@ fn card_body(ui: &mut egui::Ui, l: &Listing, it: &ListedItem, wanted: &[(ModKind
     let color = poe_rarity(it.rarity);
     let title = if it.name.is_empty() { it.type_line.as_str() } else { it.name.as_str() };
     let lines: Vec<&str> = if it.name.is_empty() { vec![title] } else { vec![title, &it.type_line] };
-    let fmt = |c| egui::TextFormat { font_id: semi(15.0), color: c, extra_letter_spacing: 0.4, ..Default::default() };
+    let fmt = |c| egui::TextFormat { font_id: cinzel_b(15.0), color: c, extra_letter_spacing: 0.5, ..Default::default() };
     let galleys: Vec<_> = lines
         .iter()
         .map(|t| {
@@ -1296,7 +1633,7 @@ fn card_body(ui: &mut egui::Ui, l: &Listing, it: &ListedItem, wanted: &[(ModKind
     // Listing footer, in the panel's own style.
     let r = ui.available_rect_before_wrap();
     ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, LINE_HI));
-    egui::Frame::new().fill(BG).corner_radius(CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {
+    egui::Frame::new().fill(SURFACE).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.horizontal(|ui| {
@@ -1328,8 +1665,9 @@ pub fn show(
         Err(e) => status(ui, RED, &format!("Cannot read item: {e}")),
         Ok(it) => hero(ui, it, snap, &st.search),
     }
+    let gear = rarity.is_some_and(|r| matches!(r, Rarity::Normal | Rarity::Magic | Rarity::Rare | Rarity::Unique));
     if let Some(r) = rarity
-        && matches!(r, Rarity::Normal | Rarity::Magic | Rarity::Rare | Rarity::Unique)
+        && gear
     {
         ui.add_space(2.0);
         search = mods(ui, st, searchable, r == Rarity::Unique);
@@ -1337,10 +1675,12 @@ pub fn show(
     } else {
         unknown_lines(ui, st);
     }
-    ui.add_space(8.0);
-    let rr = ui.available_rect_before_wrap();
-    ui.painter().hline(rr.x_range(), rr.top(), Stroke::new(1.0, LINE));
-    ui.add_space(4.0);
+    ui.add_space(if gear { 10.0 } else { 2.0 });
+    if gear {
+        let rr = ui.available_rect_before_wrap();
+        ui.painter().hline(rr.x_range(), rr.top(), Stroke::new(1.0, LINE));
+        ui.add_space(6.0);
+    }
     let raw_id = ui.make_persistent_id("raw");
     let mut cs = CollapsingState::load_with_default_open(ui.ctx(), raw_id, false);
     ui.horizontal(|ui| {
@@ -1353,7 +1693,7 @@ pub fn show(
         });
     });
     cs.show_body_unindented(ui, |ui| {
-        egui::Frame::new().fill(WELL).corner_radius(6).inner_margin(Margin::same(8)).show(ui, |ui| {
+        egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::same(8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(egui::Label::new(RichText::new(&st.raw).monospace().color(MUTED)).wrap());
         });
@@ -1374,10 +1714,11 @@ pub fn overlay(
 ) -> (Rect, bool) {
     let mut search = false;
     let shown = egui::Area::new(Id::unique("price_panel")).fixed_pos(pos).constrain(true).fade_in(false).show(ctx, |ui| {
-        egui::Frame::popup(ui.style()).fill(BG).inner_margin(Margin::same(10)).show(ui, |ui| {
+        let shadow = ui.painter().add(Shape::Noop);
+        let r = plated(ui, Margin { left: 12, right: 12, top: 14, bottom: 10 }, |ui| {
             ui.set_width(372.0);
             if advanced {
-                ui.label(txt("advanced", 10.5, FAINT));
+                ui.label(caps("Advanced", 9.5));
             }
             // The scroll region gets its own max rect: the area's would be last frame's size,
             // which would keep a short panel short after its content grows.
@@ -1389,6 +1730,7 @@ pub fn overlay(
                 });
             });
         });
+        ui.painter().set(shadow, egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(160) }.as_shape(r.response.rect, 2));
     });
     (shown.response.rect, search)
 }

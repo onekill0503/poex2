@@ -1,8 +1,8 @@
 //! Regex page: pick mods to want / avoid and copy the generated stash or vendor search string.
 //! Copying writes to the clipboard only; nothing is sent to the game.
 use crate::panel::{
-    ACCENT, AMBER, BG, FAINT, GREEN, LINE, LINE_HI, MUTED, RAISED, RED, TEXT, WELL, bold, row_hover, semi, txt,
-    value_chip,
+    self, ACCENT, AMBER, Btn, FAINT, GREEN, LINE, MUTED, RED, SP_M, TEXT, WELL, bold, button, heading, plated, row_hover,
+    semi, txt, value_chip,
 };
 use eframe::egui::{self, Align, Color32, Id, Key, Layout, Margin, Rect, Sense, Shape, Stroke, UiBuilder, pos2, vec2};
 use poex2_regex::{Category, Choice, Kind, MAX_LEN, Mod, ModList, Mode, Output, Preset, Presets, Selection, Threshold, Warning};
@@ -236,17 +236,22 @@ impl RegexUi {
         ui.add_space(4.0);
         let avail = ui.available_rect_before_wrap();
         let side = (avail.width() * 0.4).clamp(240.0, 320.0);
-        let left = Rect::from_min_max(avail.min, pos2(avail.right() - side - 20.0, avail.bottom()));
+        let left = Rect::from_min_max(avail.min, pos2(avail.right() - side - 16.0, avail.bottom()));
         let right = Rect::from_min_max(pos2(avail.right() - side, avail.top()), avail.max);
-        ui.scope_builder(UiBuilder::new().max_rect(left), |ui| {
+        panel::plate(ui.painter(), left);
+        ui.scope_builder(UiBuilder::new().max_rect(left.shrink2(vec2(12.0, 12.0))), |ui| {
             self.filter_row(ui);
+            ui.add_space(4.0);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.mod_list(ui));
         });
         ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
             self.result_bar(ui);
-            ui.add_space(14.0);
-            self.preset_list(ui);
-            ui.add_space(14.0);
+            ui.add_space(SP_M);
+            plated(ui, Margin { left: 12, right: 12, top: 12, bottom: 12 }, |ui| {
+                ui.set_width(ui.available_width());
+                self.preset_list(ui);
+            });
+            ui.add_space(SP_M);
             for tip in ["Click a mod once to want it, again to avoid it, a third time to clear it.", "Rows with a number take a minimum."] {
                 ui.add(egui::Label::new(txt(tip, 11.5, FAINT)).wrap());
             }
@@ -256,25 +261,19 @@ impl RegexUi {
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
+            ui.spacing_mut().item_spacing.x = 16.0;
             for c in Category::ALL {
-                let on = self.cat == c;
-                let r = ui.add(egui::Button::new(if on { bold(label(c), 13.0, TEXT) } else { txt(label(c), 13.0, FAINT) }).frame(false));
-                if on {
-                    ui.painter().hline(r.rect.x_range().shrink(4.0), r.rect.bottom() + 1.0, Stroke::new(1.5, ACCENT));
-                }
-                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if panel::tab(ui, label(c), None, self.cat == c, 15.0).clicked() {
                     self.set_category(c);
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let p = &mut self.picks[index(self.cat)];
                 let (t, tip) = match p.mode {
-                    Mode::Any => ("match any", "Wanted mods: at least one must be present. Click for all."),
-                    Mode::All => ("match all", "Wanted mods: every one must be present. Click for any."),
+                    Mode::Any => ("Match any", "Wanted mods: at least one must be present. Click for all."),
+                    Mode::All => ("Match all", "Wanted mods: every one must be present. Click for any."),
                 };
-                let b = egui::Button::new(txt(t, 11.5, MUTED)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(4);
-                if ui.add(b).on_hover_text(format!("{tip}\nRows with a minimum are always required.")).clicked() {
+                if button(ui, t, Btn::Secondary, true, 0.0).on_hover_text(format!("{tip}\nRows with a minimum are always required.")).clicked() {
                     p.mode = if p.mode == Mode::Any { Mode::All } else { Mode::Any };
                     self.out = None;
                 }
@@ -286,12 +285,8 @@ impl RegexUi {
     fn preset_list(&mut self, ui: &mut egui::Ui) {
         let all: Vec<(String, usize)> = self.presets.list(self.cat).iter().map(|p| (p.name.clone(), p.selections.len())).collect();
         let modified = self.modified();
-        ui.horizontal(|ui| {
-            ui.label(txt("PRESETS", 10.5, MUTED));
-            if !all.is_empty() {
-                ui.label(txt(all.len().to_string(), 10.5, FAINT));
-            }
-        });
+        heading(ui, &if all.is_empty() { "Presets".to_string() } else { format!("Presets  {}", all.len()) });
+        ui.add_space(panel::SP_XS);
         if let Some((msg, err)) = &self.note {
             ui.add(egui::Label::new(txt(msg, 11.0, if *err { RED } else { MUTED })).wrap());
         }
@@ -331,7 +326,7 @@ impl RegexUi {
                 && d == n
             {
                 let n = n.clone();
-                egui::Frame::new().fill(RED.gamma_multiply(0.08)).corner_radius(6).inner_margin(Margin::symmetric(10, 5)).show(ui, |ui| {
+                egui::Frame::new().fill(RED.gamma_multiply(0.08)).stroke(Stroke::new(1.0, RED.gamma_multiply(0.25))).corner_radius(2).inner_margin(Margin::symmetric(10, 5)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.label(txt(format!("Delete \u{201C}{}\u{201D}?", short(&n, 18)), 12.0, TEXT));
@@ -412,8 +407,8 @@ impl RegexUi {
             ui.painter().set(
                 bg,
                 Shape::Vec(vec![
-                    Shape::rect_filled(rect, 6, Color32::from_white_alpha((hov * 9.0) as u8)),
-                    Shape::rect_filled(bar, 1, if on { ACCENT.gamma_multiply(0.8) } else { Color32::TRANSPARENT }),
+                    Shape::rect_filled(rect, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8)),
+                    Shape::rect_filled(bar, 0, if on { ACCENT.gamma_multiply(0.85) } else { Color32::TRANSPARENT }),
                 ]),
             );
         }
@@ -433,14 +428,7 @@ impl RegexUi {
                 if want > 0 {
                     ui.label(txt(format!("{want} wanted"), 11.0, GREEN));
                 }
-                let frame = egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(5).inner_margin(Margin::symmetric(8, 4));
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.filter)
-                        .frame(frame)
-                        .hint_text(txt("Filter mods", 12.5, FAINT))
-                        .font(egui::FontId::proportional(12.5))
-                        .desired_width(f32::INFINITY),
-                );
+                panel::input(ui, &mut self.filter, Id::unique("regex_filter"), "Filter mods", f32::INFINITY);
             });
         });
     }
@@ -457,12 +445,9 @@ impl RegexUi {
             if rows.is_empty() {
                 continue;
             }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.add_space(12.0);
-                ui.label(txt(title.to_uppercase(), 10.0, FAINT));
-            });
-            ui.add_space(2.0);
+            ui.add_space(10.0);
+            panel::subheading(ui, title, 12.0);
+            ui.add_space(4.0);
             for m in rows {
                 changed |= row(ui, m, picks, Id::unique(("regex_row", i, &m.id)));
             }
@@ -484,25 +469,17 @@ impl RegexUi {
         let saved = self.saved.is_some_and(|t| t.elapsed() < COPIED_FOR);
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (t, fill) = if copied { ("Copied", GREEN) } else { ("Copy", ACCENT) };
-                let b = egui::Button::new(bold(t, 13.0, BG)).fill(fill).corner_radius(6).min_size(vec2(84.0, 28.0));
-                *copy = ui.add_enabled(!out.regex.is_empty(), b).on_hover_text("Copy to the clipboard, then paste into the game's search box").clicked();
+                let t = if copied { "Copied" } else { "Copy" };
+                *copy = button(ui, t, Btn::Primary, !out.regex.is_empty(), 92.0).on_hover_text("Copy to the clipboard, then paste into the game's search box").clicked();
                 ui.add_space(2.0);
-                let (label, c) = if !picked {
-                    ("Save preset".to_string(), FAINT)
-                } else if saved {
-                    ("Saved".to_string(), GREEN)
+                let label = if saved {
+                    "Saved".to_string()
                 } else if let Some(n) = &modified {
-                    (format!("Update \u{201C}{}\u{201D}", short(n, 12)), TEXT)
+                    format!("Update \u{201C}{}\u{201D}", short(n, 12))
                 } else {
-                    ("Save preset".to_string(), TEXT)
+                    "Save preset".to_string()
                 };
-                let b = egui::Button::new(bold(label, 13.0, c))
-                    .fill(Color32::TRANSPARENT)
-                    .stroke(Stroke::new(1.0, if saved { GREEN.gamma_multiply(0.6) } else if picked { MUTED.gamma_multiply(0.6) } else { LINE_HI }))
-                    .corner_radius(6)
-                    .min_size(vec2(0.0, 28.0));
-                let r = ui.add_enabled(picked, b);
+                let r = button(ui, &label, Btn::Secondary, picked, 0.0);
                 let r = if picked {
                     r.on_hover_text(if modified.is_some() { "Overwrite the loaded preset with these picks" } else { "Save these picks to reuse later" })
                 } else {
@@ -518,8 +495,7 @@ impl RegexUi {
         });
         if modified.is_some() && !saved {
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                let r = ui.add(egui::Button::new(txt("Save as new", 11.5, MUTED)).frame(false)).on_hover_cursor(egui::CursorIcon::PointingHand);
-                if r.clicked() {
+                if button(ui, "Save as new", Btn::Ghost, true, 0.0).clicked() {
                     act = Some(SaveAction::New);
                 }
             });
@@ -534,12 +510,13 @@ impl RegexUi {
         let mut clear = false;
         let mut naming = None;
         let mut action = None;
-        egui::Frame::new().fill(RAISED).corner_radius(8).inner_margin(Margin::same(10)).show(ui, |ui| {
+        plated(ui, Margin { left: 12, right: 12, top: 12, bottom: 12 }, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 6.0;
-            egui::Frame::new().fill(WELL).corner_radius(5).inner_margin(Margin::symmetric(8, 6)).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            heading(ui, "Search string");
+            egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.set_min_height(34.0);
+                ui.set_min_height(40.0);
                 if out.regex.is_empty() {
                     ui.label(txt("Click a mod once to want it, twice to avoid it.", 12.0, FAINT));
                 } else {
@@ -574,7 +551,7 @@ impl RegexUi {
                 }
                 if !out.regex.is_empty() {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        clear = ui.add(egui::Button::new(txt("Clear", 11.5, FAINT)).frame(false)).on_hover_text("Clear all picks").clicked();
+                        clear = button(ui, "Clear", Btn::Ghost, true, 0.0).on_hover_text("Clear all picks").clicked();
                     });
                 }
             });
@@ -646,15 +623,14 @@ fn name_row(ui: &mut egui::Ui, name: &mut String) -> NameAction {
     let mut act = NameAction::Typing;
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let save = egui::Button::new(bold("Save", 13.0, BG)).fill(ACCENT).corner_radius(6).min_size(vec2(64.0, 28.0));
-            if ui.add(save).clicked() {
+            if button(ui, "Save", Btn::Primary, true, 72.0).clicked() {
                 act = NameAction::Save;
             }
-            if ui.add(egui::Button::new(txt("Cancel", 11.5, FAINT)).frame(false)).clicked() {
+            if button(ui, "Cancel", Btn::Ghost, true, 0.0).clicked() {
                 act = NameAction::Cancel;
             }
             let id = Id::unique("regex_preset_name");
-            let frame = egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.7))).corner_radius(6).inner_margin(Margin::symmetric(8, 5));
+            let frame = egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, panel::BRONZE)).corner_radius(2).inner_margin(Margin::symmetric(8, 6));
             let r = ui.add(egui::TextEdit::singleline(name).id(id).frame(frame).font(semi(12.5)).hint_text(txt("Preset name", 12.5, FAINT)).desired_width(f32::INFINITY));
             if !r.has_focus() && !r.lost_focus() && matches!(act, NameAction::Typing) {
                 r.request_focus();
@@ -703,7 +679,7 @@ fn row(ui: &mut egui::Ui, m: &Mod, picks: &mut Picks, id: Id) -> bool {
                         }
                         if m.dangerous {
                             let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                            ui.painter().circle_filled(r.center(), 3.0, RED.gamma_multiply(0.5 + 0.5 * avoid));
+                            panel::diamond(ui.painter(), r.center(), 3.5, RED.gamma_multiply(0.5 + 0.5 * avoid));
                             ui.interact(r, id.with("danger"), Sense::hover()).on_hover_text("Dangerous: makes the map harder");
                         }
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -743,8 +719,8 @@ fn row(ui: &mut egui::Ui, m: &Mod, picks: &mut Picks, id: Id) -> bool {
     ui.painter().set(
         bg,
         Shape::Vec(vec![
-            Shape::rect_filled(rect, 6, Color32::from_white_alpha((hov * 9.0) as u8) + RED.gamma_multiply(0.06 * avoid)),
-            Shape::rect_filled(bar, 1, tint),
+            Shape::rect_filled(rect, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8) + RED.gamma_multiply(0.06 * avoid)),
+            Shape::rect_filled(bar, 0, tint),
         ]),
     );
     changed

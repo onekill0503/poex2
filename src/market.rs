@@ -1,20 +1,22 @@
 //! Prices page: the price snapshot as a sortable table, split into Currency (exchange kinds) and
 //! Uniques, with category chips, and a detail pane with a 7-day chart for the selected row.
 use crate::panel::{
-    ACCENT, AMBER, BG, FAINT, GREEN, LINE, LINE_HI, MUTED, RAISED, RED, STALE_SECS, TEXT, WELL, ago, amount, bold,
-    currency, icon_tex, now, num, row_hover, semi, txt,
+    self, ACCENT, AMBER, BG, Btn, FAINT, GREEN, LINE, LINE_HI, MUTED, RAISED, RED, SP_L, SP_M, STALE_SECS, TEXT, ago, amount,
+    bold, caps, caps_galley, cinzel_b, currency, icon_tex, now, num, row_hover, semi, txt,
 };
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Shape, Stroke, pos2, vec2};
 use poex2_types::{Kind, PriceEntry, PriceSnapshot};
 use std::time::Duration;
 
-const ROW_H: f32 = 32.0;
-const HEAD_H: f32 = 28.0;
-const FOOT_H: f32 = 30.0;
+const ROW_H: f32 = 34.0;
+const HEAD_H: f32 = 34.0;
+const FOOT_H: f32 = 34.0;
+/// Inner padding of the table plate.
+const PAD: f32 = 10.0;
 /// Detail pane width: this, down to `DETAIL_MIN` in narrow windows.
 const DETAIL_W: f32 = 340.0;
 const DETAIL_MIN: f32 = 300.0;
-const GAP: f32 = 28.0;
+const GAP: f32 = 16.0;
 // Column widths, laid out from the right edge of the table.
 const VOL_W: f32 = 64.0;
 const CHANGE_W: f32 = 118.0;
@@ -24,8 +26,8 @@ const DIV_W: f32 = 64.0;
 const EX_W: f32 = 76.0;
 /// Below this name width the divine column, then the sparklines, give their room to the name.
 const NAME_MIN: f32 = 230.0;
-/// Hairline between rows: about half of `LINE`.
-const ROW_RULE: Color32 = Color32::from_rgba_premultiplied(9, 9, 9, 9);
+/// Hairline between rows: between the plate and `LINE`.
+const ROW_RULE: Color32 = Color32::from_rgb(0x22, 0x1A, 0x14);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Col {
@@ -165,7 +167,7 @@ fn icon(p: &egui::Painter, center: egui::Pos2, px: f32, name: &str) {
             p.image(t.id(), Rect::from_center_size(center, vec2(px, px)), uv, Color32::WHITE);
         }
         None if px >= 28.0 => {
-            p.circle_filled(center, px / 2.0, RAISED);
+            panel::socket(p, center, px / 2.0);
             let initial = name.chars().find(|c| c.is_alphanumeric()).unwrap_or('?').to_string();
             p.text(center, Align2::CENTER_CENTER, initial, semi(px * 0.42), MUTED);
         }
@@ -191,9 +193,9 @@ fn spark(p: &egui::Painter, r: Rect, vals: &[f64], color: Color32) {
     p.add(Shape::line(pts, Stroke::new(1.25, color)));
 }
 
-/// Uppercase caption, slightly tracked.
+/// Engraved caption.
 fn caption(s: &str) -> egui::RichText {
-    txt(s.to_uppercase(), 10.5, FAINT).extra_letter_spacing(0.6)
+    caps(s, panel::T_CAPTION - 0.5)
 }
 
 impl Market {
@@ -252,9 +254,9 @@ impl Market {
         // Keeps "updated Xm ago" honest without a render loop.
         ui.ctx().request_repaint_after(Duration::from_secs(30));
         self.toolbar(ui, snap);
-        ui.add_space(12.0);
+        ui.add_space(SP_M);
         self.chips(ui, snap);
-        ui.add_space(16.0);
+        ui.add_space(SP_M);
         let rows = self.rows(snap);
         if self.selected.is_none_or(|s| !rows.contains(&s)) {
             self.selected = rows.first().copied();
@@ -268,11 +270,20 @@ impl Market {
         let detail_w = (avail.width() * 0.4).clamp(DETAIL_MIN, DETAIL_W);
         let table = Rect::from_min_max(avail.min, pos2(avail.right() - detail_w - GAP, avail.bottom()));
         let detail = Rect::from_min_max(pos2(table.right() + GAP, avail.top()), avail.max);
-        ui.painter().vline(table.right() + GAP / 2.0, avail.y_range(), Stroke::new(1.0, LINE));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(table), |ui| self.table(ui, snap, &rows));
+        panel::plate(ui.painter(), table);
+        panel::plate(ui.painter(), detail);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(table.shrink2(vec2(PAD, 1.0))), |ui| self.table(ui, snap, &rows));
+        if self.selected.is_none() {
+            let c = detail.center();
+            panel::socket(ui.painter(), c - vec2(0.0, 26.0), 22.0);
+            panel::diamond(ui.painter(), c - vec2(0.0, 26.0), 4.0, panel::FRAME);
+            ui.painter().text(c + vec2(0.0, 14.0), Align2::CENTER_CENTER, "Nothing selected", FontId::proportional(12.5), FAINT);
+        }
         if let Some(i) = self.selected {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(detail), |ui| {
-                egui::ScrollArea::vertical().id_salt("detail").auto_shrink([false, false]).show(ui, |ui| detail_pane(ui, snap, &snap.entries[i]));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(detail.shrink(2.0)), |ui| {
+                egui::ScrollArea::vertical().id_salt("detail").auto_shrink([false, false]).show(ui, |ui| {
+                    egui::Frame::new().inner_margin(Margin { left: 18, right: 18, top: 18, bottom: 16 }).show(ui, |ui| detail_pane(ui, snap, &snap.entries[i]));
+                });
             });
         }
         ui.advance_cursor_after_rect(avail);
@@ -292,23 +303,23 @@ impl Market {
         self.reveal = Some(to);
     }
 
-    /// Currency / Uniques switch on the left, search on the right.
+    /// Currency / Uniques tabs on the left, search on the right.
     fn toolbar(&mut self, ui: &mut egui::Ui, snap: &PriceSnapshot) {
         let count = |k: Kind| snap.entries.iter().filter(|e| e.kind == k).count();
         ui.horizontal(|ui| {
-            ui.set_min_height(32.0);
-            let mut tab = self.tab;
-            segmented(ui, &mut tab, &[(Kind::Currency, "Currency", count(Kind::Currency)), (Kind::Unique, "Uniques", count(Kind::Unique))]);
-            if tab != self.tab {
-                self.tab = tab;
-                self.category = None;
-                self.selected = None;
-                self.reveal = Some(0);
+            ui.set_min_height(36.0);
+            ui.spacing_mut().item_spacing.x = 18.0;
+            for (k, label) in [(Kind::Currency, "Currency"), (Kind::Unique, "Uniques")] {
+                if panel::tab(ui, label, Some(count(k)), self.tab == k, 18.0).clicked() && self.tab != k {
+                    self.tab = k;
+                    self.category = None;
+                    self.selected = None;
+                    self.reveal = Some(0);
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let frame = egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(6).inner_margin(Margin::symmetric(10, 7));
                 let hint = if self.tab == Kind::Unique { "Search uniques or base types" } else { "Search currency" };
-                let r = ui.add(egui::TextEdit::singleline(&mut self.query).frame(frame).hint_text(txt(hint, 12.5, FAINT)).font(FontId::proportional(12.5)).desired_width(230.0));
+                let r = panel::input(ui, &mut self.query, Id::unique("market_search"), hint, 230.0);
                 if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                     self.query.clear();
                 }
@@ -316,26 +327,71 @@ impl Market {
         });
     }
 
+    /// One row of category chips; those that don't fit wait behind "More".
     fn chips(&mut self, ui: &mut egui::Ui, snap: &PriceSnapshot) {
         let cats = self.categories(snap);
         let total = cats.iter().map(|(_, n)| n).sum();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
-            ui.spacing_mut().button_padding = vec2(9.0, 3.0);
-            let mut pick = None;
-            if chip(ui, "All", total, self.category.is_none()) {
+        let gap = 4.0;
+        let width = |ui: &egui::Ui, label: &str, n: usize| {
+            let mut job = egui::text::LayoutJob::default();
+            job.append(label, 0.0, egui::TextFormat::simple(FontId::proportional(12.5), TEXT));
+            job.append(&n.to_string(), 6.0, egui::TextFormat::simple(FontId::proportional(11.0), TEXT));
+            ui.fonts_mut(|f| f.layout_job(job)).size().x + 20.0 + gap
+        };
+        let more_w = 86.0;
+        let mut room = ui.available_width() - width(ui, "All", total) - more_w;
+        let labels: Vec<String> = cats.iter().map(|(c, _)| category_label(c)).collect();
+        let mut shown: Vec<usize> = Vec::new();
+        for (i, (_, n)) in cats.iter().enumerate() {
+            let w = width(ui, &labels[i], *n);
+            if w > room {
+                break;
+            }
+            room -= w;
+            shown.push(i);
+        }
+        // The active category stays visible: it takes the last slot when it lives behind "More".
+        if let Some(a) = cats.iter().position(|(c, _)| self.category.as_deref() == Some(*c))
+            && !shown.contains(&a)
+        {
+            let w = width(ui, &labels[a], cats[a].1);
+            while room < w && shown.pop().map(|j| room += width(ui, &labels[j], cats[j].1)).is_some() {}
+            shown.push(a);
+        }
+        let mut pick = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if panel::chip(ui, "All", Some(total), self.category.is_none()).clicked() {
                 pick = Some(None);
             }
-            for (c, n) in &cats {
-                if chip(ui, &category_label(c), *n, self.category.as_deref() == Some(*c)) {
+            for &i in &shown {
+                let (c, n) = cats[i];
+                if panel::chip(ui, &labels[i], Some(n), self.category.as_deref() == Some(c)).clicked() {
                     pick = Some(Some(c.to_string()));
                 }
             }
-            if let Some(c) = pick {
-                self.category = c;
-                self.reveal = Some(0);
+            let rest: Vec<usize> = (0..cats.len()).filter(|i| !shown.contains(i)).collect();
+            if !rest.is_empty() {
+                let r = panel::chip(ui, "More      ", None, false).on_hover_text(format!("{} more categories", rest.len()));
+                let c = pos2(r.rect.right() - 16.0, r.rect.center().y);
+                ui.painter().add(Shape::convex_polygon(vec![c + vec2(-3.5, -1.5), c + vec2(3.5, -1.5), c + vec2(0.0, 2.5)], MUTED, Stroke::NONE));
+                egui::Popup::menu(&r).width(200.0).show(|ui| {
+                    for i in rest {
+                        let (c, n) = cats[i];
+                        let mut job = egui::text::LayoutJob::default();
+                        job.append(&labels[i], 0.0, egui::TextFormat::simple(FontId::proportional(12.5), TEXT));
+                        job.append(&n.to_string(), 8.0, egui::TextFormat::simple(FontId::proportional(11.0), FAINT));
+                        if ui.add(egui::Button::new(job).frame(false).min_size(vec2(188.0, 24.0))).clicked() {
+                            pick = Some(Some(c.to_string()));
+                        }
+                    }
+                });
             }
         });
+        if let Some(c) = pick {
+            self.category = c;
+            self.reveal = Some(0);
+        }
     }
 
     fn table(&mut self, ui: &mut egui::Ui, snap: &PriceSnapshot, rows: &[usize]) {
@@ -354,7 +410,6 @@ impl Market {
         let name_w = x_ex - EX_W - name_x;
         let unique = self.tab == Kind::Unique;
         let mut sort = None;
-        let font = FontId::proportional(10.5);
         // (column, label or currency icon, anchor x, hit width); value columns show their unit as an icon.
         let mut cols: Vec<(Col, &str, f32, f32)> = vec![(Col::Name, "Name", name_x, name_w), (Col::Value, "Exalted Orb", x_ex, EX_W)];
         if show_div {
@@ -382,9 +437,11 @@ impl Market {
                     ir.left()
                 }
                 None => {
-                    let align = if left { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER };
-                    let t = ui.painter().text(pos2(x, y), align, label.to_uppercase(), font.clone(), if hot { MUTED } else { FAINT });
-                    if left { t.right() } else { t.left() }
+                    let g = caps_galley(ui.painter(), label, 10.0, if hot { panel::ENGRAVE } else { panel::ENGRAVE.gamma_multiply(0.7) });
+                    let gx = if left { x } else { x - g.size().x };
+                    let (gw, gh) = (g.size().x, g.size().y);
+                    ui.painter().galley(pos2(gx, y - gh / 2.0), g, MUTED);
+                    if left { gx + gw } else { gx }
                 }
             };
             // One caret per sort: the exalted column carries it for value.
@@ -406,7 +463,7 @@ impl Market {
                 self.desc = col != Col::Name;
             }
         }
-        ui.painter().hline(head.x_range(), head.bottom() - 0.5, Stroke::new(1.0, LINE));
+        ui.painter().hline(head.x_range().expand(PAD - 2.0), head.bottom() - 0.5, Stroke::new(1.0, LINE_HI));
         let body = Rect::from_min_max(pos2(full.left(), head.bottom()), pos2(full.right(), full.bottom() - FOOT_H));
         let foot = Rect::from_min_max(pos2(full.left(), body.bottom()), full.max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
@@ -441,18 +498,22 @@ impl Market {
                     let p = ui.painter();
                     let on = selected == Some(i);
                     if on {
-                        p.rect_filled(r.shrink2(vec2(0.0, 1.0)), 6, RAISED);
-                        p.rect_filled(Rect::from_min_max(pos2(r.left() + 3.0, r.top() + 9.0), pos2(r.left() + 5.0, r.bottom() - 9.0)), 1, ACCENT);
-                    } else {
-                        if hov > 0.0 {
-                            p.rect_filled(r.shrink2(vec2(0.0, 1.0)), 6, Color32::from_white_alpha((hov * 7.0) as u8));
-                        }
-                        p.hline(name_x..=r.right(), r.bottom() - 0.5, Stroke::new(1.0, ROW_RULE));
+                        p.rect_filled(r, 0, RAISED);
+                        panel::wash(p, r, ACCENT.gamma_multiply(0.10));
+                        p.rect_filled(Rect::from_min_max(pos2(r.left(), r.top() + 5.0), pos2(r.left() + 2.0, r.bottom() - 5.0)), 0, ACCENT);
+                    } else if hov > 0.0 {
+                        p.rect_filled(r, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 6.0) as u8));
                     }
+                    p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, ROW_RULE));
                     let y = r.center().y;
                     icon(p, pos2(r.left() + 24.0, y), 22.0, &e.name);
                     let mut job = egui::text::LayoutJob::default();
-                    job.append(&e.name, 0.0, egui::TextFormat::simple(FontId::proportional(13.0), TEXT));
+                    let name_c = match (unique, on) {
+                        (true, _) => panel::UNIQUE,
+                        (false, true) => panel::GOLD_LIGHT,
+                        _ => TEXT,
+                    };
+                    job.append(&e.name, 0.0, egui::TextFormat::simple(FontId::proportional(13.0), name_c));
                     if let Some(b) = e.base_type.as_ref().filter(|b| unique && **b != e.name) {
                         job.append(b, 8.0, egui::TextFormat::simple(FontId::proportional(12.0), FAINT));
                     }
@@ -507,7 +568,7 @@ impl Market {
                 (None, false) => format!("Nothing matches \u{201C}{q}\u{201D}"),
                 (_, true) => "Nothing here".to_string(),
             };
-            ui.label(bold(title, 14.0, TEXT));
+            ui.label(panel::disp(title, 14.0, TEXT));
             ui.add_space(4.0);
             ui.label(txt("Names and base types are searched. Try fewer letters.", 12.0, MUTED));
             ui.add_space(12.0);
@@ -516,11 +577,10 @@ impl Market {
                 let all = within.is_some();
                 let w = [clear, all].iter().filter(|b| **b).count() as f32 * 132.0;
                 ui.add_space((ui.available_width() - w).max(0.0) / 2.0);
-                let b = |s: &str| egui::Button::new(txt(s, 12.5, TEXT)).fill(RAISED).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(6).min_size(vec2(124.0, 28.0));
-                if clear && ui.add(b("Clear search")).clicked() {
+                if clear && panel::button(ui, "Clear search", Btn::Secondary, true, 124.0).clicked() {
                     self.query.clear();
                 }
-                if all && ui.add(b("All categories")).clicked() {
+                if all && panel::button(ui, "All categories", Btn::Secondary, true, 124.0).clicked() {
                     self.category = None;
                 }
             });
@@ -530,7 +590,7 @@ impl Market {
 
 /// Count, divine rate and freshness under the table.
 fn footer(ui: &mut egui::Ui, r: Rect, snap: &PriceSnapshot, shown: usize, total: usize) {
-    ui.painter().hline(r.x_range(), r.top() + 0.5, Stroke::new(1.0, LINE));
+    ui.painter().hline(r.x_range().expand(PAD - 2.0), r.top() + 0.5, Stroke::new(1.0, LINE_HI));
     let inner = Rect::from_min_max(pos2(r.left() + 4.0, r.top() + 1.0), pos2(r.right() - 4.0, r.bottom()));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
@@ -547,55 +607,16 @@ fn footer(ui: &mut egui::Ui, r: Rect, snap: &PriceSnapshot, shown: usize, total:
                 ui.label(txt(format!("updated {} ago", ago(age)), 11.5, FAINT));
             }
             ui.label(txt(format!("{source} \u{b7}"), 11.5, FAINT)).on_hover_text(&snap.source);
-            if let Some(rate) = snap.divine_in_exalted {
-                ui.add_space(14.0);
-                amount(ui, txt(num(rate), 12.0, MUTED), "ex", 15.0);
-                ui.label(txt("=", 11.5, FAINT));
-                amount(ui, txt("1", 12.0, MUTED), "div", 15.0);
-            }
         });
     });
-}
-
-/// Two-option switch; `opts` is (value, label, count).
-fn segmented(ui: &mut egui::Ui, value: &mut Kind, opts: &[(Kind, &str, usize)]) {
-    egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(8).inner_margin(Margin::same(3)).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        for (k, label, n) in opts {
-            let on = *value == *k;
-            let mut job = egui::text::LayoutJob::default();
-            job.append(label, 0.0, egui::TextFormat::simple(if on { semi(13.0) } else { FontId::proportional(13.0) }, if on { TEXT } else { MUTED }));
-            job.append(&n.to_string(), 7.0, egui::TextFormat::simple(FontId::proportional(11.5), FAINT));
-            let b = egui::Button::new(job)
-                .fill(if on { RAISED } else { Color32::TRANSPARENT })
-                .stroke(if on { Stroke::new(1.0, LINE_HI) } else { Stroke::NONE })
-                .corner_radius(5)
-                .min_size(vec2(112.0, 26.0));
-            if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                *value = *k;
-            }
-        }
-    });
-}
-
-fn chip(ui: &mut egui::Ui, label: &str, n: usize, on: bool) -> bool {
-    let mut job = egui::text::LayoutJob::default();
-    job.append(label, 0.0, egui::TextFormat::simple(FontId::proportional(12.0), if on { TEXT } else { MUTED }));
-    job.append(&n.to_string(), 6.0, egui::TextFormat::simple(FontId::proportional(11.0), FAINT));
-    let b = egui::Button::new(job)
-        .fill(if on { RAISED } else { Color32::TRANSPARENT })
-        .stroke(if on { Stroke::new(1.0, LINE_HI) } else { Stroke::NONE })
-        .corner_radius(6)
-        .min_size(vec2(0.0, 26.0));
-    ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 fn empty(ui: &mut egui::Ui, title: &str, body: &str) {
     ui.add_space(ui.available_height() * 0.3);
     ui.vertical_centered(|ui| {
-        ui.label(bold(title, 15.0, TEXT));
-        ui.add_space(2.0);
-        ui.label(txt(body, 12.0, MUTED));
+        ui.label(panel::disp(title, 16.0, TEXT));
+        ui.add_space(4.0);
+        ui.label(txt(body, 12.5, MUTED));
     });
 }
 
@@ -610,22 +631,28 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     let w = ui.available_width();
     ui.spacing_mut().item_spacing.y = 0.0;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 12.0;
-        let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-        icon(ui.painter(), r.center(), 40.0, &e.name);
+        ui.spacing_mut().item_spacing.x = 14.0;
+        let (r, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
+        panel::socket(ui.painter(), r.center(), 26.0);
+        icon(ui.painter(), r.center(), 38.0, &e.name);
         ui.vertical(|ui| {
-            ui.set_width(w - 52.0);
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add(egui::Label::new(bold(&e.name, 16.0, TEXT)).wrap());
+            ui.set_width(w - 66.0);
+            ui.add_space(4.0);
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let c = if e.kind == Kind::Unique { panel::UNIQUE } else { TEXT };
+            ui.add(egui::Label::new(egui::RichText::new(&e.name).font(cinzel_b(18.0)).color(c).extra_letter_spacing(0.4)).wrap());
             let kind = category_label(&e.category);
             let sub = match &e.base_type {
                 Some(b) if e.kind == Kind::Unique && *b != e.name => format!("{b} \u{b7} {kind}"),
                 _ => kind,
             };
-            ui.label(txt(sub, 12.0, FAINT));
+            ui.label(txt(sub, 12.0, MUTED));
         });
     });
-    ui.add_space(20.0);
+    ui.add_space(SP_M);
+    let r = ui.available_rect_before_wrap();
+    panel::ornament_rule(ui.painter(), r.x_range(), r.top() + 4.0, panel::BRONZE.gamma_multiply(0.8));
+    ui.add_space(SP_L + 6.0);
 
     let ex = exalted(snap, e);
     let is_div = currency(&e.name).0 == "Divine Orb";
@@ -634,10 +661,10 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     let c = change(e);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        amount(ui, bold(grouped(hero), 30.0, ACCENT), unit, 26.0);
+        amount(ui, bold(grouped(hero), panel::T_HERO, ACCENT), unit, 26.0);
         if let Some(c) = c {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                egui::Frame::new().fill(change_color(c).gamma_multiply(0.12)).corner_radius(5).inner_margin(Margin::symmetric(7, 3)).show(ui, |ui| {
+                egui::Frame::new().fill(change_color(c).gamma_multiply(0.10)).stroke(Stroke::new(1.0, change_color(c).gamma_multiply(0.3))).corner_radius(2).inner_margin(Margin::symmetric(7, 3)).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         ui.label(bold(pct(c), 12.5, change_color(c)));
@@ -678,12 +705,13 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
         },
         ("Updated", bold(format!("{} ago", ago(age)), 13.0, if stale { AMBER } else { TEXT })),
     ];
-    ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), Stroke::new(1.0, LINE));
-    ui.add_space(14.0);
+    let r = ui.available_rect_before_wrap();
+    panel::ornament_rule(ui.painter(), r.x_range(), r.top(), panel::BRONZE.gamma_multiply(0.55));
+    ui.add_space(SP_L);
     egui::Grid::new("detail_stats").num_columns(2).min_col_width((w - 16.0) / 2.0).spacing(vec2(16.0, 14.0)).show(ui, |ui| {
         for (k, (label, value)) in cells.into_iter().enumerate() {
             ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.spacing_mut().item_spacing.y = 5.0;
                 ui.label(caption(label));
                 ui.label(value);
             });
@@ -739,8 +767,8 @@ fn chart(ui: &mut egui::Ui, e: &PriceEntry, now_value: f64, unit: &str) {
     p.add(Shape::mesh(mesh));
     p.add(Shape::line(pts.clone(), Stroke::new(1.75, ACCENT)));
     if let Some(last) = pts.last() {
-        p.circle_filled(*last, 4.0, BG);
-        p.circle_filled(*last, 2.75, ACCENT);
+        panel::diamond(p, *last, 5.5, BG);
+        panel::diamond(p, *last, 3.8, ACCENT);
     }
     // Daily change bars sit between the two points each day connects.
     let raw_days = daily(e);
@@ -766,7 +794,7 @@ fn chart(ui: &mut egui::Ui, e: &PriceEntry, now_value: f64, unit: &str) {
     if let Some(h) = resp.hover_pos() {
         let i = (((h.x - line_r.left()) / line_r.width()) * (n - 1) as f32).round().clamp(0.0, (n - 1) as f32) as usize;
         p.vline(pts[i].x, line_r.y_range(), Stroke::new(1.0, LINE_HI));
-        p.circle_filled(pts[i], 2.75, TEXT);
+        panel::diamond(p, pts[i], 3.5, panel::GOLD_LIGHT);
         let day = n - 1 - i;
         let when = if day == 0 { "now".to_string() } else { format!("{day}d ago") };
         let delta = i.checked_sub(1).and_then(|k| raw_days.get(k).copied().flatten()).map(|d| format!(" ({d:+.1}% that day)")).unwrap_or_default();

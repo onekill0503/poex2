@@ -1,7 +1,7 @@
 //! Desecrated reveal helper: on the reveal screen (three unrevealed-mod options in caps), match
 //! each OCR line to a mod template and show its tier, affix, lord, roll and an estimated chance
 //! of being offered. Mod data is trimmed from RePoE-fork (see data/README).
-use crate::panel::{self, ACCENT, BG, FAINT, LINE, LINE_HI, MUTED, TEXT, WELL};
+use crate::panel::{self, ACCENT, FAINT, LINE, LINE_HI, MUTED, TEXT, WELL};
 use crate::screen::{self, OcrLine};
 use eframe::egui::{self, Align2, Color32, Id, Margin, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use serde::Deserialize;
@@ -320,31 +320,31 @@ fn chip(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
     egui::Frame::new()
         .fill(color.gamma_multiply(0.14))
         .stroke(Stroke::new(1.0, color.gamma_multiply(0.35)))
-        .corner_radius(4)
+        .corner_radius(2)
         .inner_margin(Margin::symmetric(5, 1))
         .show(ui, |ui| ui.label(panel::txt(text, 11.0, color)))
         .inner
 }
 
 fn dot(ui: &mut egui::Ui) {
-    ui.label(panel::txt("\u{b7}", 11.5, FAINT));
+    screen::sep(ui);
 }
 
 /// Roll position inside its range, as the panel draws it.
 fn roll_bar(ui: &mut egui::Ui, v: f64, [a, b]: [f64; 2]) {
     let (r, _) = ui.allocate_exact_size(vec2(34.0, 4.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(r, 2.0, WELL);
-    p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+    p.rect_filled(r, 0.0, WELL);
+    p.rect_stroke(r, 0.0, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
     let f = if b > a { ((v - a) / (b - a)).clamp(0.0, 1.0) as f32 } else { 1.0 };
-    p.rect_filled(Rect::from_min_size(r.min, vec2((r.width() * f).max(3.0), r.height())), 2.0, ACCENT.gamma_multiply(0.85));
+    p.rect_filled(Rect::from_min_size(r.min, vec2((r.width() * f).max(3.0), r.height())), 0.0, ACCENT.gamma_multiply(0.85));
 }
 
 fn card(ui: &mut egui::Ui, db: &Db, c: &Card) {
     let m = &db.mods[c.id];
     ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
     ui.horizontal(|ui| {
-        ui.label(panel::bold(format!("T{}", c.tier), 13.0, ACCENT)).on_hover_text(format!("Tier within this mod's ladder; T1 is the highest.\n{}", m.id));
+        ui.label(panel::disp(format!("T{}", c.tier), 14.0, ACCENT)).on_hover_text(format!("Tier within this mod's ladder; T1 is the highest.\n{}", m.id));
         ui.label(panel::txt(format!("iLvl {}", m.level), 11.5, MUTED));
         dot(ui);
         ui.label(panel::txt(if m.affix == "prefix" { "Prefix" } else { "Suffix" }, 11.5, TEXT));
@@ -416,15 +416,12 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
             .constrain_to(screen)
             .fade_in(false)
             .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(BG.gamma_multiply(0.95))
-                    .stroke(Stroke::new(1.0, LINE_HI))
-                    .corner_radius(6)
-                    .inner_margin(Margin { left: 10, right: 10, top: 6, bottom: 7 })
-                    .show(ui, |ui| {
-                        ui.set_width(CARD_W);
-                        card(ui, db, c)
-                    });
+                let shadow = ui.painter().add(egui::Shape::Noop);
+                let r = panel::plated(ui, Margin { left: 12, right: 12, top: 8, bottom: 9 }, |ui| {
+                    ui.set_width(CARD_W);
+                    card(ui, db, c)
+                });
+                ui.painter().set(shadow, egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(r.response.rect, 2));
             });
     }
     let mut omens = r.omens;
@@ -435,18 +432,13 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
         .constrain_to(screen)
         .fade_in(false)
         .show(ctx, |ui| {
-            egui::Frame::new().fill(BG.gamma_multiply(0.96)).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(13).inner_margin(Margin::symmetric(11, 5)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 7.0;
-                    let (d, _) = ui.allocate_exact_size(vec2(6.0, 6.0), Sense::hover());
-                    ui.painter().circle_filled(d.center(), 3.0, ACCENT);
-                    ui.label(panel::bold("Desecrated reveal", 12.5, TEXT));
-                    ui.label(panel::txt("\u{b7}", 12.5, FAINT));
+            screen::banner(ui, "Desecrated reveal", |ui| {
                     match &r.item {
                         Some(it) => ui.label(panel::txt(format!("{} \u{b7} iLvl {}", it.base, it.ilvl), 12.5, MUTED)),
                         None => ui.label(panel::txt("Price-check the item first to see chances", 12.5, panel::AMBER)),
                     };
-                    ui.label(panel::txt("\u{b7}  Omen", 12.5, FAINT)).on_hover_text("Omens that narrow the pool; chances update");
+                    screen::sep(ui);
+                    ui.label(panel::txt("Omens", 12.5, FAINT)).on_hover_text("Omens that narrow the pool; chances update");
                     ui.spacing_mut().item_spacing.x = 4.0;
                     for (i, l) in LORDS.iter().enumerate() {
                         toggle(ui, l, &mut omens.lords[i], lord_tint(l), &format!("Only {l} mods"));
@@ -457,9 +449,9 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
                     if omens.prefix_only && omens.suffix_only {
                         if before.0 { omens.prefix_only = false } else { omens.suffix_only = false }
                     }
-                    ui.spacing_mut().item_spacing.x = 7.0;
-                    ui.label(panel::txt("\u{b7}  Esc to close", 12.5, MUTED));
-                });
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    screen::sep(ui);
+                    ui.label(panel::txt("Esc to close", 12.5, MUTED));
             });
         });
     if omens != r.omens {
@@ -471,7 +463,7 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
 
 fn toggle(ui: &mut egui::Ui, label: &str, on: &mut bool, color: Color32, tip: &str) {
     let (fill, stroke, fg) = if *on { (color.gamma_multiply(0.2), color.gamma_multiply(0.6), color) } else { (Color32::TRANSPARENT, LINE_HI, MUTED) };
-    let b = egui::Button::new(panel::txt(label, 11.5, fg)).fill(fill).stroke(Stroke::new(1.0, stroke)).corner_radius(9).min_size(vec2(0.0, 20.0));
+    let b = egui::Button::new(panel::txt(label, 11.5, fg)).fill(fill).stroke(Stroke::new(1.0, stroke)).corner_radius(2).min_size(vec2(0.0, 22.0));
     if ui.add(b).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         *on = !*on;
     }

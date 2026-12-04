@@ -2,7 +2,10 @@
 //! pages, and resize edges (the window has no OS decorations).
 use crate::config::{self, Config};
 use crate::market::Market;
-use crate::panel::{ABOUT, ACCENT, BG, FAINT, LINE, LINE_HI, MUTED, RAISED, RED, TEXT, WELL, bold, logo_tex, row_hover, semi, txt, LOGO_GOLD, LOGO_HERO};
+use crate::panel::{
+    self, ABOUT, ACCENT, AMBER, BG, BLOOD, BRONZE, Btn, FAINT, FRAME, LINE, LINE_HI, LOGO_GOLD, LOGO_HERO, MUTED, RED, SP_L, SP_M,
+    SP_S, SURFACE, T_DISPLAY, TEXT, button, cinzel, cinzel_b, disp, heading, logo_tex, plated, row_hover, txt,
+};
 use crate::regex_ui::RegexUi;
 use eframe::egui::{self, Align, Align2, Color32, CursorIcon, Id, Key, Layout, Margin, Rect, ResizeDirection, Sense, Stroke, ViewportCommand, pos2, vec2};
 use global_hotkey::hotkey::HotKey;
@@ -13,8 +16,6 @@ pub const SIDEBAR_W: f32 = 176.0;
 pub const TITLE_H: f32 = 38.0;
 /// Window button width, as Windows sizes them.
 const BUTTON_W: f32 = 46.0;
-/// The logo's Blood Red: close-button hover.
-const CLOSE_RED: Color32 = Color32::from_rgb(0xC4, 0x38, 0x2A);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
@@ -111,13 +112,13 @@ impl MainUi {
         egui::Panel::left("nav")
             .exact_size(SIDEBAR_W)
             .resizable(false)
-            .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 10, right: 10, top: 14, bottom: 12 }))
+            .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 10, right: 10, top: 16, bottom: 12 }))
             .show(ui, |ui| self.sidebar(ui, dev));
         if self.page != Page::Settings {
             self.settings.asked = false;
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 18, bottom: 16 }))
+            .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 20, bottom: 18 }))
             .show(ui, |ui| match self.page {
                 Page::Currency => self.market.show(ui, self.snapshot.as_deref()),
                 Page::Regex => {
@@ -133,7 +134,7 @@ impl MainUi {
         if !maximized {
             resize_edges(ui);
             let r = ui.ctx().content_rect();
-            ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("window_edge"))).rect_stroke(r, 0, Stroke::new(1.0, LINE_HI), egui::StrokeKind::Inside);
+            ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("window_edge"))).rect_stroke(r, 0, Stroke::new(1.0, FRAME), egui::StrokeKind::Inside);
         }
     }
 
@@ -150,22 +151,25 @@ impl MainUi {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
         let p = ui.painter();
-        p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, LINE));
+        // Lit from above: a touch lighter at the top, the canvas at the foot.
+        p.extend(panel::plate_shapes(r, SURFACE, BG).into_iter().take(2));
+        p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, LINE_HI));
         let y = r.center().y;
         // Symbol, then the name as plain text; clear space is a quarter of the symbol height.
         let mut x = r.left() + 16.0;
         if let Some(t) = logo_tex(ui, "poex2-symbol-gold", LOGO_GOLD) {
-            let h = 18.0;
+            let h = 20.0;
             let w = h * t.resolution_vec2().x / t.resolution_vec2().y;
             p.image(t.id(), Rect::from_min_size(pos2(x, y - h / 2.0), vec2(w, h)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             x += w + h / 4.0 + 3.0;
         }
-        x = p.text(pos2(x, y), Align2::LEFT_CENTER, "PoEx2", semi(13.0), TEXT).right() + 14.0;
+        x = p.text(pos2(x, y + 1.0), Align2::LEFT_CENTER, "PoEx2", cinzel_b(15.0), TEXT).right() + 16.0;
         if !self.config.league.is_empty() {
             let g = p.layout_no_wrap(self.config.league.clone(), egui::FontId::proportional(11.5), MUTED);
-            let pill = Rect::from_min_size(pos2(x, y - 10.0), vec2(g.size().x + 16.0, 20.0));
-            p.rect_filled(pill, 4, RAISED);
-            p.galley(pos2(pill.left() + 8.0, y - g.size().y / 2.0), g, MUTED);
+            let pill = Rect::from_min_size(pos2(x, y - 10.0), vec2(g.size().x + 26.0, 20.0));
+            p.rect_stroke(pill, 2, Stroke::new(1.0, FRAME), egui::StrokeKind::Inside);
+            panel::diamond(p, pos2(pill.left() + 9.0, y), 2.5, ACCENT.gamma_multiply(0.8));
+            p.galley(pos2(pill.left() + 17.0, y - g.size().y / 2.0), g, MUTED);
             ui.interact(pill, Id::unique("titlebar_league"), Sense::hover()).on_hover_text("League for prices and trade searches (Settings)");
         }
         let close_tip = if self.tray { "Hide to tray (PoEx2 keeps running)" } else { "Close" };
@@ -182,11 +186,11 @@ impl MainUi {
             let p = ui.painter();
             let fg = match (k, hot) {
                 (0, true) => {
-                    p.rect_filled(br, 0, if resp.is_pointer_button_down_on() { CLOSE_RED.gamma_multiply(0.8) } else { CLOSE_RED });
+                    p.rect_filled(br, 0, if resp.is_pointer_button_down_on() { BLOOD.gamma_multiply(0.8) } else { BLOOD });
                     Color32::WHITE
                 }
                 (_, true) => {
-                    p.rect_filled(br, 0, Color32::from_white_alpha(if resp.is_pointer_button_down_on() { 6 } else { 11 }));
+                    p.rect_filled(br, 0, Color32::from_rgba_unmultiplied(255, 230, 180, if resp.is_pointer_button_down_on() { 6 } else { 12 }));
                     TEXT
                 }
                 _ => MUTED,
@@ -219,22 +223,26 @@ impl MainUi {
 
     /// The one-time note shown the first time the window is closed with a tray icon.
     fn tray_hint(&mut self, ctx: &egui::Context) {
-        let frame = egui::Frame::new().fill(RAISED).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(10).inner_margin(Margin::same(20));
         let mut done = None;
-        let m = egui::Modal::new(Id::unique("tray_hint")).frame(frame).show(ctx, |ui| {
-            ui.set_width(340.0);
-            ui.label(bold("PoEx2 keeps running in the tray", 15.0, TEXT));
-            ui.add_space(6.0);
-            ui.add(egui::Label::new(txt("The overlay and its hotkeys stay active while this window is hidden. Click the PoEx2 icon in the tray to bring it back, or choose Quit PoEx2 from its menu.", 12.5, MUTED)).wrap());
-            ui.add_space(18.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let b = egui::Button::new(bold("Hide to tray", 13.0, BG)).fill(ACCENT).corner_radius(6).min_size(vec2(108.0, 30.0));
-                if ui.add(b).clicked() {
-                    done = Some(false);
-                }
-                if ui.add(egui::Button::new(txt("Quit PoEx2", 12.5, MUTED)).frame(false).min_size(vec2(0.0, 30.0))).clicked() {
-                    done = Some(true);
-                }
+        let m = egui::Modal::new(Id::unique("tray_hint")).frame(egui::Frame::new()).show(ctx, |ui| {
+            plated(ui, Margin::same(22), |ui| {
+                ui.set_width(340.0);
+                ui.label(disp("PoEx2 keeps running in the tray", 15.0, TEXT));
+                ui.add_space(SP_S);
+                ui.add(egui::Label::new(txt("The overlay and its hotkeys stay active while this window is hidden. Click the PoEx2 icon in the tray to bring it back, or choose Quit PoEx2 from its menu.", 12.5, MUTED)).wrap());
+                ui.add_space(SP_L);
+                let r = ui.available_rect_before_wrap();
+                panel::ornament_rule(ui.painter(), r.x_range(), r.top(), BRONZE.gamma_multiply(0.6));
+                ui.add_space(SP_L);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if button(ui, "Hide to tray", Btn::Primary, true, 120.0).clicked() {
+                        done = Some(false);
+                    }
+                    ui.add_space(SP_S);
+                    if button(ui, "Quit PoEx2", Btn::Ghost, true, 0.0).clicked() {
+                        done = Some(true);
+                    }
+                });
             });
         });
         if m.should_close() && done.is_none() {
@@ -256,9 +264,11 @@ impl MainUi {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, dev: Option<&mut dyn FnMut(&mut egui::Ui)>) {
+        let edge = ui.max_rect().right() + 10.0;
+        ui.painter().vline(edge - 0.5, ui.max_rect().y_range().expand(16.0), Stroke::new(1.0, LINE));
         ui.spacing_mut().item_spacing.y = 2.0;
-        for (page, label) in [(Page::Currency, "Prices"), (Page::Regex, "Regex"), (Page::Settings, "Settings")] {
-            if nav(ui, label, self.page == page) {
+        for (page, label, glyph) in [(Page::Currency, "Prices", Glyph::Coins), (Page::Regex, "Regex", Glyph::Rune), (Page::Settings, "Settings", Glyph::Gear)] {
+            if nav(ui, label, glyph, self.page == page) {
                 self.page = page;
             }
         }
@@ -267,22 +277,10 @@ impl MainUi {
         let last: f32 = ui.ctx().data(|d| d.get_temp(foot_id)).unwrap_or(0.0);
         ui.add_space((ui.available_height() - last).max(16.0));
         let top = ui.cursor().top();
-        ui.spacing_mut().item_spacing.y = 4.0;
-        let (dot, text, tip) = &self.status;
-        if !text.is_empty() {
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                let (r, _) = ui.allocate_exact_size(vec2(6.0, 14.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 3.0, *dot);
-                ui.add(egui::Label::new(txt(text, 11.5, MUTED)).truncate()).on_hover_text(tip);
-            });
-        }
+        self.ledger(ui);
         if let Some(dev) = dev {
-            ui.add_space(8.0);
-            let y = ui.cursor().top();
-            ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, LINE));
-            ui.add_space(8.0);
-            dev(ui);
+            ui.add_space(SP_S);
+            dev_section(ui, dev);
         }
         let used = ui.cursor().top() - top;
         if (used - last).abs() > 0.5 {
@@ -291,13 +289,45 @@ impl MainUi {
         }
     }
 
+    /// Foot of the sidebar: overlay status, the divine rate and how fresh the prices are.
+    fn ledger(&self, ui: &mut egui::Ui) {
+        plated(ui, Margin::symmetric(10, 9), |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 5.0;
+            let (dot, text, tip) = &self.status;
+            if !text.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    let (r, _) = ui.allocate_exact_size(vec2(6.0, 14.0), Sense::hover());
+                    panel::diamond(ui.painter(), r.center(), 3.0, *dot);
+                    ui.add(egui::Label::new(txt(text, 11.5, TEXT)).truncate()).on_hover_text(tip);
+                });
+            }
+            let Some(snap) = self.snapshot.as_deref() else { return };
+            let r = ui.available_rect_before_wrap();
+            ui.painter().hline(r.x_range(), r.top() + 1.0, Stroke::new(1.0, LINE));
+            ui.add_space(4.0);
+            if let Some(rate) = snap.divine_in_exalted {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    panel::amount(ui, txt("1", 12.0, MUTED), "div", 15.0);
+                    ui.label(txt("=", 11.5, FAINT));
+                    panel::amount(ui, panel::bold(panel::num(rate), 12.0, TEXT), "ex", 15.0);
+                });
+            }
+            let age = panel::now().saturating_sub(snap.fetched_at);
+            let source = snap.source.split(" (").next().unwrap_or(&snap.source);
+            let (t, c) = if age > panel::STALE_SECS { (format!("{} old \u{b7} {source}", panel::ago(age)), AMBER) } else { (format!("{} ago \u{b7} {source}", panel::ago(age)), FAINT) };
+            ui.add(egui::Label::new(txt(t, 11.0, c)).truncate()).on_hover_text(&snap.source);
+        });
+    }
+
     fn settings(&mut self, ui: &mut egui::Ui) {
         title(ui, "Settings", "Saved to config.toml. Hotkey and price service changes apply the next time PoEx2 starts.");
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_max_width(520.0);
+            ui.set_max_width(600.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
             let s = &mut self.settings;
-            section(ui, "League");
-            let frame = egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(5).inner_margin(Margin::symmetric(8, 5));
             if !s.asked {
                 s.asked = true;
                 match &self.mock_leagues {
@@ -315,69 +345,78 @@ impl MainUi {
                 }
             }
             let loaded = s.leagues.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            match loaded {
-                Some(Ok(names)) => {
-                    let before = s.draft.league.clone();
-                    ui.horizontal(|ui| {
+            let mut league_note = None;
+            section(ui, "League", |ui| {
+                form_row(ui, "League", "Trade searches and prices use this league.", |ui| match loaded {
+                    Some(Ok(names)) => {
+                        let before = s.draft.league.clone();
+                        if button(ui, "Refresh", Btn::Ghost, true, 0.0).on_hover_text("Ask the price service for the league list again").clicked() {
+                            s.asked = false;
+                        }
                         egui::ComboBox::from_id_salt("league")
                             .selected_text(txt(if before.is_empty() { "Choose a league" } else { &before }, 13.0, TEXT))
-                            .width(240.0)
+                            .width(220.0)
+                            .height(240.0)
                             .show_ui(ui, |ui| {
                                 let current = (!before.is_empty() && !names.contains(&before)).then(|| before.clone());
                                 for n in current.iter().chain(&names) {
                                     ui.selectable_value(&mut s.draft.league, n.clone(), txt(n, 13.0, TEXT));
                                 }
                             });
-                        if ui.add(egui::Button::new(txt("Refresh", 11.5, FAINT)).frame(false)).clicked() {
-                            s.asked = false;
-                        }
-                    });
-                    if s.draft.league != before {
-                        // Applies at once: the saved config carries the new league, other edits wait for Save.
-                        self.config.league = s.draft.league.clone();
-                        if let Err(e) = config::save(&self.config) {
-                            s.note = Some((format!("Could not save: {e}"), true));
+                        if s.draft.league != before {
+                            // Applies at once: the saved config carries the new league, other edits wait for Save.
+                            self.config.league = s.draft.league.clone();
+                            if let Err(e) = config::save(&self.config) {
+                                s.note = Some((format!("Could not save: {e}"), true));
+                            }
                         }
                     }
-                }
-                None => {
-                    ui.add_enabled(false, egui::Button::new(txt(if s.draft.league.is_empty() { "Loading leagues\u{2026}" } else { &s.draft.league }, 13.0, MUTED)).min_size(vec2(240.0, 26.0)));
-                }
-                Some(Err(_)) => {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut s.draft.league).frame(frame).font(egui::FontId::proportional(13.0)).desired_width(240.0));
-                        if ui.add(egui::Button::new(txt("Retry", 11.5, FAINT)).frame(false)).clicked() {
+                    None => {
+                        ui.add_enabled(false, egui::Button::new(txt(if s.draft.league.is_empty() { "Loading leagues\u{2026}" } else { &s.draft.league }, 13.0, MUTED)).min_size(vec2(220.0, 28.0)));
+                    }
+                    Some(Err(_)) => {
+                        if button(ui, "Retry", Btn::Ghost, true, 0.0).clicked() {
                             s.asked = false;
                         }
-                    });
-                    ui.label(txt("Couldn\u{2019}t load leagues \u{2014} check the price service URL.", 11.5, MUTED));
+                        panel::input(ui, &mut s.draft.league, Id::unique("league_text"), "League name", 200.0);
+                        league_note = Some("Couldn\u{2019}t load leagues \u{2014} check the price service address.");
+                    }
+                });
+                if let Some(n) = league_note {
+                    ui.label(txt(n, 11.5, AMBER));
                 }
-            }
-            ui.label(txt("Trade searches and prices use this league.", 11.5, FAINT));
+            });
 
-            section(ui, "Hotkeys");
-            let rows: [(&str, &str); 4] = [
-                ("Price check", "Copies the item under the cursor and opens the price panel."),
-                ("Advanced price check", "Same, with mod tiers and roll ranges."),
-                ("Open regex", "Brings this window forward on the Regex page."),
-                ("Screen price check", "Reads the game screen once and prices each listed item."),
-            ];
-            for (k, (name, help)) in rows.into_iter().enumerate() {
-                hotkey_row(ui, s, k, name, help);
-            }
+            section(ui, "Hotkeys", |ui| {
+                let rows: [(&str, &str); 4] = [
+                    ("Price check", "Copies the item under the cursor and opens the price panel."),
+                    ("Advanced price check", "Same, with mod tiers and roll ranges."),
+                    ("Open regex", "Brings this window forward on the Regex page."),
+                    ("Screen price check", "Reads the game screen once and prices each listed item."),
+                ];
+                for (k, (name, help)) in rows.into_iter().enumerate() {
+                    if k > 0 {
+                        rule(ui);
+                    }
+                    hotkey_row(ui, s, k, name, help);
+                }
+            });
 
-            section(ui, "Price service");
-            ui.add(egui::TextEdit::singleline(&mut s.draft.price_service_url).frame(frame).font(egui::FontId::proportional(13.0)).desired_width(320.0));
-            ui.label(txt("PoEx2 Price Service address for currency and unique prices.", 11.5, FAINT));
-            ui.add_space(8.0);
-            ui.add(egui::TextEdit::singleline(&mut s.draft.contact).frame(frame).font(egui::FontId::proportional(13.0)).desired_width(320.0));
-            ui.label(txt("Contact sent in the User-Agent to the price service and the trade site.", 11.5, FAINT));
-            ui.add_space(14.0);
+            section(ui, "Price service", |ui| {
+                form_row(ui, "Service address", "PoEx2 Price Service, for currency and unique prices.", |ui| {
+                    panel::input(ui, &mut s.draft.price_service_url, Id::unique("service_url"), "https://\u{2026}", 250.0);
+                });
+                rule(ui);
+                form_row(ui, "Contact", "Sent in the User-Agent to the price service and the trade site.", |ui| {
+                    panel::input(ui, &mut s.draft.contact, Id::unique("contact"), "you@example.com", 250.0);
+                });
+            });
+
+            ui.add_space(SP_L);
             ui.horizontal(|ui| {
+                ui.set_min_height(30.0);
                 let dirty = s.draft != self.config;
-                let (fg, fill) = if dirty { (BG, ACCENT) } else { (FAINT, RAISED) };
-                let b = egui::Button::new(bold("Save", 13.0, fg)).fill(fill).corner_radius(6).min_size(vec2(76.0, 28.0));
-                if ui.add_enabled(dirty, b).clicked() {
+                if button(ui, "Save", Btn::Primary, dirty, 96.0).clicked() {
                     for v in [&mut s.draft.league, &mut s.draft.price_service_url, &mut s.draft.contact] {
                         *v = v.trim().to_string();
                     }
@@ -389,39 +428,51 @@ impl MainUi {
                         Err(e) => s.note = Some((format!("Could not save: {e}"), true)),
                     }
                 }
-                if dirty && ui.add(egui::Button::new(txt("Revert", 12.0, FAINT)).frame(false)).clicked() {
+                if dirty && button(ui, "Revert", Btn::Ghost, true, 0.0).clicked() {
                     s.draft = self.config.clone();
                     s.capturing = None;
                     s.note = None;
                 }
-                if let Some((n, err)) = &s.note {
-                    ui.add(egui::Label::new(txt(n, 11.5, if *err { RED } else { MUTED })).truncate());
+                ui.add_space(SP_S);
+                match &s.note {
+                    Some((n, err)) => {
+                        ui.add(egui::Label::new(txt(n, 11.5, if *err { RED } else { MUTED })).truncate());
+                    }
+                    None if !dirty => {
+                        ui.label(txt("No unsaved changes", 11.5, FAINT));
+                    }
+                    None => {}
                 }
             });
 
-            section(ui, "About");
-            ui.horizontal(|ui| {
-                if let Some(t) = logo_tex(ui, "poex2-hero", LOGO_HERO) {
-                    let h = 96.0;
-                    ui.add(egui::Image::new(&t).fit_to_exact_size(vec2(h * t.resolution_vec2().x / t.resolution_vec2().y, h)));
-                    ui.add_space(12.0);
-                }
-                ui.vertical(|ui| {
-                    ui.label(bold(format!("PoEx2 {}", env!("CARGO_PKG_VERSION")), 15.0, TEXT));
-                    ui.add_space(2.0);
-                    ui.add(egui::Label::new(txt(ABOUT, 12.0, TEXT)).wrap());
+            section(ui, "About", |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(t) = logo_tex(ui, "poex2-hero", LOGO_HERO) {
+                        let h = 80.0;
+                        ui.add(egui::Image::new(&t).fit_to_exact_size(vec2(h * t.resolution_vec2().x / t.resolution_vec2().y, h)));
+                        ui.add_space(SP_M);
+                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.horizontal(|ui| {
+                            ui.label(disp("PoEx2", 17.0, TEXT));
+                            ui.label(txt(env!("CARGO_PKG_VERSION"), 12.0, FAINT));
+                        });
+                        ui.add(egui::Label::new(txt(ABOUT, 12.0, MUTED)).wrap());
+                    });
                 });
+                ui.add_space(SP_M);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                for line in [
+                    "Window tracking and the copy-item flow are modelled on Exiled Exchange 2 (MIT). No source code was copied.",
+                    "Inter and Cinzel typefaces, SIL Open Font License 1.1.",
+                    "Currency icons are Path of Exile 2 game art, \u{a9} Grinding Gear Games, via poe2wiki.net, used for identification only.",
+                    "Licensed under MIT or Apache-2.0.",
+                ] {
+                    ui.add(egui::Label::new(txt(line, 11.5, FAINT)).wrap());
+                }
             });
-            ui.add_space(4.0);
-            for line in [
-                "Window tracking and the copy-item flow are modelled on Exiled Exchange 2 (MIT). No source code was copied.",
-                "Inter typeface, SIL Open Font License 1.1.",
-                "Currency icons are Path of Exile 2 game art, \u{a9} Grinding Gear Games, via poe2wiki.net, used for identification only.",
-                "Licensed under MIT or Apache-2.0.",
-            ] {
-                ui.add(egui::Label::new(txt(line, 11.5, MUTED)).wrap());
-            }
-            ui.add_space(12.0);
+            ui.add_space(panel::SP_XL);
         });
     }
 }
@@ -454,34 +505,131 @@ fn resize_edges(ui: &egui::Ui) {
     }
 }
 
+/// Page title in Cinzel with its one-line purpose underneath.
 fn title(ui: &mut egui::Ui, name: &str, sub: &str) {
-    ui.label(bold(name, 20.0, TEXT));
+    ui.label(egui::RichText::new(name).font(cinzel(T_DISPLAY + 2.0)).color(TEXT).extra_letter_spacing(1.0));
     ui.add_space(2.0);
-    ui.add(egui::Label::new(txt(sub, 12.0, MUTED)).wrap());
-    ui.add_space(14.0);
+    ui.add(egui::Label::new(txt(sub, 12.5, MUTED)).wrap());
+    ui.add_space(SP_L);
 }
 
-fn section(ui: &mut egui::Ui, name: &str) {
-    ui.add_space(18.0);
-    ui.label(txt(name.to_uppercase(), 10.5, FAINT));
-    ui.add_space(4.0);
+/// A settings group: a plate with a flanked heading.
+fn section(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(SP_M);
+    plated(ui, Margin { left: 18, right: 18, top: 12, bottom: 14 }, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        heading(ui, name);
+        ui.add_space(SP_S);
+        add(ui);
+    });
 }
 
-fn nav(ui: &mut egui::Ui, label: &str, on: bool) -> bool {
+/// Soft divider between rows of one group.
+fn rule(ui: &mut egui::Ui) {
+    let r = ui.available_rect_before_wrap();
+    ui.painter().hline(r.x_range(), r.top() + 0.5, Stroke::new(1.0, LINE));
+}
+
+/// Label and help on the left, the control right-aligned.
+fn form_row(ui: &mut egui::Ui, name: &str, help: &str, control: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(54.0);
+        ui.vertical(|ui| {
+            ui.add_space(9.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(txt(name, 13.0, TEXT));
+            ui.add(egui::Label::new(txt(help, 11.5, FAINT)).wrap_mode(egui::TextWrapMode::Truncate));
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = SP_S;
+            control(ui);
+        });
+    });
+}
+
+#[derive(Clone, Copy)]
+enum Glyph {
+    Coins,
+    Rune,
+    Gear,
+}
+
+/// Small line glyphs for the navigation, drawn at `c` in a 16 px box.
+fn glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
+    let s = Stroke::new(1.3, color);
+    match g {
+        Glyph::Coins => {
+            // Two coins; the front one carries the logo's socket.
+            let back = c + vec2(3.0, -2.5);
+            p.circle_stroke(back, 5.0, s);
+            p.circle_filled(c + vec2(-1.5, 1.5), 5.6, BG);
+            p.circle_stroke(c + vec2(-1.5, 1.5), 5.0, s);
+            panel::diamond(p, c + vec2(-1.5, 1.5), 1.8, color);
+        }
+        Glyph::Rune => {
+            let d = 7.0;
+            let pts = vec![c + vec2(0.0, -d), c + vec2(d * 0.78, 0.0), c + vec2(0.0, d), c + vec2(-d * 0.78, 0.0), c + vec2(0.0, -d)];
+            p.add(egui::Shape::line(pts, s));
+            p.line_segment([c + vec2(-0.8, -3.6), c + vec2(-0.8, 3.6)], s);
+            p.line_segment([c + vec2(-0.8, -0.6), c + vec2(2.0, -3.0)], s);
+            p.line_segment([c + vec2(-0.8, 0.6), c + vec2(2.0, 3.0)], s);
+        }
+        Glyph::Gear => {
+            p.circle_stroke(c, 4.2, s);
+            p.circle_filled(c, 1.4, color);
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let v = vec2(a.cos(), a.sin());
+                p.line_segment([c + v * 5.2, c + v * 7.2], Stroke::new(1.8, color));
+            }
+        }
+    }
+}
+
+fn nav(ui: &mut egui::Ui, label: &str, g: Glyph, on: bool) -> bool {
     let id = Id::unique(("nav", label));
     let hov = row_hover(ui, id);
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     ui.ctx().data_mut(|d| d.insert_temp(id, r));
     let p = ui.painter();
     if on {
-        p.rect_filled(r, 6, RAISED);
-        p.rect_filled(Rect::from_min_max(pos2(r.left() + 3.0, r.top() + 9.0), pos2(r.left() + 5.0, r.bottom() - 9.0)), 1, ACCENT);
+        // A gold wash from the marker, fading into the sidebar.
+        let mut m = egui::Mesh::default();
+        let (a, z) = (ACCENT.gamma_multiply(0.13), Color32::TRANSPARENT);
+        for (pt, c) in [(r.left_top(), a), (r.right_top(), z), (r.right_bottom(), z), (r.left_bottom(), a)] {
+            m.colored_vertex(pt, c);
+        }
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(0, 2, 3);
+        p.add(egui::Shape::mesh(m));
+        p.rect_filled(Rect::from_min_max(pos2(r.left(), r.top() + 6.0), pos2(r.left() + 2.0, r.bottom() - 6.0)), 0, ACCENT);
     } else if hov > 0.0 {
-        p.rect_filled(r, 6, Color32::from_white_alpha((hov * 7.0) as u8));
+        p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8));
     }
-    let (font, color) = if on { (semi(13.0), TEXT) } else { (egui::FontId::proportional(13.0), MUTED.lerp_to_gamma(TEXT, hov * 0.5)) };
-    p.text(pos2(r.left() + 14.0, r.center().y), egui::Align2::LEFT_CENTER, label, font, color);
+    let color = if on { ACCENT } else { MUTED.lerp_to_gamma(TEXT, hov * 0.7) };
+    glyph(p, pos2(r.left() + 20.0, r.center().y), g, if on { ACCENT } else { FAINT.lerp_to_gamma(MUTED, 0.5 + 0.5 * hov) });
+    p.text(pos2(r.left() + 38.0, r.center().y + 1.0), egui::Align2::LEFT_CENTER, label, cinzel_b(14.0), color);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// Mock-mode tools, kept apart: a small collapsed "Dev" toggle that opens onto an inset well.
+fn dev_section(ui: &mut egui::Ui, dev: &mut dyn FnMut(&mut egui::Ui)) {
+    let id = Id::unique("dev_open");
+    let open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let r = ui.add(egui::Button::new(txt("     Dev tools", 10.5, FAINT)).frame(false));
+    let c = pos2(r.rect.left() + 7.0, r.rect.center().y);
+    let pts = if open { vec![c + vec2(-3.0, -1.5), c + vec2(3.0, -1.5), c + vec2(0.0, 2.0)] } else { vec![c + vec2(-1.5, -3.0), c + vec2(2.0, 0.0), c + vec2(-1.5, 3.0)] };
+    ui.painter().add(egui::Shape::convex_polygon(pts, FAINT, Stroke::NONE));
+    if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Mock mode only: sample items and screen checks").clicked() {
+        ui.ctx().data_mut(|d| d.insert_temp(id, !open));
+    }
+    if open {
+        egui::Frame::new().fill(panel::WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::same(6)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            dev(ui);
+        });
+    }
 }
 
 fn hotkey_field(c: &mut Config, k: usize) -> &mut String {
@@ -517,41 +665,33 @@ fn captured(ui: &egui::Ui) -> Option<String> {
 }
 
 fn hotkey_row(ui: &mut egui::Ui, s: &mut Settings, k: usize, name: &str, help: &str) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(40.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 1.0;
-            ui.label(txt(name, 13.0, TEXT));
-            ui.label(txt(help, 11.5, FAINT));
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let capturing = s.capturing == Some(k);
-            let value = hotkey_field(&mut s.draft, k);
-            let (text, color) = if capturing { ("Press keys\u{2026}".to_string(), ACCENT) } else { (pretty(value), TEXT) };
-            let b = egui::Button::new(txt(text, 12.0, color).font(semi(12.0)))
-                .fill(WELL)
-                .stroke(Stroke::new(1.0, if capturing { ACCENT.gamma_multiply(0.7) } else { LINE_HI }))
-                .corner_radius(5)
-                .min_size(vec2(132.0, 26.0));
-            let r = ui.add(b).on_hover_text(if capturing { "Press the new combination, or Esc to cancel" } else { "Click, then press a new combination" });
-            if r.clicked() {
-                s.capturing = if capturing { None } else { Some(k) };
-                s.note = None;
-            }
-            if capturing {
-                if ui.input(|i| i.key_pressed(Key::Escape)) {
-                    s.capturing = None;
-                } else if let Some(combo) = captured(ui) {
-                    match combo.parse::<HotKey>() {
-                        Ok(_) => {
-                            *value = combo;
-                            s.capturing = None;
-                        }
-                        Err(_) => s.note = Some((format!("{} can't be used as a hotkey.", pretty(&combo)), true)),
+    let capturing = s.capturing == Some(k);
+    form_row(ui, name, help, |ui| {
+        let value = hotkey_field(&mut s.draft, k);
+        let (text, color) = if capturing { ("Press keys\u{2026}".to_string(), ACCENT) } else { (pretty(value), TEXT) };
+        let b = egui::Button::new(txt(text, 12.0, color).font(panel::semi(12.0)))
+            .fill(panel::WELL)
+            .stroke(Stroke::new(1.0, if capturing { BRONZE } else { LINE_HI }))
+            .corner_radius(2)
+            .min_size(vec2(150.0, 28.0));
+        let r = ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if capturing { "Press the new combination, or Esc to cancel" } else { "Click, then press a new combination" });
+        if r.clicked() {
+            s.capturing = if capturing { None } else { Some(k) };
+            s.note = None;
+        }
+        if capturing {
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                s.capturing = None;
+            } else if let Some(combo) = captured(ui) {
+                match combo.parse::<HotKey>() {
+                    Ok(_) => {
+                        *value = combo;
+                        s.capturing = None;
                     }
+                    Err(_) => s.note = Some((format!("{} can't be used as a hotkey.", pretty(&combo)), true)),
                 }
             }
-        });
+        }
     });
 }
 

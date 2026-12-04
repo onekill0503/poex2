@@ -1,7 +1,7 @@
 //! Screen price check: on one key press, capture the game's client area once, read it with the
 //! Windows OCR engine, and put a price chip beside each line that names a priced item. The image
 //! stays in memory for the OCR call only; it is never saved or sent anywhere.
-use crate::panel::{self, ACCENT, AMBER, BG, LINE_HI, RED, TEXT};
+use crate::panel::{self, ACCENT, AMBER, BG, RED};
 use crate::reveal;
 use eframe::egui::{self, Align2, Color32, Id, Margin, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use poex2_types::{PriceEntry, PriceSnapshot};
@@ -201,8 +201,8 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(BG.gamma_multiply(0.94))
-                    .stroke(Stroke::new(1.0, LINE_HI))
-                    .corner_radius(5)
+                    .stroke(Stroke::new(1.0, panel::FRAME.lerp_to_gamma(panel::BRONZE, 0.4)))
+                    .corner_radius(2)
                     .inner_margin(Margin::symmetric(8, 4))
                     .show(ui, |ui| {
                         let tip = if h.qty > 1 { format!("{} \u{d7} {}", h.qty, h.name) } else { h.name.clone() };
@@ -218,20 +218,34 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
         .constrain_to(screen)
         .fade_in(false)
         .show(ctx, |ui| {
-            egui::Frame::new().fill(BG.gamma_multiply(0.96)).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(13).inner_margin(Margin::symmetric(11, 5)).show(ui, |ui| {
-                ui.set_max_width(520.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 7.0;
-                    let (r, _) = ui.allocate_exact_size(vec2(6.0, 6.0), Sense::hover());
-                    ui.painter().circle_filled(r.center(), 3.0, *color);
-                    ui.label(panel::bold("Screen check", 12.5, TEXT));
-                    ui.label(panel::txt("\u{b7}", 12.5, panel::FAINT));
-                    ui.add(egui::Label::new(panel::txt(text, 12.5, *color)).wrap());
-                    ui.label(panel::txt("\u{b7}  Esc to close", 12.5, panel::MUTED));
-                });
+            banner(ui, "Screen check", |ui| {
+                ui.add(egui::Label::new(panel::txt(text, 12.5, *color)).wrap());
+                sep(ui);
+                ui.label(panel::txt("Esc to close", 12.5, panel::MUTED));
             });
         });
     pill.response.rect
+}
+
+/// The status banner at the top of the screen: a plate with a gold title.
+pub(crate) fn banner(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let shadow = ui.painter().add(egui::Shape::Noop);
+    let r = panel::plated(ui, Margin::symmetric(14, 7), |ui| {
+        ui.set_max_width(720.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(panel::disp(title, 13.0, ACCENT));
+            sep(ui);
+            add(ui);
+        });
+    });
+    ui.painter().set(shadow, egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: egui::Color32::from_black_alpha(150) }.as_shape(r.response.rect, 2));
+}
+
+/// Lozenge separator between banner items.
+pub(crate) fn sep(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(6.0, 12.0), Sense::hover());
+    panel::diamond(ui.painter(), r.center(), 2.0, panel::FAINT);
 }
 
 static BUSY: AtomicBool = AtomicBool::new(false);

@@ -573,7 +573,7 @@ impl MockApp {
 }
 
 fn link(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
-    let r = ui.add(egui::Button::new(panel::txt(text, 11.5, if on { panel::TEXT } else { panel::MUTED })).frame(false));
+    let r = ui.add(egui::Button::new(panel::txt(text, 11.0, if on { panel::TEXT } else { panel::MUTED })).frame(false));
     if on {
         ui.painter().hline(r.rect.x_range(), r.rect.bottom(), egui::Stroke::new(1.0, panel::ACCENT));
     }
@@ -582,15 +582,13 @@ fn link(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
 
 impl Dev {
     fn show(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 0, top: 0, bottom: 0 }).show(ui, |ui| self.links(ui));
+        self.links(ui);
     }
 
     fn links(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(panel::txt("DEV", 10.5, panel::FAINT)).on_hover_text("Each sample simulates the price-check hotkey on that item.");
-        });
+        ui.label(panel::txt("Samples simulate the price-check hotkey.", 10.5, panel::FAINT));
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(10.0, 2.0);
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
             ui.spacing_mut().button_padding = egui::vec2(0.0, 2.0);
             for (i, (label, _)) in SAMPLES.iter().enumerate() {
                 if link(ui, label, self.selected == Some(i)) {
@@ -598,8 +596,8 @@ impl Dev {
                 }
             }
         });
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
             ui.spacing_mut().button_padding = egui::vec2(0.0, 2.0);
             if link(ui, "Paste\u{2026}", self.paste_open) {
                 self.paste_open = !self.paste_open;
@@ -610,7 +608,7 @@ impl Dev {
             if link(ui, "Screen check", false) {
                 self.screen = Some(false);
             }
-            if link(ui, "Desecrated reveal", false) {
+            if link(ui, "Reveal", false) {
                 self.screen = Some(true);
             }
         });
@@ -760,7 +758,7 @@ fn show_screen(ctx: &egui::Context, view: &mut screen::View, bg: Option<&egui::T
     let scale = (room.width() / size.x).min(room.height() / size.y);
     let img = egui::Rect::from_center_size(full.center(), size * scale);
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("screen_bg")));
-    p.rect_filled(full, 0.0, egui::Color32::from_rgb(0x0A, 0x0B, 0x0D));
+    p.rect_filled(full, 0.0, panel::BG);
     if let Some(t) = bg {
         p.image(t.id(), img, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
     }

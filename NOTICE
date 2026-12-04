@@ -18,7 +18,10 @@ The currency icons in assets/currency/ are Path of Exile 2 game art, (c) Grindin
 Games, obtained via poe2wiki.net, used for identification only. The item icons in assets/items/ are likewise Path of Exile 2
 game art, (c) Grinding Gear Games, from the official CDN, used for identification only.
 
+The Cinzel typeface in assets/fonts/ (https://github.com/NDISCOVER/Cinzel) is Copyright (c) 2020
+The Cinzel Project Authors, licensed under the SIL Open Font License 1.1 (assets/fonts/OFL-Cinzel.txt).
+
 The Inter typeface in assets/fonts/ (https://github.com/rsms/inter) is Copyright (c) 2016
-The Inter Project Authors, licensed under the SIL Open Font License 1.1 (assets/fonts/OFL.txt).
+The Inter Project Authors, licensed under the SIL Open Font License 1.1 (assets/fonts/OFL-Inter.txt).
 
 PoEx2 logo © PoEx2 contributors. The mark is original and uses no Grinding Gear Games assets (assets/logo/).
