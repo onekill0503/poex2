@@ -10,7 +10,7 @@ use crate::theme::{
 };
 use eframe::egui::{self, Align, Align2, Color32, CursorIcon, Id, Key, Layout, Margin, Rect, ResizeDirection, Sense, Stroke, ViewportCommand, pos2, vec2};
 use global_hotkey::hotkey::HotKey;
-use poex2_types::PriceSnapshot;
+use poex2_types::{ExchangeSnapshot, PriceSnapshot};
 use std::sync::{Arc, Mutex};
 
 pub const SIDEBAR_W: f32 = 176.0;
@@ -32,6 +32,7 @@ pub struct MainUi {
     pub market: Market,
     pub regex: RegexUi,
     pub snapshot: Option<Arc<PriceSnapshot>>,
+    pub exchange: Option<Arc<ExchangeSnapshot>>,
     /// The saved configuration; Settings edits a copy.
     pub config: Config,
     /// One line about the overlay at the foot of the sidebar: dot colour, text, hover detail.
@@ -84,6 +85,7 @@ impl MainUi {
             market: Market::default(),
             regex,
             snapshot: None,
+            exchange: None,
             settings: Settings { draft: config.clone(), capturing: None, note: None, leagues: Leagues::default(), asked: false, waystone_query: String::new() },
             mock_leagues: None,
             tray: false,
@@ -129,7 +131,7 @@ impl MainUi {
                         theme::status(ui, AMBER, &n);
                         ui.add_space(SP_S);
                     }
-                    self.market.show(ui, self.snapshot.as_deref())
+                    self.market.show(ui, self.snapshot.as_deref(), self.exchange.as_deref())
                 }
                 Page::Regex => {
                     title(ui, "Regex", "Search strings for the stash and vendor windows. Copy, then paste into the game's search box.");

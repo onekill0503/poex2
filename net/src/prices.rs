@@ -1,5 +1,7 @@
-//! PoEx2 Price Service client: `GET /v1/prices/{league}` with ETag, on EE2's frugal schedule.
-use poex2_types::{LeagueInfo, PriceSnapshot};
+//! PoEx2 Price Service client: `GET /v1/prices/{league}` and `/v1/exchange/{league}` with ETag,
+//! on EE2's frugal schedule.
+use poex2_types::{ExchangeSnapshot, LeagueInfo, PriceSnapshot};
+use serde::{Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -36,18 +38,46 @@ enum Msg {
     League(String),
 }
 
-struct Shared {
-    snapshot: RwLock<Option<Arc<PriceSnapshot>>>,
+/// A per-league document the service serves at `/v1/{PATH}/{league}`.
+pub trait Snapshot: Serialize + DeserializeOwned + Send + Sync + 'static {
+    const PATH: &'static str;
+    fn league(&self) -> &str;
+}
+
+impl Snapshot for PriceSnapshot {
+    const PATH: &'static str = "prices";
+    fn league(&self) -> &str {
+        &self.league
+    }
+}
+
+impl Snapshot for ExchangeSnapshot {
+    const PATH: &'static str = "exchange";
+    fn league(&self) -> &str {
+        &self.league
+    }
+}
+
+struct Shared<T> {
+    snapshot: RwLock<Option<Arc<T>>>,
     status: Mutex<Status>,
     /// Last price check, unix seconds; 0 = none.
     touched: AtomicU64,
 }
 
-/// Handle to the background price thread. Cheap to clone; the UI polls `snapshot()`.
-#[derive(Clone)]
-pub struct Prices {
-    shared: Arc<Shared>,
+/// Handle to a background download thread. Cheap to clone; the UI polls `snapshot()`.
+pub struct Feed<T> {
+    shared: Arc<Shared<T>>,
     tx: Sender<Msg>,
+}
+
+pub type Prices = Feed<PriceSnapshot>;
+pub type Exchange = Feed<ExchangeSnapshot>;
+
+impl<T> Clone for Feed<T> {
+    fn clone(&self) -> Self {
+        Self { shared: self.shared.clone(), tx: self.tx.clone() }
+    }
 }
 
 /// Only a snapshot of the configured league may replace the saved file.
@@ -59,11 +89,11 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn load(path: &Path) -> Option<PriceSnapshot> {
+fn load<T: Snapshot>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-fn save(path: &Path, snap: &PriceSnapshot) -> std::io::Result<()> {
+fn save<T: Snapshot>(path: &Path, snap: &T) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -72,8 +102,8 @@ fn save(path: &Path, snap: &PriceSnapshot) -> std::io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-impl Prices {
-    /// Starts the price thread. `file` keeps the last snapshot across restarts; `on_update`
+impl<T: Snapshot> Feed<T> {
+    /// Starts the download thread. `file` keeps the last snapshot across restarts; `on_update`
     /// runs on the thread after every download attempt (e.g. to request a repaint).
     pub fn start(base_url: String, league: String, user_agent: String, file: Option<PathBuf>, on_update: impl Fn() + Send + 'static) -> Self {
         let disk = file.as_deref().and_then(load);
@@ -85,13 +115,13 @@ impl Prices {
         let (tx, rx) = channel();
         let s = shared.clone();
         std::thread::Builder::new()
-            .name("poex2-prices".into())
+            .name(format!("poex2-{}", T::PATH))
             .spawn(move || run(&s, &rx, &base_url, league, &user_agent, file.as_deref(), on_update))
             .expect("spawn price thread");
         Self { shared, tx }
     }
 
-    pub fn snapshot(&self) -> Option<Arc<PriceSnapshot>> {
+    pub fn snapshot(&self) -> Option<Arc<T>> {
         self.shared.snapshot.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
@@ -112,7 +142,7 @@ impl Prices {
     }
 }
 
-fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str, file: Option<&Path>, on_update: impl Fn()) {
+fn run<T: Snapshot>(s: &Shared<T>, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str, file: Option<&Path>, on_update: impl Fn()) {
     let agent = crate::agent(ua);
     let mut etag: Option<String> = None;
     let mut checked_at = None;
@@ -121,7 +151,7 @@ fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str,
         let touched = Some(s.touched.load(Relaxed)).filter(|t| *t > 0);
         let mut wait = CHECK_EVERY;
         if !league.is_empty() && should_download(t, checked_at, touched) {
-            let result = download(&agent, base, &league, etag.as_deref());
+            let result = download::<T>(&agent, base, &league, etag.as_deref());
             let mut st = s.status.lock().unwrap_or_else(|e| e.into_inner());
             match result {
                 Ok(Download::Warming(secs)) => {
@@ -135,7 +165,7 @@ fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str,
                     };
                     if let Download::Fresh(snap, tag, _) = fresh {
                         if let Some(f) = file
-                            && persist(&snap.league, &league)
+                            && persist(snap.league(), &league)
                             && let Err(e) = save(f, &snap)
                         {
                             eprintln!("poex2: cannot save {}: {e}", f.display());
@@ -174,8 +204,8 @@ fn run(s: &Shared, rx: &Receiver<Msg>, base: &str, mut league: String, ua: &str,
     }
 }
 
-enum Download {
-    Fresh(PriceSnapshot, Option<String>, Option<u64>),
+enum Download<T> {
+    Fresh(T, Option<String>, Option<u64>),
     NotModified(Option<u64>),
     /// The service is preparing the league; retry after this many seconds.
     Warming(u64),
@@ -192,8 +222,8 @@ pub fn fetch_leagues(base_url: &str, user_agent: &str) -> Result<Vec<LeagueInfo>
     serde_json::from_slice(&body).map_err(|e| format!("price service sent bad data: {e}"))
 }
 
-fn download(agent: &ureq::Agent, base: &str, league: &str, etag: Option<&str>) -> Result<Download, String> {
-    let url = format!("{}/v1/prices/{}", base.trim_end_matches('/'), crate::encode(league));
+fn download<T: Snapshot>(agent: &ureq::Agent, base: &str, league: &str, etag: Option<&str>) -> Result<Download<T>, String> {
+    let url = format!("{}/v1/{}/{}", base.trim_end_matches('/'), T::PATH, crate::encode(league));
     let mut req = agent.get(&url);
     if let Some(t) = etag {
         req = req.header("If-None-Match", t);
@@ -212,7 +242,7 @@ fn download(agent: &ureq::Agent, base: &str, league: &str, etag: Option<&str>) -
             let secs = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
             Ok(Download::Warming(secs.unwrap_or(30)))
         }
-        404 => Err(format!("the price service has no prices for {league}")),
+        404 => Err(format!("the price service has no {} for {league}", T::PATH)),
         c => Err(format!("price service returned HTTP {c}")),
     }
 }
@@ -260,7 +290,7 @@ mod tests {
         };
         let path = std::env::temp_dir().join(format!("poex2-net-test-{}", std::process::id())).join("prices.json");
         save(&path, &snap).unwrap();
-        assert_eq!(load(&path), Some(snap));
+        assert_eq!(load::<PriceSnapshot>(&path), Some(snap));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

@@ -5,7 +5,7 @@ use crate::screen::{self, OcrLine};
 use crate::theme;
 use eframe::egui;
 use poex2_parser::{Data, ModKind, Rarity};
-use poex2_types::{Kind, PriceEntry, PriceSnapshot};
+use poex2_types::{ExchangePair, ExchangeSnapshot, Kind, PriceEntry, PriceSnapshot};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -239,6 +239,37 @@ pub fn snapshot(stale: bool) -> PriceSnapshot {
     }
 }
 
+/// An hour of the exchange digest, shaped like GGG's (pair order and metadata paths as listed).
+pub fn exchange() -> ExchangeSnapshot {
+    #[rustfmt::skip]
+    let pairs = [
+        ("Divine Orb", "CurrencyModValues", "Exalted Orb", "CurrencyAddModToRare", 39, 19357, 471.0, 643.0, 367, 1977672),
+        ("Chaos Orb", "CurrencyRerollRare", "Divine Orb", "CurrencyModValues", 4153, 554, 0.111111, 0.142857, 25968, 3743),
+        ("Chaos Orb", "CurrencyRerollRare", "Exalted Orb", "CurrencyAddModToRare", 121, 4425, 36.0, 89.0, 428, 99180),
+        ("Mirror of Kalandra", "CurrencyDuplicate", "Divine Orb", "CurrencyModValues", 2, 14110, 7010.0, 7100.0, 0, 233985),
+        ("Omen of Whittling", "OmenOnChaosLowestLevelMod", "Divine Orb", "CurrencyModValues", 104, 1565, 13.0, 16.0, 796, 7466),
+        ("Orb of Annulment", "CurrencyRemoveMod", "Exalted Orb", "CurrencyAddModToRare", 17, 1709, 65.0, 216.0, 222, 6344),
+        ("Divine Orb", "CurrencyModValues", "Orb of Annulment", "CurrencyRemoveMod", 195, 455, 1.0, 3.0, 1114, 58979),
+        ("Divine Orb", "CurrencyModValues", "Perfect Chaos Orb", "CurrencyRerollRare3", 521, 100, 0.1875, 0.25, 10167, 3353),
+        ("Omen of Sinistral Erasure", "OmenOnChaosPrefix", "Divine Orb", "CurrencyModValues", 27, 773, 25.0, 34.0, 173, 2760),
+        ("Omen of Sinistral Exaltation", "OmenOnExaltAddPrefixes", "Exalted Orb", "CurrencyAddModToRare", 18, 2672, 40.0, 248.0, 7, 21371),
+        ("Vaal Orb", "CurrencyCorrupt", "Exalted Orb", "CurrencyAddModToRare", 65, 396, 6.0, 6.1, 48, 45252),
+        ("Blacksmith's Whetstone", "CurrencyWeaponQuality", "Divine Orb", "CurrencyModValues", 444, 23, 0.05, 0.0625, 17059, 0),
+        ("Perfect Orb of Augmentation", "CurrencyAddModToMagic3", "Exalted Orb", "CurrencyAddModToRare", 19, 430, 10.0, 90.0, 228, 1078),
+        // Thin and outlier-driven: hidden by the default minimum volume.
+        ("Greater Exalted Orb", "CurrencyAddModToRare2", "Exalted Orb", "CurrencyAddModToRare", 38, 573, 6.0, 346.0, 2, 15964),
+    ];
+    let path = |tail: &str| format!("Metadata/Items/Currency/{tail}");
+    ExchangeSnapshot {
+        league: "Mock League".into(),
+        hour: (panel::now() - 2 * 3600) / 3600 * 3600,
+        pairs: pairs
+            .iter()
+            .map(|&(a, ai, b, bi, volume_a, volume_b, low, high, stock_a, stock_b)| ExchangePair { a: a.into(), b: b.into(), a_id: path(ai), b_id: path(bi), volume_a, volume_b, low, high, stock_a, stock_b })
+            .collect(),
+    }
+}
+
 fn md(kind: ModKind, tier: &str, text: String) -> ListedMod {
     ListedMod { kind, tier: (!tier.is_empty()).then(|| tier.into()), text }
 }
@@ -413,7 +444,7 @@ struct Dev {
     waystone: bool,
 }
 
-/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal|waystone`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`] [`POEX2_OTHER_LEAGUE=1`] [`POEX2_WIDTH=<points>`] [`POEX2_HEIGHT=<points>`].
+/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal|waystone`] [`POEX2_TAB=uniques|flip`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`] [`POEX2_OTHER_LEAGUE=1`] [`POEX2_WIDTH=<points>`] [`POEX2_HEIGHT=<points>`].
 /// Screen: [`POEX2_SCREEN_BG=<png>`] (a Runeshape Combinations capture, 1264 x 1202).
 /// Currency: [`POEX2_ROW=<entry index>`]. Price (the simulated overlay; also the default when
 /// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`]
@@ -528,8 +559,11 @@ impl MockApp {
             snap.league = "Standard".into();
         }
         main.snapshot = Some(Arc::new(snap));
-        if std::env::var("POEX2_TAB").as_deref() == Ok("uniques") {
-            main.market.tab = Kind::Unique;
+        main.exchange = Some(Arc::new(exchange()));
+        match std::env::var("POEX2_TAB").as_deref() {
+            Ok("uniques") => main.market.tab = Kind::Unique,
+            Ok("flip") => main.market.flip = true,
+            _ => {}
         }
         if let Ok(q) = std::env::var("POEX2_QUERY") {
             main.market.query = q;

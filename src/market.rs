@@ -1,22 +1,23 @@
 //! Prices page: the price snapshot as a sortable table, split into Currency (exchange kinds) and
-//! Uniques, with category chips, and a detail pane with a 7-day chart for the selected row.
+//! Uniques, with category chips, and a detail pane with a 7-day chart for the selected row. The
+//! Flip tab (`crate::flip`) shows the exchange's hourly ranges instead.
 use crate::panel;
 use crate::theme::{
     self, ACCENT, AMBER, BG, Btn, FAINT, GREEN, LINE, LINE_HI, MUTED, RAISED, RED, SP_L, SP_M, TEXT, ago, amount, bold,
     caps, caps_galley, cinzel_b, currency, icon_tex, num, row_hover, semi, spark, txt,
 };
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Shape, Stroke, pos2, vec2};
-use poex2_types::{Kind, PriceEntry, PriceSnapshot};
+use poex2_types::{ExchangeSnapshot, Kind, PriceEntry, PriceSnapshot};
 use std::time::Duration;
 
-const ROW_H: f32 = 34.0;
-const HEAD_H: f32 = 34.0;
-const FOOT_H: f32 = 34.0;
-const PAD: f32 = 10.0;
+pub(crate) const ROW_H: f32 = 34.0;
+pub(crate) const HEAD_H: f32 = 34.0;
+pub(crate) const FOOT_H: f32 = 34.0;
+pub(crate) const PAD: f32 = 10.0;
 /// Detail pane width: this, down to `DETAIL_MIN` in narrow windows.
-const DETAIL_W: f32 = 340.0;
-const DETAIL_MIN: f32 = 300.0;
-const GAP: f32 = 16.0;
+pub(crate) const DETAIL_W: f32 = 340.0;
+pub(crate) const DETAIL_MIN: f32 = 300.0;
+pub(crate) const GAP: f32 = 16.0;
 // Column widths, laid out from the right edge of the table.
 const VOL_W: f32 = 64.0;
 const CHANGE_W: f32 = 118.0;
@@ -41,6 +42,9 @@ pub struct Market {
     pub query: String,
     /// Currency (the exchange) or Unique.
     pub tab: Kind,
+    /// The Flip tab is open instead of `tab`.
+    pub flip: bool,
+    pub flips: crate::flip::Flip,
     category: Option<String>,
     sort: Col,
     desc: bool,
@@ -60,7 +64,7 @@ type RowsKey = (usize, u64, usize, String, Kind, Option<String>, Col, bool);
 
 impl Default for Market {
     fn default() -> Self {
-        Self { query: String::new(), tab: Kind::Currency, category: None, sort: Col::Value, desc: true, selected: None, reveal: None, scroll: (0.0, 0.0), rows_cache: None }
+        Self { query: String::new(), tab: Kind::Currency, flip: false, flips: Default::default(), category: None, sort: Col::Value, desc: true, selected: None, reveal: None, scroll: (0.0, 0.0), rows_cache: None }
     }
 }
 
@@ -114,7 +118,7 @@ fn exalted(snap: &PriceSnapshot, e: &PriceEntry) -> Option<f64> {
     e.value_exalted.or(snap.divine_in_exalted.map(|r| e.value_divine * r))
 }
 
-fn compact(v: f64) -> String {
+pub(crate) fn compact(v: f64) -> String {
     let trim = |s: String| if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
     if v >= 1e6 {
         trim(format!("{:.1}", v / 1e6)) + "M"
@@ -127,7 +131,7 @@ fn compact(v: f64) -> String {
     }
 }
 
-fn grouped(v: f64) -> String {
+pub(crate) fn grouped(v: f64) -> String {
     if v < 1e4 {
         return num(v);
     }
@@ -165,7 +169,7 @@ fn history(e: &PriceEntry, now: f64) -> Vec<f64> {
 }
 
 /// Item icon when we have one, else a quiet disc with the initial (large) or nothing (small).
-fn icon(p: &egui::Painter, center: egui::Pos2, px: f32, name: &str) {
+pub(crate) fn icon(p: &egui::Painter, center: egui::Pos2, px: f32, name: &str) {
     match icon_tex(currency(name).0) {
         Some(t) => {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -180,7 +184,7 @@ fn icon(p: &egui::Painter, center: egui::Pos2, px: f32, name: &str) {
     }
 }
 
-fn caption(s: &str) -> egui::RichText {
+pub(crate) fn caption(s: &str) -> egui::RichText {
     caps(s, theme::T_CAPTION - 0.5)
 }
 
@@ -239,16 +243,24 @@ impl Market {
         rows
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, snap: Option<&PriceSnapshot>) {
-        let Some(snap) = snap else {
+    pub fn show(&mut self, ui: &mut egui::Ui, snap: Option<&PriceSnapshot>, ex: Option<&ExchangeSnapshot>) {
+        if snap.is_none() && ex.is_none() {
             empty(ui, "No prices yet", "Prices appear here once the price service is connected.");
             return;
-        };
+        }
         let full = ui.max_rect();
         // Keeps "updated Xm ago" honest without a render loop.
         ui.ctx().request_repaint_after(Duration::from_secs(30));
-        self.toolbar(ui, snap);
+        self.toolbar(ui, snap, ex);
         ui.add_space(SP_M);
+        if self.flip {
+            self.flips.show(ui, ex, &self.query);
+            return;
+        }
+        let Some(snap) = snap else {
+            empty(ui, "No prices yet", "Prices appear here once the price service has them.");
+            return;
+        };
         self.chips(ui, snap);
         ui.add_space(SP_M);
         let rows = self.rows(snap);
@@ -297,22 +309,32 @@ impl Market {
         self.reveal = Some(to);
     }
 
-    /// Currency / Uniques tabs on the left, search on the right.
-    fn toolbar(&mut self, ui: &mut egui::Ui, snap: &PriceSnapshot) {
-        let count = |k: Kind| snap.entries.iter().filter(|e| e.kind == k).count();
+    /// Currency / Uniques / Flip tabs on the left, search on the right.
+    fn toolbar(&mut self, ui: &mut egui::Ui, snap: Option<&PriceSnapshot>, ex: Option<&ExchangeSnapshot>) {
+        let count = |k: Kind| snap.map(|s| s.entries.iter().filter(|e| e.kind == k).count());
         ui.horizontal(|ui| {
             ui.set_min_height(36.0);
             ui.spacing_mut().item_spacing.x = 18.0;
             for (k, label) in [(Kind::Currency, "Currency"), (Kind::Unique, "Uniques")] {
-                if theme::tab(ui, label, Some(count(k)), self.tab == k, 18.0).clicked() && self.tab != k {
+                if theme::tab(ui, label, count(k), !self.flip && self.tab == k, 18.0).clicked() && (self.flip || self.tab != k) {
+                    self.flip = false;
                     self.tab = k;
                     self.category = None;
                     self.selected = None;
                     self.reveal = Some(0);
                 }
             }
+            if theme::tab(ui, "Flip", ex.map(|e| e.pairs.len()), self.flip, 18.0).on_hover_text("Hourly buy and sell ranges from the in-game Currency Exchange").clicked() {
+                self.flip = true;
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let hint = if self.tab == Kind::Unique { "Search uniques or base types" } else { "Search currency" };
+                let hint = if self.flip {
+                    "Search pairs"
+                } else if self.tab == Kind::Unique {
+                    "Search uniques or base types"
+                } else {
+                    "Search currency"
+                };
                 let r = theme::input(ui, &mut self.query, Id::unique("market_search"), hint, 230.0);
                 if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                     self.query.clear();
@@ -411,41 +433,11 @@ impl Market {
         }
         cols.push((Col::Change, "7 days", x_change, change_w));
         cols.push((Col::Volume, if unique { "Listed" } else { "Volume" }, x_vol, VOL_W));
-        let y = head.center().y;
         for (k, (col, label, x, width)) in cols.into_iter().enumerate() {
-            let left = col == Col::Name;
-            let r = if left {
-                Rect::from_min_size(pos2(x, head.top()), vec2(width, head.height()))
-            } else {
-                Rect::from_min_max(pos2(x - width + 8.0, head.top()), pos2(x, head.bottom()))
-            };
-            let resp = ui.interact(r, Id::unique(("market_sort", k)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             let on = self.sort == col;
-            let hot = on || resp.hovered();
-            let edge = match icon_tex(label) {
-                Some(t) => {
-                    let ir = Rect::from_min_max(pos2(x - 16.0, y - 8.0), pos2(x, y + 8.0));
-                    let tint = if hot { Color32::WHITE } else { Color32::from_gray(160) };
-                    ui.painter().image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
-                    resp.clone().on_hover_text(format!("Value in {label}s"));
-                    ir.left()
-                }
-                None => {
-                    let g = caps_galley(ui.painter(), label, 10.0, if hot { theme::ENGRAVE } else { theme::ENGRAVE.gamma_multiply(0.7) });
-                    let gx = if left { x } else { x - g.size().x };
-                    let (gw, gh) = (g.size().x, g.size().y);
-                    ui.painter().galley(pos2(gx, y - gh / 2.0), g, MUTED);
-                    if left { gx + gw } else { gx }
-                }
-            };
             // One caret per sort: the exalted column carries it for value.
-            if on && !(col == Col::Value && label == "Divine Orb") {
-                let cx = if left { edge + 8.0 } else { edge - 8.0 };
-                let d = if self.desc { 1.0 } else { -1.0 };
-                let tri = vec![pos2(cx - 3.5, y - 1.75 * d), pos2(cx + 3.5, y - 1.75 * d), pos2(cx, y + 2.25 * d)];
-                ui.painter().add(Shape::convex_polygon(tri, ACCENT, Stroke::NONE));
-            }
-            if resp.clicked() {
+            let caret = (on && !(col == Col::Value && label == "Divine Orb")).then_some(self.desc);
+            if sort_head(ui, head, Id::unique(("market_sort", k)), (label, x, width, col == Col::Name), on, caret) {
                 sort = Some(col);
             }
         }
@@ -491,14 +483,7 @@ impl Market {
                     ui.ctx().data_mut(|d| d.insert_temp(id, r));
                     let p = ui.painter();
                     let on = selected == Some(i);
-                    if on {
-                        p.rect_filled(r, 0, RAISED);
-                        theme::wash(p, r, ACCENT.gamma_multiply(0.10));
-                        p.rect_filled(Rect::from_min_max(pos2(r.left(), r.top() + 5.0), pos2(r.left() + 2.0, r.bottom() - 5.0)), 0, ACCENT);
-                    } else if hov > 0.0 {
-                        p.rect_filled(r, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 6.0) as u8));
-                    }
-                    p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, ROW_RULE));
+                    row_bg(p, r, on, hov);
                     let y = r.center().y;
                     icon(p, pos2(r.left() + 24.0, y), 22.0, &e.name);
                     let mut job = egui::text::LayoutJob::default();
@@ -582,6 +567,54 @@ impl Market {
     }
 }
 
+/// A sortable column head: `(label, anchor x, hit width, left-aligned)`; a currency name shows its
+/// icon. `caret` is `Some(descending)` on the column that shows the sort direction. True when clicked.
+pub(crate) fn sort_head(ui: &mut egui::Ui, head: Rect, id: Id, (label, x, width, left): (&str, f32, f32, bool), on: bool, caret: Option<bool>) -> bool {
+    let y = head.center().y;
+    let r = if left {
+        Rect::from_min_size(pos2(x, head.top()), vec2(width, head.height()))
+    } else {
+        Rect::from_min_max(pos2(x - width + 8.0, head.top()), pos2(x, head.bottom()))
+    };
+    let resp = ui.interact(r, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hot = on || resp.hovered();
+    let edge = match icon_tex(label) {
+        Some(t) => {
+            let ir = Rect::from_min_max(pos2(x - 16.0, y - 8.0), pos2(x, y + 8.0));
+            let tint = if hot { Color32::WHITE } else { Color32::from_gray(160) };
+            ui.painter().image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+            resp.clone().on_hover_text(format!("Value in {label}s"));
+            ir.left()
+        }
+        None => {
+            let g = caps_galley(ui.painter(), label, 10.0, if hot { theme::ENGRAVE } else { theme::ENGRAVE.gamma_multiply(0.7) });
+            let gx = if left { x } else { x - g.size().x };
+            let (gw, gh) = (g.size().x, g.size().y);
+            ui.painter().galley(pos2(gx, y - gh / 2.0), g, MUTED);
+            if left { gx + gw } else { gx }
+        }
+    };
+    if let Some(desc) = caret {
+        let cx = if left { edge + 8.0 } else { edge - 8.0 };
+        let d = if desc { 1.0 } else { -1.0 };
+        let tri = vec![pos2(cx - 3.5, y - 1.75 * d), pos2(cx + 3.5, y - 1.75 * d), pos2(cx, y + 2.25 * d)];
+        ui.painter().add(Shape::convex_polygon(tri, ACCENT, Stroke::NONE));
+    }
+    resp.clicked()
+}
+
+/// Table row plate: selected (raised, washed, accent edge) or hover tint, and the hairline under it.
+pub(crate) fn row_bg(p: &egui::Painter, r: Rect, on: bool, hov: f32) {
+    if on {
+        p.rect_filled(r, 0, RAISED);
+        theme::wash(p, r, ACCENT.gamma_multiply(0.10));
+        p.rect_filled(Rect::from_min_max(pos2(r.left(), r.top() + 5.0), pos2(r.left() + 2.0, r.bottom() - 5.0)), 0, ACCENT);
+    } else if hov > 0.0 {
+        p.rect_filled(r, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 6.0) as u8));
+    }
+    p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, ROW_RULE));
+}
+
 fn footer(ui: &mut egui::Ui, r: Rect, snap: &PriceSnapshot, shown: usize, total: usize) {
     ui.painter().hline(r.x_range().expand(PAD - 2.0), r.top() + 0.5, Stroke::new(1.0, LINE_HI));
     let inner = Rect::from_min_max(pos2(r.left() + 4.0, r.top() + 1.0), pos2(r.right() - 4.0, r.bottom()));
@@ -605,7 +638,7 @@ fn footer(ui: &mut egui::Ui, r: Rect, snap: &PriceSnapshot, shown: usize, total:
     });
 }
 
-fn empty(ui: &mut egui::Ui, title: &str, body: &str) {
+pub(crate) fn empty(ui: &mut egui::Ui, title: &str, body: &str) {
     ui.add_space(ui.available_height() * 0.3);
     ui.vertical_centered(|ui| {
         ui.label(theme::disp(title, 16.0, TEXT));

@@ -2,6 +2,7 @@
 
 mod config;
 mod copy;
+mod flip;
 mod main_ui;
 mod market;
 mod mock;
@@ -18,7 +19,7 @@ mod win;
 use eframe::egui;
 use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
-use poex2_net::{Prices, Trade, TradeError};
+use poex2_net::{Exchange, Prices, Trade, TradeError};
 use poex2_parser::Data;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
@@ -113,6 +114,7 @@ struct App {
     /// Price service address and contact the clients were started with.
     service: (String, String),
     prices: Prices,
+    exchange: Exchange,
     trade: Arc<Trade>,
     /// League the price thread was last told about.
     league: String,
@@ -201,6 +203,7 @@ impl eframe::App for App {
                 Err(e) => panel::PanelState::error(c.text, e.clone()),
             };
             self.prices.touch();
+            self.exchange.touch();
             if let Ok(it) = &state.item
                 && let Some(i) = reveal::Item::from_parsed(it, reveal::db().ok())
             {
@@ -213,6 +216,7 @@ impl eframe::App for App {
             self.panel = None;
             self.waystone = None;
             self.prices.touch();
+            self.exchange.touch();
             self.screen = Some(screen::View::new(o, self.prices.snapshot().as_deref(), self.last_item.clone()));
         }
         if let Some(p) = &mut self.panel
@@ -236,13 +240,15 @@ impl eframe::App for App {
             let mut cfg = lock(&self.main).config.clone();
             (cfg.price_service_url, cfg.contact) = service.clone();
             let ua = poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &cfg.contact);
-            self.prices = start_prices(&cfg, &ua, ctx);
+            self.prices = start_feed(&cfg, &ua, ctx, "prices.json");
+            self.exchange = start_feed(&cfg, &ua, ctx, "exchange.json");
             self.trade = Arc::new(Trade::new(&ua));
             self.league = cfg.league;
             self.service = service;
         }
         if league != self.league {
             self.prices.set_league(league.clone());
+            self.exchange.set_league(league.clone());
             self.league = league;
         }
         let want = self.panel.is_none() && self.screen.is_none() && self.waystone.is_none();
@@ -256,6 +262,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let main = self.main.clone();
         let prices = self.prices.clone();
+        let exchange = self.exchange.clone();
         ctx.show_viewport_deferred(main_viewport(), main_window("PoEx2"), move |ui, _| {
             let mut m = lock(&main);
             // With a tray icon, closing hides the window (the overlay and hotkeys keep running);
@@ -269,6 +276,7 @@ impl eframe::App for App {
                 }
             }
             m.snapshot = prices.snapshot();
+            m.exchange = exchange.snapshot();
             let other = panel::other_league(m.snapshot.as_deref(), &m.config.league);
             // Parser trouble (red) outranks the price service's state.
             if m.status.0 != theme::RED {
@@ -355,14 +363,14 @@ fn ready(cfg: &config::Config) -> (egui::Color32, String, String) {
 
 const DEFAULT_KEYS: [&str; 5] = ["ctrl+d", "ctrl+alt+d", "ctrl+shift+r", "ctrl+shift+d", "ctrl+alt+w"];
 
-/// Starts the price thread for `cfg`; every download repaints both windows.
-fn start_prices(cfg: &config::Config, ua: &str, ctx: &egui::Context) -> Prices {
+/// Starts a download thread for `cfg`, saved next to the config as `file`; every download repaints both windows.
+fn start_feed<T: poex2_net::Snapshot>(cfg: &config::Config, ua: &str, ctx: &egui::Context, file: &str) -> poex2_net::Feed<T> {
     let repaint = ctx.clone();
-    Prices::start(
+    poex2_net::Feed::start(
         cfg.price_service_url.clone(),
         cfg.league.clone(),
         ua.to_string(),
-        config::path().and_then(|p| Some(p.parent()?.join("prices.json"))),
+        config::path().and_then(|p| Some(p.parent()?.join(file))),
         move || {
             repaint.request_repaint_of(egui::ViewportId::ROOT);
             repaint.request_repaint_of(main_viewport());
@@ -479,7 +487,8 @@ fn main() -> eframe::Result {
         win::install(ctx);
         let data = data.join().unwrap_or_else(|_| Err("cannot load parser data".into()));
         let ua = poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &cfg.contact);
-        let prices = start_prices(&cfg, &ua, &cc.egui_ctx);
+        let prices = start_feed(&cfg, &ua, &cc.egui_ctx, "prices.json");
+        let exchange = start_feed(&cfg, &ua, &cc.egui_ctx, "exchange.json");
         let service = (cfg.price_service_url.clone(), cfg.contact.clone());
         let league = cfg.league.clone();
         let mut main = main_ui::MainUi::new(cfg, regex_ui::RegexUi::new());
@@ -508,6 +517,7 @@ fn main() -> eframe::Result {
             key_ids,
             service,
             prices,
+            exchange,
             trade: Arc::new(Trade::new(&ua)),
             league,
             #[cfg(windows)]
