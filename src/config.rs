@@ -10,12 +10,15 @@ pub struct Config {
     pub advanced_hotkey: String,
     pub regex_hotkey: String,
     pub screen_check_hotkey: String,
+    pub waystone_hotkey: String,
     /// PoEx2 Price Service base URL.
     pub price_service_url: String,
     /// Contact sent in the User-Agent so server operators can reach the maintainer.
     pub contact: String,
     /// The "keeps running in the tray" note was shown once.
     pub tray_hint_shown: bool,
+    /// Waystone checker ratings that differ from the built-in ones.
+    pub waystone_rules: crate::waystone::Rules,
 }
 
 impl Default for Config {
@@ -26,9 +29,11 @@ impl Default for Config {
             advanced_hotkey: "ctrl+alt+d".into(),
             regex_hotkey: "ctrl+shift+r".into(),
             screen_check_hotkey: "ctrl+shift+d".into(),
+            waystone_hotkey: "ctrl+alt+w".into(),
             price_service_url: "https://poex-svc.alwaysbedream.dev".into(),
             contact: "https://github.com/poex2/poex2".into(),
             tray_hint_shown: false,
+            waystone_rules: Default::default(),
         }
     }
 }
@@ -97,7 +102,8 @@ mod tests {
 
     #[test]
     fn round_trips() {
-        let c = super::Config { league: "Dawn".into(), ..Default::default() };
+        let mut c = super::Config { league: "Dawn".into(), ..Default::default() };
+        c.waystone_rules.insert("monsters_are_armoured".into(), crate::waystone::Severity::Good);
         let back: super::Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert!(back == c);
     }

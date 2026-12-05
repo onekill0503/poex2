@@ -14,6 +14,8 @@ pub struct Copied {
     /// Cursor position in game client pixels at the time of the key press.
     pub cursor: (i32, i32),
     pub advanced: bool,
+    /// Pressed with the waystone checker's hotkey.
+    pub waystone: bool,
 }
 
 fn is_item(text: &str) -> bool {
@@ -21,14 +23,14 @@ fn is_item(text: &str) -> bool {
 }
 
 /// Called per hotkey press; does the blocking work on its own thread. Ignored while a copy is running.
-pub fn on_hotkey(advanced: bool, tx: Sender<Copied>, ctx: eframe::egui::Context) {
+pub fn on_hotkey(advanced: bool, waystone: bool, tx: Sender<Copied>, ctx: eframe::egui::Context) {
     if !win::game_foreground() || BUSY.swap(true, SeqCst) {
         return;
     }
     let cursor = win::cursor_in_game().unwrap_or((0, 0));
     std::thread::spawn(move || {
         if let Some(text) = run(advanced) {
-            let _ = tx.send(Copied { text, cursor, advanced });
+            let _ = tx.send(Copied { text, cursor, advanced, waystone });
             ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
         }
         BUSY.store(false, SeqCst);

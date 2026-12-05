@@ -397,6 +397,8 @@ pub struct MockApp {
     shot: Option<Shot>,
     /// The simulated screen check and its background.
     screen: Option<(screen::View, Option<egui::TextureHandle>, egui::Vec2)>,
+    /// The simulated waystone check.
+    waystone: Option<crate::waystone::Card>,
 }
 
 /// The sidebar's Dev section: stands in for the price-check hotkey.
@@ -410,9 +412,11 @@ struct Dev {
     parse: bool,
     /// Screen check to simulate: `Some(true)` is the desecrated reveal.
     screen: Option<bool>,
+    /// Open the waystone check on the sample waystone.
+    waystone: bool,
 }
 
-/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`] [`POEX2_OTHER_LEAGUE=1`] [`POEX2_WIDTH=<points>`].
+/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal|waystone`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`] [`POEX2_OTHER_LEAGUE=1`] [`POEX2_WIDTH=<points>`] [`POEX2_HEIGHT=<points>`].
 /// Screen: [`POEX2_SCREEN_BG=<png>`] (a Runeshape Combinations capture, 1264 x 1202).
 /// Currency: [`POEX2_ROW=<entry index>`]. Price (the simulated overlay; also the default when
 /// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`]
@@ -542,12 +546,12 @@ impl MockApp {
             _ => Page::Currency,
         };
         main.market.selected = env_usize("POEX2_ROW");
-        let dev = Dev { selected: None, stale, paste_open: false, pasted: String::new(), pick: None, parse: false, screen: match view.as_str() {
+        let dev = Dev { selected: None, stale, paste_open: false, pasted: String::new(), pick: None, parse: false, waystone: view == "waystone", screen: match view.as_str() {
             "screen" => Some(false),
             "reveal" => Some(true),
             _ => None,
         } };
-        let mut app = Self { main, dev, data, state: None, pending: None, searches: 0, shot, screen: None };
+        let mut app = Self { main, dev, data, state: None, pending: None, searches: 0, shot, screen: None, waystone: None };
         let price = view == "price" || (view.is_empty() && sample.is_some());
         if price {
             app.select(sample.unwrap_or(0));
@@ -619,6 +623,9 @@ impl Dev {
             }
             if link(ui, "Reveal", false) {
                 self.screen = Some(true);
+            }
+            if link(ui, "Waystone", false) {
+                self.waystone = true;
             }
         });
     }
@@ -701,6 +708,19 @@ impl eframe::App for MockApp {
             self.dev.selected = None;
             self.dev.paste_open = false;
             self.load(&t);
+        }
+        if std::mem::take(&mut self.dev.waystone) {
+            self.state = None;
+            self.dev.selected = None;
+            self.waystone = crate::waystone::read(crate::waystone::SAMPLE, &self.main.config.waystone_rules);
+        }
+        if let Some(card) = &self.waystone {
+            let rect = crate::waystone::overlay(&ctx, egui::pos2(crate::main_ui::SIDEBAR_W + 12.0, 12.0), card);
+            let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
+            if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.waystone = None;
+            }
+            return;
         }
         // The simulated overlay: where the panel would open beside the cursor in game.
         let Some(st) = &mut self.state else { return };

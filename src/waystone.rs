@@ -1,0 +1,358 @@
+//! Waystone checker: rates each mod of a copied waystone by the user's rules, and the Settings
+//! list where those rules are picked.
+use crate::panel::{self, ACCENT, AMBER, BLOOD, Btn, FAINT, GOLD_LIGHT, GREEN, LINE, MUTED, RED, TEXT, WELL, button, caps, disp, ornament_rule, plated, txt};
+use eframe::egui::{self, Color32, Id, Margin, Rect, Sense, Shape, Stroke, pos2, vec2};
+use poex2_regex::{Category, Kind, Mod, ModList};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    #[default]
+    Neutral,
+    Good,
+    Warn,
+    Danger,
+}
+
+/// Mod id to severity; only choices that differ from [`default_severity`] are stored.
+pub type Rules = BTreeMap<String, Severity>;
+
+impl Severity {
+    const ALL: [Severity; 4] = [Severity::Danger, Severity::Warn, Severity::Good, Severity::Neutral];
+
+    fn label(self) -> &'static str {
+        match self {
+            Severity::Danger => "Danger",
+            Severity::Warn => "Warn",
+            Severity::Good => "Good",
+            Severity::Neutral => "Neutral",
+        }
+    }
+
+    fn color(self) -> Color32 {
+        match self {
+            Severity::Danger => RED,
+            Severity::Warn => AMBER,
+            Severity::Good => GREEN,
+            Severity::Neutral => MUTED,
+        }
+    }
+}
+
+/// Mods that can end a run for most builds.
+const DANGER: [&str; 5] = [
+    "monsters_reflect_of_elemental_damage",
+    "monsters_reflect_of_physical_damage",
+    "players_cannot_regenerate_life_mana_or_energy_shield",
+    "players_have_less_recovery_rate_of_life_and_energy_shield",
+    "players_and_their_minions_deal_no_damage_for_3_out_of_every_10_seconds",
+];
+
+fn list() -> &'static ModList {
+    static LIST: OnceLock<ModList> = OnceLock::new();
+    LIST.get_or_init(|| ModList::builtin(Category::Waystone))
+}
+
+pub fn default_severity(m: &Mod) -> Severity {
+    if DANGER.contains(&m.id.as_str()) {
+        Severity::Danger
+    } else if m.dangerous {
+        Severity::Warn
+    } else {
+        Severity::Neutral
+    }
+}
+
+fn severity(m: &Mod, rules: &Rules) -> Severity {
+    rules.get(&m.id).copied().unwrap_or_else(|| default_severity(m))
+}
+
+/// Lowercase line with each number (and its sign) as `#` and a trailing "(augmented)"-style note
+/// dropped, so an item line and a mod template compare equal.
+fn shape(text: &str) -> String {
+    let text = match text.rfind(" (") {
+        Some(i) if text.ends_with(')') => &text[..i],
+        _ => text,
+    };
+    let mut out = String::new();
+    let mut in_num = false;
+    for c in text.to_lowercase().chars() {
+        if c.is_ascii_digit() || c == '#' || (in_num && c == '.') {
+            if !in_num {
+                if matches!(out.chars().last(), Some('+' | '-')) {
+                    out.pop();
+                }
+                out.push('#');
+            }
+            in_num = true;
+        } else {
+            in_num = false;
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub struct Line {
+    pub text: String,
+    pub severity: Severity,
+}
+
+pub struct Card {
+    pub name: String,
+    pub tier: Option<u32>,
+    pub area_level: Option<u32>,
+    /// Quantity, rarity and the like, e.g. "Quantity +62%".
+    pub props: Vec<String>,
+    pub lines: Vec<Line>,
+    pub corrupted: bool,
+    pub unidentified: bool,
+}
+
+impl Card {
+    fn count(&self, s: Severity) -> usize {
+        self.lines.iter().filter(|l| l.severity == s).count()
+    }
+}
+
+fn number(s: &str) -> Option<u32> {
+    s.trim().trim_end_matches(')').split_whitespace().next()?.parse().ok()
+}
+
+/// The waystone in copied item text, rated by `rules`; `None` for any other item.
+pub fn read(text: &str, rules: &Rules) -> Option<Card> {
+    let mut sections = text.split("--------").map(|s| s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>());
+    let header = sections.next()?;
+    if !header.contains(&"Item Class: Waystones") {
+        return None;
+    }
+    let names: Vec<&str> = header.iter().copied().filter(|l| !l.starts_with("Item Class:") && !l.starts_with("Rarity:")).collect();
+    let mut card = Card {
+        name: names.first().copied().unwrap_or("Waystone").to_string(),
+        tier: names.iter().find_map(|n| number(n.split_once("(Tier ")?.1)),
+        area_level: None,
+        props: Vec::new(),
+        lines: Vec::new(),
+        corrupted: false,
+        unidentified: false,
+    };
+    let mods = list();
+    let find = |line: &str| {
+        let s = shape(line);
+        mods.mods.iter().find(|m| shape(&m.text) == s)
+    };
+    let mut past_level = false;
+    for sec in sections {
+        match sec.as_slice() {
+            [] => {}
+            ["Corrupted"] => card.corrupted = true,
+            ["Unidentified"] => card.unidentified = true,
+            [first, ..] if first.starts_with("Item Level:") => past_level = true,
+            [first, ..] if first.starts_with("Can be used") => {}
+            _ if !past_level => {
+                for l in sec {
+                    if let Some(v) = l.strip_prefix("Waystone Tier:") {
+                        card.tier = number(v).or(card.tier);
+                    } else if let Some(v) = l.strip_prefix("Area Level:") {
+                        card.area_level = number(v);
+                    } else if find(l).is_some_and(|m| m.kind == Kind::Property) {
+                        card.props.push(l.trim_end_matches(" (augmented)").trim_start_matches("Item ").replace("Revives Available", "Revives").replace(": ", " "));
+                    }
+                }
+            }
+            _ => card.lines.extend(sec.iter().map(|l| Line { text: l.to_string(), severity: find(l).map_or(Severity::Neutral, |m| severity(m, rules)) })),
+        }
+    }
+    Some(card)
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// The card as the overlay shows it, at `pos`. Returns its rect.
+pub fn overlay(ctx: &egui::Context, pos: egui::Pos2, card: &Card) -> Rect {
+    let shown = egui::Area::new(Id::unique("waystone_card")).fixed_pos(pos).constrain(true).fade_in(false).show(ctx, |ui| {
+        let shadow = ui.painter().add(Shape::Noop);
+        let r = plated(ui, Margin { left: 14, right: 14, top: 12, bottom: 12 }, |ui| {
+            ui.set_width(340.0);
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.label(caps("Waystone check", 9.5));
+            ui.add(egui::Label::new(disp(&card.name, panel::T_TITLE, GOLD_LIGHT)).truncate());
+            let mut sub = vec![card.tier.map_or("Waystone".into(), |t| format!("Tier {t}"))];
+            sub.extend(card.area_level.map(|a| format!("Area level {a}")));
+            if card.corrupted {
+                sub.push("Corrupted".into());
+            }
+            ui.label(txt(sub.join("  \u{b7}  "), 12.0, MUTED));
+            if !card.props.is_empty() {
+                ui.add(egui::Label::new(txt(card.props.join("  \u{b7}  "), 11.0, FAINT)).wrap());
+            }
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (d, w, g) = (card.count(Severity::Danger), card.count(Severity::Warn), card.count(Severity::Good));
+                if d > 0 {
+                    panel::tag(ui, &plural(d, "dangerous mod", "dangerous mods"), RED, 1.0, false);
+                }
+                if w > 0 {
+                    panel::tag(ui, &plural(w, "warning", "warnings"), AMBER, 1.0, false);
+                }
+                if g > 0 {
+                    panel::tag(ui, &plural(g, "good mod", "good mods"), GREEN, 1.0, false);
+                }
+                if d + w == 0 && !card.unidentified {
+                    panel::tag(ui, "Nothing flagged", ACCENT, 1.0, false);
+                }
+            });
+            let y = ui.cursor().top() + 6.0;
+            ornament_rule(ui.painter(), ui.max_rect().x_range(), y, panel::BRONZE.gamma_multiply(0.7));
+            ui.add_space(12.0);
+            if card.unidentified {
+                ui.label(txt("Unidentified: its mods are hidden until identified.", 12.0, MUTED));
+            } else if card.lines.is_empty() {
+                ui.label(txt("No modifiers.", 12.0, MUTED));
+            }
+            for l in &card.lines {
+                mod_line(ui, l);
+            }
+        });
+        ui.painter().set(shadow, egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(160) }.as_shape(r.response.rect, 2));
+    });
+    shown.response.rect
+}
+
+/// One mod: a marker bar in the severity's colour, a wash behind flagged lines, the text.
+fn mod_line(ui: &mut egui::Ui, l: &Line) {
+    let c = l.severity.color();
+    let w = ui.available_width();
+    let g = ui.painter().layout(l.text.clone(), egui::FontId::proportional(12.5), if l.severity == Severity::Neutral { TEXT.gamma_multiply(0.85) } else { c }, w - 14.0);
+    let (r, _) = ui.allocate_exact_size(vec2(w, g.size().y + 6.0), Sense::hover());
+    let p = ui.painter();
+    match l.severity {
+        Severity::Danger => panel::wash(p, r, BLOOD.gamma_multiply(0.28)),
+        Severity::Warn => panel::wash(p, r, AMBER.gamma_multiply(0.12)),
+        _ => {}
+    }
+    let bar = Rect::from_min_max(pos2(r.left(), r.top() + 2.0), pos2(r.left() + 2.0, r.bottom() - 2.0));
+    p.rect_filled(bar, 0, if l.severity == Severity::Neutral { LINE } else { c });
+    p.galley(pos2(r.left() + 10.0, r.top() + 3.0), g, c);
+}
+
+/// Settings: a filter and the waystone mods, each with a Danger / Warn / Good / Neutral pick.
+pub fn settings(ui: &mut egui::Ui, rules: &mut Rules, query: &mut String) {
+    let mods: Vec<&Mod> = list().mods.iter().filter(|m| m.kind == Kind::Mod).collect();
+    ui.horizontal(|ui| {
+        panel::input(ui, query, Id::unique("waystone_filter"), "Filter mods", 240.0);
+        ui.add_space(panel::SP_S);
+        for s in [Severity::Danger, Severity::Warn, Severity::Good] {
+            let n = mods.iter().filter(|m| severity(m, rules) == s).count();
+            ui.label(txt(format!("{n} {}", s.label().to_lowercase()), 11.5, s.color()));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !rules.is_empty() && button(ui, "Reset", Btn::Ghost, true, 0.0).on_hover_text("Back to the built-in ratings").clicked() {
+                rules.clear();
+            }
+        });
+    });
+    ui.add_space(panel::SP_S);
+    let needle = query.trim().to_lowercase();
+    egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("waystone_rules").max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for m in mods.iter().filter(|m| needle.is_empty() || m.text.to_lowercase().contains(&needle)) {
+                rule_row(ui, m, rules);
+            }
+        });
+    });
+}
+
+fn rule_row(ui: &mut egui::Ui, m: &Mod, rules: &mut Rules) {
+    let cur = severity(m, rules);
+    ui.horizontal(|ui| {
+        ui.set_min_height(30.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for s in Severity::ALL.into_iter().rev() {
+                if pick(ui, s, s == cur).clicked() {
+                    if s == default_severity(m) {
+                        rules.remove(&m.id);
+                    } else {
+                        rules.insert(m.id.clone(), s);
+                    }
+                }
+            }
+            ui.add_space(panel::SP_M);
+            let c = if cur == Severity::Neutral { MUTED } else { TEXT };
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(txt(&m.text, 12.5, c)).truncate());
+            });
+        });
+    });
+    let r = ui.min_rect();
+    ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(1.0, LINE));
+}
+
+/// One segment of the severity pick: lit in its colour when chosen.
+fn pick(ui: &mut egui::Ui, s: Severity, on: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(58.0, 22.0), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
+    let p = ui.painter();
+    let c = s.color();
+    if on {
+        p.rect_filled(r, 2, c.gamma_multiply(0.16));
+        p.rect_stroke(r, 2, Stroke::new(1.0, c.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+    } else if hov > 0.0 {
+        p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 8.0) as u8));
+    }
+    let t = if on { c } else { FAINT.lerp_to_gamma(c, 0.6 * hov) };
+    p.text(r.center(), egui::Align2::CENTER_CENTER, s.label().to_uppercase(), panel::semi(9.5), t);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A sample waystone, for mock mode and the tests.
+pub const SAMPLE: &str = "Item Class: Waystones
+Rarity: Rare
+Haunted Ground
+Waystone (Tier 15)
+--------
+Waystone Tier: 15
+Revives Available: 0
+Item Quantity: +62% (augmented)
+Item Rarity: +38% (augmented)
+Pack Size: +21% (augmented)
+--------
+Item Level: 79
+--------
+Monsters reflect 18% of Physical Damage
+Players have 40% less Recovery Rate of Life and Energy Shield
+Monsters deal 28% of Damage as Extra Fire
+-10% maximum Player Resistances
+24% increased Pack Size in Map
+Area contains 2 additional packs of Beasts
+Something new this league
+--------
+Corrupted
+--------
+Can be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.
+";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rates_waystone_mods() {
+        let mut rules = Rules::new();
+        rules.insert("increased_pack_size_in_map".into(), Severity::Good);
+        let c = read(SAMPLE, &rules).unwrap();
+        let sev: Vec<Severity> = c.lines.iter().map(|l| l.severity).collect();
+        use Severity::*;
+        assert_eq!(sev, [Danger, Danger, Warn, Warn, Good, Neutral, Neutral]);
+        assert_eq!((c.name.as_str(), c.tier, c.corrupted, c.props.len()), ("Haunted Ground", Some(15), true, 4));
+        assert!(read("Item Class: Bows\nRarity: Rare\nX\nY\n", &rules).is_none());
+    }
+}

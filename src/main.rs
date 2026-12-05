@@ -11,6 +11,7 @@ mod reveal;
 mod screen;
 #[cfg(windows)]
 mod tray;
+mod waystone;
 mod win;
 
 use eframe::egui;
@@ -103,11 +104,13 @@ struct App {
     last_item: Option<reveal::Item>,
     hotkeys: GlobalHotKeyManager,
     esc: HotKey,
-    /// Price check, advanced, regex and screen check: what is registered now, as configured.
-    bound: [String; 4],
-    keys: [HotKey; 4],
+    /// The waystone checker's card and where the cursor was.
+    waystone: Option<(waystone::Card, (i32, i32))>,
+    /// Price check, advanced, regex, screen check and waystone check: what is registered now, as configured.
+    bound: [String; 5],
+    keys: [HotKey; 5],
     /// Ids of `keys`, read by the event handler.
-    key_ids: Arc<[AtomicU32; 4]>,
+    key_ids: Arc<[AtomicU32; 5]>,
     /// Price service address and contact the clients were started with.
     service: (String, String),
     prices: Prices,
@@ -121,7 +124,7 @@ struct App {
 
 impl App {
     fn close(&mut self) {
-        if self.panel.take().is_some() | self.screen.take().is_some() {
+        if self.panel.take().is_some() | self.screen.take().is_some() | self.waystone.take().is_some() {
             let _ = self.hotkeys.unregister(self.esc);
             win::return_focus_to_game();
         }
@@ -129,9 +132,9 @@ impl App {
 
     /// Moves the global hotkeys to the configured combinations. On failure everything stays as
     /// it was and the error says which combination was refused.
-    fn rebind(&mut self, want: &[String; 4]) -> Result<(), String> {
+    fn rebind(&mut self, want: &[String; 5]) -> Result<(), String> {
         let new: Vec<HotKey> = want.iter().zip(DEFAULT_KEYS).map(|(w, d)| parse(w, d)).collect();
-        let changed: Vec<usize> = (0..4).filter(|&i| new[i].id() != self.keys[i].id()).collect();
+        let changed: Vec<usize> = (0..5).filter(|&i| new[i].id() != self.keys[i].id()).collect();
         for &i in &changed {
             let _ = self.hotkeys.unregister(self.keys[i]);
         }
@@ -157,7 +160,7 @@ impl App {
 
     /// Esc closes whichever of the panel and the screen check is about to show.
     fn opening(&mut self) {
-        if self.panel.is_none() && self.screen.is_none() {
+        if self.panel.is_none() && self.screen.is_none() && self.waystone.is_none() {
             let _ = self.hotkeys.register(self.esc);
         }
     }
@@ -185,6 +188,15 @@ impl eframe::App for App {
         while let Ok(c) = self.rx.try_recv() {
             self.opening();
             self.screen = None;
+            // A non-waystone falls through to the price check.
+            if c.waystone
+                && let Some(card) = waystone::read(&c.text, &lock(&self.main).config.waystone_rules)
+            {
+                self.panel = None;
+                self.waystone = Some((card, c.cursor));
+                continue;
+            }
+            self.waystone = None;
             let state = match &self.data {
                 Ok(d) => panel::PanelState::from_text(c.text, d),
                 Err(e) => panel::PanelState::error(c.text, e.clone()),
@@ -200,6 +212,7 @@ impl eframe::App for App {
         while let Ok(o) = self.screen_rx.try_recv() {
             self.opening();
             self.panel = None;
+            self.waystone = None;
             self.prices.touch();
             self.screen = Some(screen::View::new(o, self.prices.snapshot().as_deref(), self.last_item.clone()));
         }
@@ -211,7 +224,7 @@ impl eframe::App for App {
         let (league, hk, service) = {
             let m = lock(&self.main);
             let c = &m.config;
-            let hk = [c.price_check_hotkey.clone(), c.advanced_hotkey.clone(), c.regex_hotkey.clone(), c.screen_check_hotkey.clone()];
+            let hk = [c.price_check_hotkey.clone(), c.advanced_hotkey.clone(), c.regex_hotkey.clone(), c.screen_check_hotkey.clone(), c.waystone_hotkey.clone()];
             (c.league.clone(), hk, (c.price_service_url.clone(), c.contact.clone()))
         };
         if hk != self.bound {
@@ -233,7 +246,7 @@ impl eframe::App for App {
             self.prices.set_league(league.clone());
             self.league = league;
         }
-        let want = self.panel.is_none() && self.screen.is_none();
+        let want = self.panel.is_none() && self.screen.is_none() && self.waystone.is_none();
         if want != self.passthrough {
             self.passthrough = want;
             ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want));
@@ -290,6 +303,16 @@ impl eframe::App for App {
             }
             return;
         }
+        if let Some((card, cursor)) = &self.waystone {
+            let pos = egui::pos2(cursor.0 as f32 / ppp + 12.0, cursor.1 as f32 / ppp + 12.0);
+            let rect = waystone::overlay(&ctx, pos, card);
+            let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
+            if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.close();
+                ctx.request_repaint();
+            }
+            return;
+        }
         let Some(panel) = &mut self.panel else { return };
         let league = lock(&self.main).config.league.clone();
         let pos = egui::pos2(panel.cursor.0 as f32 / ppp + 12.0, panel.cursor.1 as f32 / ppp + 12.0);
@@ -331,7 +354,7 @@ fn ready(cfg: &config::Config) -> (egui::Color32, String, String) {
     (panel::GREEN, "Overlay ready".into(), format!("{} on an item in game", main_ui::pretty(&cfg.price_check_hotkey)))
 }
 
-const DEFAULT_KEYS: [&str; 4] = ["ctrl+d", "ctrl+alt+d", "ctrl+shift+r", "ctrl+shift+d"];
+const DEFAULT_KEYS: [&str; 5] = ["ctrl+d", "ctrl+alt+d", "ctrl+shift+r", "ctrl+shift+d", "ctrl+alt+w"];
 
 /// Starts the price thread for `cfg`; every download repaints both windows.
 fn start_prices(cfg: &config::Config, ua: &str, ctx: &egui::Context) -> Prices {
@@ -360,6 +383,9 @@ fn main() -> eframe::Result {
         let mut viewport = main_window("PoEx2 (mock)");
         if let Some(w) = std::env::var("POEX2_WIDTH").ok().and_then(|w| w.parse::<f32>().ok()) {
             viewport = viewport.with_inner_size([w, 760.0]);
+        }
+        if let Some(h) = std::env::var("POEX2_HEIGHT").ok().and_then(|h| h.parse::<f32>().ok()) {
+            viewport = viewport.with_inner_size([std::env::var("POEX2_WIDTH").ok().and_then(|w| w.parse().ok()).unwrap_or(1200.0), h]);
         }
         let options = eframe::NativeOptions { viewport, ..Default::default() };
         return eframe::run_native(
@@ -406,8 +432,8 @@ fn main() -> eframe::Result {
         let (tx, rx) = channel();
         let (screen_tx, screen_rx) = channel();
         let hotkeys = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
-        let bound = [cfg.price_check_hotkey.clone(), cfg.advanced_hotkey.clone(), cfg.regex_hotkey.clone(), cfg.screen_check_hotkey.clone()];
-        let keys: [HotKey; 4] = std::array::from_fn(|i| parse(&bound[i], DEFAULT_KEYS[i]));
+        let bound = [cfg.price_check_hotkey.clone(), cfg.advanced_hotkey.clone(), cfg.regex_hotkey.clone(), cfg.screen_check_hotkey.clone(), cfg.waystone_hotkey.clone()];
+        let keys: [HotKey; 5] = std::array::from_fn(|i| parse(&bound[i], DEFAULT_KEYS[i]));
         let key_ids = Arc::new(keys.map(|k| AtomicU32::new(k.id())));
         for hk in keys {
             if let Err(e) = hotkeys.register(hk) {
@@ -427,13 +453,13 @@ fn main() -> eframe::Result {
                 handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
                 return;
             }
-            let [price_id, adv_id, regex_id, scan_id] = [0, 1, 2, 3].map(|i| ids[i].load(Relaxed));
+            let [price_id, adv_id, regex_id, scan_id, way_id] = [0, 1, 2, 3, 4].map(|i| ids[i].load(Relaxed));
             if e.id == regex_id {
                 // Brings the main window forward only; never sends input to the game.
                 REGEX_OPEN.store(true, Relaxed);
                 handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
-            } else if e.id == price_id || e.id == adv_id {
-                copy::on_hotkey(e.id == adv_id, tx.clone(), handler_ctx.clone());
+            } else if e.id == price_id || e.id == adv_id || e.id == way_id {
+                copy::on_hotkey(e.id == adv_id, e.id == way_id, tx.clone(), handler_ctx.clone());
             } else if e.id == scan_id {
                 // Reads the screen once for this press; never sends input to the game.
                 screen::on_hotkey(screen_tx.clone(), handler_ctx.clone());
@@ -468,6 +494,7 @@ fn main() -> eframe::Result {
             rx,
             screen: None,
             screen_rx,
+            waystone: None,
             last_item: None,
             hotkeys,
             esc,

@@ -61,6 +61,8 @@ struct Settings {
     leagues: Leagues,
     /// A league list request was started since Settings was opened.
     asked: bool,
+    /// Filter of the waystone checker's mod list.
+    waystone_query: String,
 }
 
 /// "ctrl+shift+r" as "Ctrl + Shift + R".
@@ -82,7 +84,7 @@ impl MainUi {
             market: Market::default(),
             regex,
             snapshot: None,
-            settings: Settings { draft: config.clone(), capturing: None, note: None, leagues: Leagues::default(), asked: false },
+            settings: Settings { draft: config.clone(), capturing: None, note: None, leagues: Leagues::default(), asked: false, waystone_query: String::new() },
             mock_leagues: None,
             tray: false,
             hide: false,
@@ -370,6 +372,11 @@ impl MainUi {
                 hotkeys_section(ui, s);
                 service_section(ui, s);
             }
+            section(ui, "Waystone checker", |ui| {
+                ui.add(egui::Label::new(txt("How the waystone check rates each mod. Mods not listed here show as neutral.", 11.5, FAINT)).wrap());
+                ui.add_space(SP_S);
+                crate::waystone::settings(ui, &mut s.draft.waystone_rules, &mut s.waystone_query);
+            });
             about_section(ui);
             ui.add_space(panel::SP_XL);
         });
@@ -420,9 +427,9 @@ impl MainUi {
     }
 
     /// A hotkey could not be registered: the live binding stays, the config goes back to it.
-    pub fn hotkeys_rejected(&mut self, bound: &[String; 4], msg: String) {
+    pub fn hotkeys_rejected(&mut self, bound: &[String; 5], msg: String) {
         let c = &mut self.config;
-        [c.price_check_hotkey, c.advanced_hotkey, c.regex_hotkey, c.screen_check_hotkey] = bound.clone();
+        [c.price_check_hotkey, c.advanced_hotkey, c.regex_hotkey, c.screen_check_hotkey, c.waystone_hotkey] = bound.clone();
         if let Err(e) = config::save(&self.config) {
             eprintln!("poex2: cannot save config: {e}");
         }
@@ -479,11 +486,12 @@ fn league_section(ui: &mut egui::Ui, s: &mut Settings, config: &mut Config) {
 
 fn hotkeys_section(ui: &mut egui::Ui, s: &mut Settings) {
     section(ui, "Hotkeys", |ui| {
-        let rows: [(&str, &str); 4] = [
+        let rows: [(&str, &str); 5] = [
             ("Price check", "Copies the item under the cursor and opens the price panel."),
             ("Advanced price check", "Same, with mod tiers and roll ranges."),
             ("Open regex", "Brings this window forward on the Regex page."),
             ("Screen price check", "Reads the game screen once and prices each listed item."),
+            ("Waystone check", "Copies the waystone under the cursor and rates its mods."),
         ];
         for (k, (name, help)) in rows.into_iter().enumerate() {
             if k > 0 {
@@ -699,7 +707,8 @@ fn hotkey_field(c: &mut Config, k: usize) -> &mut String {
         0 => &mut c.price_check_hotkey,
         1 => &mut c.advanced_hotkey,
         2 => &mut c.regex_hotkey,
-        _ => &mut c.screen_check_hotkey,
+        3 => &mut c.screen_check_hotkey,
+        _ => &mut c.waystone_hotkey,
     }
 }
 
