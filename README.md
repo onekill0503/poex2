@@ -84,7 +84,7 @@ capture of the Runeshape Combinations panel.
 ## Config
 
 Optional `config.toml` next to the exe, or `%APPDATA%\poex2\config.toml`. Missing file means defaults.
-The Settings page writes the same file; hotkey changes apply on the next start.
+The Settings page writes the same file; changes apply when you save.
 
 ```toml
 league = "Standard"
@@ -92,6 +92,7 @@ price_check_hotkey = "ctrl+d"
 advanced_hotkey = "ctrl+alt+d"
 regex_hotkey = "ctrl+shift+r"
 screen_check_hotkey = "ctrl+shift+d"
+waystone_hotkey = "ctrl+alt+w"
 ```
 
 ## Regex page
