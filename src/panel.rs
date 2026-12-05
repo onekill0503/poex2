@@ -287,7 +287,7 @@ pub(crate) fn button(ui: &mut egui::Ui, label: &str, kind: Btn, enabled: bool, m
     };
     let track = if kind == Btn::Ghost { 0.0 } else { 0.6 };
     let mut job = egui::text::LayoutJob::default();
-    job.append(label, 0.0, egui::TextFormat { font_id: font, color: TEXT, extra_letter_spacing: track, ..Default::default() });
+    job.append(label, 0.0, egui::TextFormat { font_id: font, color: Color32::PLACEHOLDER, extra_letter_spacing: track, ..Default::default() });
     let g = ui.painter().layout_job(job);
     let size = vec2((g.size().x + pad * 2.0).max(min_w), h);
     let (r, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
