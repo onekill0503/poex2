@@ -9,7 +9,6 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// Options the reveal screen offers.
 const OFFERED: usize = 3;
 
 #[derive(Deserialize)]
@@ -244,7 +243,6 @@ pub fn chance(db: &Db, i: usize, item: Option<&Item>, omens: &Omens) -> Chance {
     Chance::Offered { p: offer_chance(&w, at, OFFERED), pool: pool.len() }
 }
 
-/// One matched option on the reveal screen.
 pub struct Card {
     /// Capture pixels.
     pub rect: Rect,
@@ -305,7 +303,6 @@ pub fn detect(db: &Db, lines: &[OcrLine], item: Option<&Item>, omens: &Omens) ->
     (cards.len() >= 2).then_some(cards)
 }
 
-/// What the overlay shows for a reveal screen.
 pub struct Reveal {
     pub cards: Vec<Card>,
     pub item: Option<Item>,
@@ -551,9 +548,7 @@ mod tests {
         assert_eq!(ids, ["A", "R5", "B"]);
         assert_eq!(cards[0].roll, Some((10.0, [9.0, 15.0])));
         assert_eq!(cards[2].rect.bottom(), 457.0);
-        // A price screen is not a reveal.
         assert!(detect(&db, &[line("1x Rune of Vitality", 0.0), lines[0].clone(), lines[1].clone()], None, &Omens::default()).is_none());
-        // One mod line alone is not enough.
         assert!(detect(&db, &lines[..1], None, &Omens::default()).is_none());
     }
 

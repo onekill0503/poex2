@@ -24,7 +24,6 @@ fn agent(user_agent: &str) -> ureq::Agent {
         .into()
 }
 
-/// Percent-encodes one URL path segment, e.g. a league name with spaces.
 fn encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -58,7 +57,6 @@ pub struct ListedItem {
     pub name: String,
     /// `typeLine` / `baseType`.
     pub type_line: String,
-    /// Item class, e.g. "Bows".
     pub item_class: String,
     /// From `rarity` / `frameType`.
     pub rarity: Rarity,

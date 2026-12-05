@@ -67,7 +67,6 @@ impl Stat {
     }
 }
 
-/// Index of a stat in [`Data`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StatId(pub(crate) u32);
 

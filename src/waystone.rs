@@ -176,7 +176,6 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// The card as the overlay shows it, at `pos`. Returns its rect.
 pub fn overlay(ctx: &egui::Context, pos: egui::Pos2, card: &Card) -> Rect {
     let shown = egui::Area::new(Id::unique("waystone_card")).fixed_pos(pos).constrain(true).fade_in(false).show(ctx, |ui| {
         let shadow = ui.painter().add(Shape::Noop);
@@ -228,7 +227,6 @@ pub fn overlay(ctx: &egui::Context, pos: egui::Pos2, card: &Card) -> Rect {
     shown.response.rect
 }
 
-/// One mod: a marker bar in the severity's colour, a wash behind flagged lines, the text.
 fn mod_line(ui: &mut egui::Ui, l: &Line) {
     let c = l.severity.color();
     let w = ui.available_width();
@@ -245,7 +243,6 @@ fn mod_line(ui: &mut egui::Ui, l: &Line) {
     p.galley(pos2(r.left() + 10.0, r.top() + 3.0), g, c);
 }
 
-/// Settings: a filter and the waystone mods, each with a Danger / Warn / Good / Neutral pick.
 pub fn settings(ui: &mut egui::Ui, rules: &mut Rules, query: &mut String) {
     let mods: Vec<&Mod> = list().mods.iter().filter(|m| m.kind == Kind::Mod).collect();
     ui.horizontal(|ui| {
@@ -299,7 +296,6 @@ fn rule_row(ui: &mut egui::Ui, m: &Mod, rules: &mut Rules) {
     ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(1.0, LINE));
 }
 
-/// One segment of the severity pick: lit in its colour when chosen.
 fn pick(ui: &mut egui::Ui, s: Severity, on: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(58.0, 22.0), Sense::click());
     let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);

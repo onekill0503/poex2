@@ -200,7 +200,6 @@ impl PanelState {
     }
 }
 
-/// Removes `(26-39)` style roll ranges from a stat line.
 fn strip_ranges(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -345,7 +344,6 @@ fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
 
-/// A line that fades out at both ends, like the rule under an in-game tooltip header.
 pub(crate) fn glow_rule(ui: &egui::Ui, left: f32, right: f32, y: f32, color: Color32) {
     let mut m = egui::Mesh::default();
     let mid = (left + right) / 2.0;
@@ -1078,7 +1076,6 @@ fn card_body(ui: &mut egui::Ui, l: &Listing, it: &ListedItem, wanted: &[(ModKind
     }
     ui.add_space(9.0);
 
-    // Listing footer, in the panel's own style.
     let r = ui.available_rect_before_wrap();
     ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, LINE_HI));
     egui::Frame::new().fill(SURFACE).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {

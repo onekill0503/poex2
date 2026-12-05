@@ -11,7 +11,6 @@ use poex2_parser::{Data, Ns};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// Ink: the canvas.
 pub const BG: Color32 = Color32::from_rgb(0x0F, 0x0C, 0x0A);
 /// Panels (plates) sit on the canvas.
 pub const SURFACE: Color32 = Color32::from_rgb(0x17, 0x12, 0x0E);
@@ -25,7 +24,6 @@ pub const LINE: Color32 = Color32::from_rgb(0x26, 0x1E, 0x17);
 pub const LINE_HI: Color32 = Color32::from_rgb(0x3A, 0x2E, 0x22);
 /// Bronze edge of a plate (bronze worn into the ink).
 pub const FRAME: Color32 = Color32::from_rgb(0x4A, 0x38, 0x1F);
-/// Aged Gold: the one accent.
 pub const ACCENT: Color32 = Color32::from_rgb(0xD4, 0xAE, 0x62);
 /// Light gold for text set on gold-edged controls.
 pub const GOLD_LIGHT: Color32 = Color32::from_rgb(0xF0, 0xD9, 0xA2);
@@ -84,7 +82,6 @@ fn make_grain(ctx: &egui::Context) -> egui::TextureHandle {
     ctx.load_texture("grain", egui::ColorImage::from_rgba_unmultiplied([GRAIN_PX, GRAIN_PX], &px), egui::TextureOptions::NEAREST_REPEAT)
 }
 
-/// Cinzel, regular (large titles).
 pub(crate) fn cinzel(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(DISPLAY.into()))
 }
@@ -94,7 +91,6 @@ pub(crate) fn cinzel_b(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(DISPLAY_BOLD.into()))
 }
 
-/// Display text: Cinzel bold, tracked a little.
 pub(crate) fn disp(s: impl Into<String>, size: f32, c: Color32) -> RichText {
     RichText::new(s).font(cinzel_b(size)).color(c).extra_letter_spacing(size * 0.05)
 }
@@ -114,7 +110,6 @@ fn hfade(p: &egui::Painter, x0: f32, x1: f32, y: f32, c0: Color32, c1: Color32) 
     p.add(gradient(Rect::from_min_max(pos2(x0, y - 0.5), pos2(x1, y + 0.5)), [c0, c1, c1, c0]));
 }
 
-/// A small filled lozenge.
 pub(crate) fn diamond(p: &egui::Painter, c: egui::Pos2, r: f32, fill: Color32) {
     p.add(Shape::convex_polygon(vec![c + vec2(0.0, -r), c + vec2(r, 0.0), c + vec2(0.0, r), c + vec2(-r, 0.0)], fill, Stroke::NONE));
 }
@@ -147,12 +142,10 @@ pub(crate) fn plate_shapes(r: Rect, top: Color32, bottom: Color32) -> Vec<Shape>
     out
 }
 
-/// Paints a plate behind `rect`.
 pub(crate) fn plate(p: &egui::Painter, r: Rect) {
     p.extend(plate_shapes(r, RAISED, SURFACE));
 }
 
-/// Content on a plate with the given inner margin.
 pub(crate) fn plated<R>(ui: &mut egui::Ui, margin: impl Into<Margin>, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     plated_in(ui, margin, (RAISED, SURFACE), add)
 }
@@ -195,12 +188,10 @@ pub(crate) fn subheading(ui: &mut egui::Ui, text: &str, indent: f32) {
     hfade(p, end + 10.0, r.right() - 4.0, r.center().y, LINE_HI, Color32::TRANSPARENT);
 }
 
-/// Small engraved caption: Cinzel bold caps, tracked.
 pub(crate) fn caps(s: &str, size: f32) -> RichText {
     RichText::new(s.to_uppercase()).font(cinzel_b(size)).color(ENGRAVE).extra_letter_spacing(size * 0.12)
 }
 
-/// The same caption as a galley, for painting.
 pub(crate) fn caps_galley(p: &egui::Painter, s: &str, size: f32, color: Color32) -> Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::default();
     job.append(&s.to_uppercase(), 0.0, egui::TextFormat { font_id: cinzel_b(size), color, extra_letter_spacing: size * 0.12, ..Default::default() });
@@ -482,7 +473,6 @@ pub(crate) fn amount(ui: &mut egui::Ui, value: RichText, cur: &str, px: f32) -> 
     resp.on_hover_text(full)
 }
 
-/// Fonts, dark theme and type scale; call once at startup.
 pub fn apply_theme(ctx: &egui::Context) {
     GRAIN.get_or_init(|| make_grain(ctx));
     init_items(ctx);
@@ -573,7 +563,6 @@ pub(crate) fn num(v: f64) -> String {
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
 }
 
-/// One tinted line for search status and errors.
 pub(crate) fn status(ui: &mut egui::Ui, color: Color32, text: &str) {
     egui::Frame::new().fill(color.gamma_multiply(0.08)).stroke(Stroke::new(1.0, color.gamma_multiply(0.25))).corner_radius(2).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -585,7 +574,6 @@ pub(crate) fn status(ui: &mut egui::Ui, color: Color32, text: &str) {
     });
 }
 
-/// Polyline of `vals` scaled into `r`.
 pub(crate) fn spark(p: &egui::Painter, r: Rect, vals: &[f64], color: Color32) {
     if vals.len() < 2 {
         return;

@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 const COPIED_FOR: Duration = Duration::from_millis(1500);
 
-/// What the user picked in one category.
 #[derive(Default)]
 struct Picks {
     choice: BTreeMap<String, Choice>,
@@ -53,7 +52,6 @@ fn normalized(mut s: Vec<Selection>, mut t: Vec<Threshold>, m: Mode) -> (Vec<Sel
     (s, t, m)
 }
 
-/// At most `n` characters, with an ellipsis when cut.
 fn short(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.into() } else { format!("{}\u{2026}", s.chars().take(n - 1).collect::<String>()) }
 }

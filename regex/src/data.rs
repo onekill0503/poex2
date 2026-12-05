@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path};
 
-/// Item category a search string is generated for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Category {
@@ -62,7 +61,6 @@ pub struct Mod {
     pub decimal: bool,
 }
 
-/// The mod list of one category.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModList {
     pub category: Category,

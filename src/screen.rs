@@ -27,7 +27,6 @@ pub struct Hit {
     pub cur: &'static str,
 }
 
-/// What the overlay shows for one screen check.
 pub struct View {
     pub hits: Vec<Hit>,
     pub status: (Color32, String),
@@ -154,7 +153,6 @@ pub fn closest<'a, T>(want: &str, names: &'a [(String, T)]) -> Option<&'a T> {
     best.filter(|_| !tied).map(|(_, _, t)| t)
 }
 
-/// Prices every OCR line that names an item in the snapshot.
 pub fn price_lines(lines: &[OcrLine], snap: &PriceSnapshot) -> Vec<Hit> {
     let names: Vec<(String, &PriceEntry)> = snap.entries.iter().map(|e| (normalise(&e.name), e)).collect();
     lines
@@ -227,7 +225,6 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
     pill.response.rect
 }
 
-/// The status banner at the top of the screen: a plate with a gold title.
 pub(crate) fn banner(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     let shadow = ui.painter().add(egui::Shape::Noop);
     let r = theme::plated(ui, Margin::symmetric(14, 7), |ui| {
@@ -242,7 +239,6 @@ pub(crate) fn banner(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui:
     ui.painter().set(shadow, egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: egui::Color32::from_black_alpha(150) }.as_shape(r.response.rect, 2));
 }
 
-/// Lozenge separator between banner items.
 pub(crate) fn sep(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(6.0, 12.0), Sense::hover());
     theme::diamond(ui.painter(), r.center(), 2.0, theme::FAINT);

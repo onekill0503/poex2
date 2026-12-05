@@ -15,7 +15,6 @@ struct Rule {
     hits: Vec<Instant>,
 }
 
-/// The limits of one endpoint (search or fetch).
 #[derive(Debug)]
 pub struct Policy {
     rules: Vec<Rule>,

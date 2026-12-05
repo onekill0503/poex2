@@ -12,7 +12,6 @@ use std::time::Duration;
 const ROW_H: f32 = 34.0;
 const HEAD_H: f32 = 34.0;
 const FOOT_H: f32 = 34.0;
-/// Inner padding of the table plate.
 const PAD: f32 = 10.0;
 /// Detail pane width: this, down to `DETAIL_MIN` in narrow windows.
 const DETAIL_W: f32 = 340.0;
@@ -128,7 +127,6 @@ fn compact(v: f64) -> String {
     }
 }
 
-/// Large values with thousands separators: 376,000.
 fn grouped(v: f64) -> String {
     if v < 1e4 {
         return num(v);
@@ -182,7 +180,6 @@ fn icon(p: &egui::Painter, center: egui::Pos2, px: f32, name: &str) {
     }
 }
 
-/// Engraved caption.
 fn caption(s: &str) -> egui::RichText {
     caps(s, theme::T_CAPTION - 0.5)
 }
@@ -585,7 +582,6 @@ impl Market {
     }
 }
 
-/// Count, divine rate and freshness under the table.
 fn footer(ui: &mut egui::Ui, r: Rect, snap: &PriceSnapshot, shown: usize, total: usize) {
     ui.painter().hline(r.x_range().expand(PAD - 2.0), r.top() + 0.5, Stroke::new(1.0, LINE_HI));
     let inner = Rect::from_min_max(pos2(r.left() + 4.0, r.top() + 1.0), pos2(r.right() - 4.0, r.bottom()));
@@ -740,7 +736,6 @@ fn chart(ui: &mut egui::Ui, e: &PriceEntry, now_value: f64, unit: &str) {
         let x = line_r.left() + line_r.width() * i as f32 / (n - 1).max(1) as f32;
         pos2(x, line_r.bottom() - line_r.height() * ((v - lo) / (hi - lo)) as f32)
     };
-    // Three value ticks: top, middle, bottom of the data.
     let small = FontId::proportional(10.5);
     for v in [hi - pad, (hi + lo) / 2.0, lo + pad] {
         let y = at(0, v).y;

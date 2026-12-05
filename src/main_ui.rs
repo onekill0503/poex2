@@ -66,7 +66,6 @@ struct Settings {
     waystone_query: String,
 }
 
-/// "ctrl+shift+r" as "Ctrl + Shift + R".
 pub fn pretty(hotkey: &str) -> String {
     hotkey
         .split('+')
@@ -572,7 +571,6 @@ fn resize_edges(ui: &egui::Ui) {
     }
 }
 
-/// Page title in Cinzel with its one-line purpose underneath.
 fn title(ui: &mut egui::Ui, name: &str, sub: &str) {
     ui.label(egui::RichText::new(name).font(cinzel(T_DISPLAY + 2.0)).color(TEXT).extra_letter_spacing(1.0));
     ui.add_space(2.0);
@@ -580,7 +578,6 @@ fn title(ui: &mut egui::Ui, name: &str, sub: &str) {
     ui.add_space(SP_L);
 }
 
-/// A settings group: a plate with a flanked heading.
 fn section(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(SP_M);
     plated(ui, Margin { left: 18, right: 18, top: 12, bottom: 14 }, |ui| {
@@ -592,13 +589,11 @@ fn section(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-/// Soft divider between rows of one group.
 fn rule(ui: &mut egui::Ui) {
     let r = ui.available_rect_before_wrap();
     ui.painter().hline(r.x_range(), r.top() + 0.5, Stroke::new(1.0, LINE));
 }
 
-/// Label and help on the left, the control right-aligned.
 fn form_row(ui: &mut egui::Ui, name: &str, help: &str, control: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.set_min_height(54.0);
@@ -622,7 +617,6 @@ enum Glyph {
     Gear,
 }
 
-/// Small line glyphs for the navigation, drawn at `c` in a 16 px box.
 fn glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
     let s = Stroke::new(1.3, color);
     match g {
@@ -701,7 +695,6 @@ fn hotkey_field(c: &mut Config, k: usize) -> &mut String {
     }
 }
 
-/// The pressed combination as a hotkey string, e.g. "ctrl+alt+d".
 fn captured(ui: &egui::Ui) -> Option<String> {
     ui.input(|i| {
         i.events.iter().find_map(|e| match e {

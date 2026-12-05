@@ -51,7 +51,6 @@ pub fn data_file(name: &str, embedded: &'static [u8]) -> std::borrow::Cow<'stati
     }
 }
 
-/// Parser data, from `data_file` for both files.
 pub fn load_data() -> Result<Data, String> {
     let items = data_file("items.ndjson", include_bytes!("../parser/data/items.ndjson"));
     let stats = data_file("stats.ndjson", include_bytes!("../parser/data/stats.ndjson"));
@@ -75,7 +74,6 @@ pub fn main_window(title: &str) -> egui::ViewportBuilder {
         .with_icon(theme::window_icon())
 }
 
-/// Shows, restores and focuses the main window, optionally on `page`.
 fn show_main(ctx: &egui::Context, main: &Mutex<main_ui::MainUi>, page: Option<main_ui::Page>) {
     if let Some(p) = page {
         lock(main).page = p;

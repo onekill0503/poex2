@@ -181,7 +181,6 @@ enum Download {
     Warming(u64),
 }
 
-/// The leagues the price service can serve, from `GET /v1/leagues`.
 pub fn fetch_leagues(base_url: &str, user_agent: &str) -> Result<Vec<LeagueInfo>, String> {
     let url = format!("{}/v1/leagues", base_url.trim_end_matches('/'));
     let mut resp = crate::agent(user_agent).get(&url).call().map_err(|e| format!("cannot reach the price service: {e}"))?;

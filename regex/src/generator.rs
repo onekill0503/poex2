@@ -26,7 +26,6 @@ pub struct Threshold {
     pub min: u32,
 }
 
-/// How wanted mods combine.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -293,7 +292,6 @@ fn render_numeric(frag: &str, m: &Mod, min: u32) -> String {
     format!("{head}{left}{n}{}{tail}", right.replace('#', ".*"))
 }
 
-/// Build the search string. See the crate docs for the rules.
 pub fn generate(
     list: &ModList,
     selections: &[Selection],
