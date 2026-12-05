@@ -1,5 +1,5 @@
-//! Waystone checker: rates each mod of a copied waystone by the user's rules, and the Settings
-//! list where those rules are picked.
+//! Waystone checker: rates each mod of a copied waystone by the user's rules, and the page
+//! where those rules are picked.
 use crate::theme::{
     self, ACCENT, AMBER, BLOOD, Btn, FAINT, GOLD_LIGHT, GREEN, LINE, MUTED, RED, TEXT, WELL, button, caps, disp,
     ornament_rule, plated, txt,
@@ -243,7 +243,7 @@ fn mod_line(ui: &mut egui::Ui, l: &Line) {
     p.galley(pos2(r.left() + 10.0, r.top() + 3.0), g, c);
 }
 
-pub fn settings(ui: &mut egui::Ui, rules: &mut Rules, query: &mut String) {
+pub fn rules_editor(ui: &mut egui::Ui, rules: &mut Rules, query: &mut String) {
     let mods: Vec<&Mod> = list().mods.iter().filter(|m| m.kind == Kind::Mod).collect();
     ui.horizontal(|ui| {
         theme::input(ui, query, Id::unique("waystone_filter"), "Filter mods", 240.0);
@@ -261,7 +261,7 @@ pub fn settings(ui: &mut egui::Ui, rules: &mut Rules, query: &mut String) {
     ui.add_space(theme::SP_S);
     let needle = query.trim().to_lowercase();
     egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
-        egui::ScrollArea::vertical().id_salt("waystone_rules").max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("waystone_rules").max_height((ui.available_height() - 8.0).max(200.0)).auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for m in mods.iter().filter(|m| needle.is_empty() || m.text.to_lowercase().contains(&needle)) {
                 rule_row(ui, m, rules);

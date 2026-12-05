@@ -24,6 +24,7 @@ const BUTTON_W: f32 = 46.0;
 pub enum Page {
     Currency,
     Regex,
+    Waystones,
     Settings,
 }
 
@@ -137,6 +138,7 @@ impl MainUi {
                     title(ui, "Regex", "Search strings for the stash and vendor windows. Copy, then paste into the game's search box.");
                     self.regex.show(ui);
                 }
+                Page::Waystones => self.waystones(ui),
                 Page::Settings => self.settings(ui),
             });
         if self.hint {
@@ -279,7 +281,7 @@ impl MainUi {
         let edge = ui.max_rect().right() + 10.0;
         ui.painter().vline(edge - 0.5, ui.max_rect().y_range().expand(16.0), Stroke::new(1.0, LINE));
         ui.spacing_mut().item_spacing.y = 2.0;
-        for (page, label, glyph) in [(Page::Currency, "Prices", Glyph::Coins), (Page::Regex, "Regex", Glyph::Rune), (Page::Settings, "Settings", Glyph::Gear)] {
+        for (page, label, glyph) in [(Page::Currency, "Prices", Glyph::Coins), (Page::Regex, "Regex", Glyph::Rune), (Page::Waystones, "Waystones", Glyph::Waystone), (Page::Settings, "Settings", Glyph::Gear)] {
             if nav(ui, label, glyph, self.page == page) {
                 self.page = page;
             }
@@ -375,14 +377,26 @@ impl MainUi {
                 hotkeys_section(ui, s);
                 service_section(ui, s);
             }
-            section(ui, "Waystone checker", |ui| {
-                ui.add(egui::Label::new(txt("How the waystone check rates each mod. Mods not listed here show as neutral.", 11.5, FAINT)).wrap());
-                ui.add_space(SP_S);
-                crate::waystone::settings(ui, &mut s.draft.waystone_rules, &mut s.waystone_query);
-            });
             about_section(ui);
             ui.add_space(theme::SP_XL);
         });
+    }
+
+    /// Rule changes apply and save at once; there is nothing else on the page to hold back.
+    fn waystones(&mut self, ui: &mut egui::Ui) {
+        let hotkey = pretty(&self.config.waystone_hotkey);
+        title(ui, "Waystones", &format!("Press {hotkey} on a waystone in game to see its mods rated. Pick how each mod is rated below."));
+        if let Some((msg, _)) = self.settings.note.as_ref().filter(|(_, err)| *err) {
+            ui.add_space(SP_S);
+            theme::status(ui, theme::RED, msg);
+        }
+        ui.add_space(SP_M);
+        let before = self.config.waystone_rules.clone();
+        crate::waystone::rules_editor(ui, &mut self.config.waystone_rules, &mut self.settings.waystone_query);
+        if self.config.waystone_rules != before {
+            self.settings.draft.waystone_rules = self.config.waystone_rules.clone();
+            self.settings.note = config::save(&self.config).err().map(|e| (e, true));
+        }
     }
 
     /// Save / Revert and the unsaved state; always visible at the foot of the page.
@@ -616,6 +630,7 @@ fn form_row(ui: &mut egui::Ui, name: &str, help: &str, control: impl FnOnce(&mut
 enum Glyph {
     Coins,
     Rune,
+    Waystone,
     Gear,
 }
 
@@ -637,6 +652,12 @@ fn glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
             p.line_segment([c + vec2(-0.8, -3.6), c + vec2(-0.8, 3.6)], s);
             p.line_segment([c + vec2(-0.8, -0.6), c + vec2(2.0, -3.0)], s);
             p.line_segment([c + vec2(-0.8, 0.6), c + vec2(2.0, 3.0)], s);
+        }
+        Glyph::Waystone => {
+            let (w, h) = (5.0, 7.5);
+            let pts = vec![c + vec2(0.0, -h), c + vec2(w, -h * 0.45), c + vec2(w, h * 0.45), c + vec2(0.0, h), c + vec2(-w, h * 0.45), c + vec2(-w, -h * 0.45), c + vec2(0.0, -h)];
+            p.add(egui::Shape::line(pts, s));
+            theme::diamond(p, c, 2.0, color);
         }
         Glyph::Gear => {
             p.circle_stroke(c, 4.2, s);

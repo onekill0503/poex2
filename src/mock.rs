@@ -574,6 +574,7 @@ impl MockApp {
         main.page = match view.as_str() {
             "regex" => Page::Regex,
             "settings" => Page::Settings,
+            "waystones" => Page::Waystones,
             _ => Page::Currency,
         };
         main.market.selected = env_usize("POEX2_ROW");
