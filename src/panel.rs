@@ -5,7 +5,7 @@ use eframe::egui::{
     Stroke, TextStyle, TextWrapMode, UiBuilder, WidgetText, collapsing_header::CollapsingState, pos2, vec2,
 };
 use poex2_net::{Query, StatQuery};
-use poex2_parser::{Data, ModKind, Ns, ParsedItem, Rarity, StatId};
+use poex2_parser::{Data, ModKind, Ns, ParsedItem, Properties, Rarity, StatId};
 use poex2_types::{Kind, PriceEntry, PriceSnapshot};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -999,6 +999,84 @@ fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search
     ui.add_space(6.0);
 }
 
+/// Polyline of `vals` scaled into `r`.
+pub(crate) fn spark(p: &egui::Painter, r: Rect, vals: &[f64], color: Color32) {
+    if vals.len() < 2 {
+        return;
+    }
+    let (lo, hi) = vals.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    let span = (hi - lo).max(hi.abs() * 0.01).max(1e-9);
+    let pts: Vec<_> = vals
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let x = r.left() + r.width() * i as f32 / (vals.len() - 1) as f32;
+            let y = r.bottom() - r.height() * ((v - lo) / span) as f32;
+            pos2(x, y)
+        })
+        .collect();
+    p.add(Shape::line(pts, Stroke::new(1.25, color)));
+}
+
+/// (physical, elemental, total) damage per second from average hits and attack speed.
+fn dps(p: &Properties) -> Option<(f64, f64, f64)> {
+    let aps = p.attack_speed?;
+    let avg = |d: Option<(f64, f64)>| d.map_or(0.0, |(lo, hi)| (lo + hi) / 2.0 * aps);
+    let (phys, ele, chaos) = (avg(p.physical_damage), avg(p.elemental_damage), avg(p.chaos_damage));
+    (phys + ele + chaos > 0.0).then_some((phys, ele, phys + ele + chaos))
+}
+
+/// Weapon DPS or armour totals, and links to the item's wiki pages.
+fn info(ui: &mut egui::Ui, it: &ParsedItem) {
+    let p = &it.properties;
+    let mut stats: Vec<(&str, String)> = Vec::new();
+    if let Some((phys, ele, total)) = dps(p) {
+        for (k, v) in [("pDPS", phys), ("eDPS", ele)] {
+            if v > 0.0 {
+                stats.push((k, format!("{v:.0}")));
+            }
+        }
+        stats.push(("DPS", format!("{total:.0}")));
+        stats.push(("APS", format!("{:.2}", p.attack_speed.unwrap_or(0.0))));
+        if let Some(c) = p.crit_chance {
+            stats.push(("Crit", format!("{c:.1}%")));
+        }
+    }
+    for (k, v) in [("Armour", p.armour), ("Evasion", p.evasion), ("ES", p.energy_shield)] {
+        if let Some(v) = v {
+            stats.push((k, v.to_string()));
+        }
+    }
+    let name = match it.rarity {
+        Rarity::Unique | Rarity::Currency | Rarity::Gem => Some(it.name.as_str()),
+        _ => it.base.as_ref().map(|b| &*b.name).or(it.base_line.as_deref()).or(Some(it.name.as_str())),
+    }
+    .map(|n| n.replace(' ', "_"));
+    if stats.is_empty() && name.is_none() {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for (k, v) in stats {
+            ui.label(txt(k, 11.0, FAINT));
+            ui.add_space(-6.0);
+            ui.label(bold(v, 12.5, if k == "DPS" { ACCENT } else { TEXT }));
+        }
+        if let Some(n) = name {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                if button(ui, "Wiki", Btn::Ghost, true, 0.0).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://www.poe2wiki.net/wiki/{n}")));
+                }
+                if button(ui, "poe2db", Btn::Ghost, true, 0.0).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://poe2db.tw/us/{n}")));
+                }
+            });
+        }
+    });
+    ui.add_space(4.0);
+}
+
 /// "Crystal Focus · iLvl 81 · Corrupted", with flags in their own colors.
 fn subline(ui: &mut egui::Ui, it: &ParsedItem) {
     let mut parts: Vec<(String, Color32)> = Vec::new();
@@ -1065,21 +1143,13 @@ fn price_block(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>,
 fn market(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let days: Vec<f64> = e.sparkline.iter().map(|v| v.unwrap_or(0.0)).collect();
-        if !days.is_empty() {
-            // The sparkline is cumulative (change against 7 days ago): the week's change is its last point.
-            let total = e.sparkline.iter().rev().find_map(|v| *v).unwrap_or(0.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(days.len() as f32 * 5.0 - 2.0, 18.0), Sense::hover());
-            let max = days.iter().fold(0.1_f64, |m, v| m.max(v.abs()));
-            let mid = rect.center().y;
-            ui.painter().hline(rect.x_range(), mid, Stroke::new(1.0, LINE));
-            for (i, v) in days.iter().enumerate() {
-                let h = ((v.abs() / max) as f32 * 8.0).max(1.0);
-                let x = rect.left() + i as f32 * 5.0;
-                let (top, bot) = if *v >= 0.0 { (mid - h, mid) } else { (mid, mid + h) };
-                ui.painter().rect_filled(Rect::from_min_max(pos2(x, top), pos2(x + 3.0, bot)), 1, if *v >= 0.0 { GREEN } else { RED });
-            }
-            ui.label(bold(format!("{total:+.1}%"), 11.5, if total >= 0.0 { GREEN } else { RED }));
+        if let Some(total) = e.sparkline.iter().rev().find_map(|v| *v) {
+            // Cumulative change against 7 days ago: the week's change is the last point.
+            let col = if total >= 1.0 { GREEN } else if total <= -1.0 { RED } else { MUTED };
+            let vals: Vec<f64> = std::iter::once(0.0).chain(crate::market::cumulative(e)).collect();
+            let (rect, _) = ui.allocate_exact_size(vec2(44.0, 16.0), Sense::hover());
+            spark(ui.painter(), rect.shrink2(vec2(0.0, 1.0)), &vals, col.gamma_multiply(0.9));
+            ui.label(bold(format!("{total:+.1}%"), 11.5, col));
             ui.label(txt("7d", 11.0, FAINT));
         }
         let depth = match (e.listings, e.volume) {
@@ -1713,7 +1783,10 @@ pub fn show(
     let rarity = st.item.as_ref().ok().map(|it| it.rarity);
     match &st.item {
         Err(e) => status(ui, RED, &format!("Cannot read item: {e}")),
-        Ok(it) => hero(ui, it, snap, &st.search),
+        Ok(it) => {
+            hero(ui, it, snap, &st.search);
+            info(ui, it);
+        }
     }
     if let Some(n) = other_league(snap, league) {
         status(ui, AMBER, &n);
@@ -1790,6 +1863,14 @@ pub fn overlay(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dps_sums_hits_times_speed() {
+        let p = poex2_parser::Properties { physical_damage: Some((36.0, 61.0)), elemental_damage: Some((10.0, 30.0)), attack_speed: Some(1.2), ..Default::default() };
+        let (ph, el, tot) = super::dps(&p).unwrap();
+        assert!((ph - 58.2).abs() < 1e-9 && (el - 24.0).abs() < 1e-9 && (tot - 82.2).abs() < 1e-9);
+        assert!(super::dps(&poex2_parser::Properties::default()).is_none());
+    }
+
     use super::freshness_at;
     #[test]
     fn freshness_rules() {

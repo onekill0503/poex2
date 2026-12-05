@@ -2,7 +2,7 @@
 //! Uniques, with category chips, and a detail pane with a 7-day chart for the selected row.
 use crate::panel::{
     self, ACCENT, AMBER, BG, Btn, FAINT, GREEN, LINE, LINE_HI, MUTED, RAISED, RED, SP_L, SP_M, TEXT, ago, amount,
-    bold, caps, caps_galley, cinzel_b, currency, icon_tex, num, row_hover, semi, txt,
+    bold, caps, caps_galley, cinzel_b, currency, icon_tex, num, row_hover, semi, spark, txt,
 };
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Shape, Stroke, pos2, vec2};
 use poex2_types::{Kind, PriceEntry, PriceSnapshot};
@@ -82,7 +82,7 @@ pub fn category_label(c: &str) -> String {
 // poe.ninja's sparkline is cumulative: each day's percent change against 7 days ago, so
 // [-0.3, -0.95, ..., 8.26] for a currency up 8.26% this week. Gaps (null) keep the day before.
 
-fn cumulative(e: &PriceEntry) -> Vec<f64> {
+pub(crate) fn cumulative(e: &PriceEntry) -> Vec<f64> {
     let mut last = 0.0;
     e.sparkline
         .iter()
@@ -173,24 +173,6 @@ fn icon(p: &egui::Painter, center: egui::Pos2, px: f32, name: &str) {
         }
         None => {}
     }
-}
-
-fn spark(p: &egui::Painter, r: Rect, vals: &[f64], color: Color32) {
-    if vals.len() < 2 {
-        return;
-    }
-    let (lo, hi) = vals.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
-    let span = (hi - lo).max(hi.abs() * 0.01).max(1e-9);
-    let pts: Vec<_> = vals
-        .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            let x = r.left() + r.width() * i as f32 / (vals.len() - 1) as f32;
-            let y = r.bottom() - r.height() * ((v - lo) / span) as f32;
-            pos2(x, y)
-        })
-        .collect();
-    p.add(Shape::line(pts, Stroke::new(1.25, color)));
 }
 
 /// Engraved caption.
