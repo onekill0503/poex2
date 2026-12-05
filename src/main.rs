@@ -9,6 +9,7 @@ mod panel;
 mod regex_ui;
 mod reveal;
 mod screen;
+mod theme;
 #[cfg(windows)]
 mod tray;
 mod waystone;
@@ -71,7 +72,7 @@ pub fn main_window(title: &str) -> egui::ViewportBuilder {
         .with_decorations(false)
         .with_resizable(true)
         .with_transparent(false)
-        .with_icon(panel::window_icon().unwrap_or_default())
+        .with_icon(theme::window_icon())
 }
 
 /// Shows, restores and focuses the main window, optionally on `page`.
@@ -272,15 +273,15 @@ impl eframe::App for App {
             m.snapshot = prices.snapshot();
             let other = panel::other_league(m.snapshot.as_deref(), &m.config.league);
             // Parser trouble (red) outranks the price service's state.
-            if m.status.0 != panel::RED {
+            if m.status.0 != theme::RED {
                 let st = prices.status();
                 m.status = match (st.error, st.warming) {
                     (e, _) if other.is_some() => {
                         let detail = e.map_or("The new league's prices are on their way.".into(), |e| format!("{e}. Keeping the previous league's prices."));
-                        (panel::AMBER, other.clone().unwrap_or_default(), detail)
+                        (theme::AMBER, other.clone().unwrap_or_default(), detail)
                     }
-                    (Some(e), _) => (panel::AMBER, "Price service offline".into(), format!("{e}. Showing the last saved prices.")),
-                    (None, Some(l)) => (panel::AMBER, format!("Preparing prices for {l}\u{2026}"), "The price service is fetching this league; prices appear shortly.".into()),
+                    (Some(e), _) => (theme::AMBER, "Price service offline".into(), format!("{e}. Showing the last saved prices.")),
+                    (None, Some(l)) => (theme::AMBER, format!("Preparing prices for {l}\u{2026}"), "The price service is fetching this league; prices appear shortly.".into()),
                     (None, None) => ready(&m.config),
                 };
             }
@@ -351,7 +352,7 @@ impl eframe::App for App {
 }
 
 fn ready(cfg: &config::Config) -> (egui::Color32, String, String) {
-    (panel::GREEN, "Overlay ready".into(), format!("{} on an item in game", main_ui::pretty(&cfg.price_check_hotkey)))
+    (theme::GREEN, "Overlay ready".into(), format!("{} on an item in game", main_ui::pretty(&cfg.price_check_hotkey)))
 }
 
 const DEFAULT_KEYS: [&str; 5] = ["ctrl+d", "ctrl+alt+d", "ctrl+shift+r", "ctrl+shift+d", "ctrl+alt+w"];
@@ -392,11 +393,20 @@ fn main() -> eframe::Result {
             "poex2",
             options,
             Box::new(|cc| {
-                panel::apply_theme(&cc.egui_ctx);
+                theme::apply_theme(&cc.egui_ctx);
                 Ok(Box::new(mock::MockApp::new()))
             }),
         );
     }
+    // Parsed while the window and GL context come up; the reveal data is warmed for the first check.
+    let data = std::thread::spawn(|| {
+        let data = load_data();
+        if let Ok(d) = &data {
+            theme::init_tags(d);
+        }
+        std::thread::spawn(|| reveal::db().map(|_| ()));
+        data
+    });
     let mut cfg = config::load();
     if cfg.league.trim().is_empty() {
         // First run: take the current challenge league from the price service.
@@ -423,12 +433,12 @@ fn main() -> eframe::Result {
             .with_always_on_top()
             .with_taskbar(false)
             .with_mouse_passthrough(true)
-            .with_icon(panel::window_icon().unwrap_or_default()),
+            .with_icon(theme::window_icon()),
         ..Default::default()
     };
     eframe::run_native("poex2", options, Box::new(move |cc| {
         let ctx = cc.egui_ctx.clone();
-        panel::apply_theme(&ctx);
+        theme::apply_theme(&ctx);
         let (tx, rx) = channel();
         let (screen_tx, screen_rx) = channel();
         let hotkeys = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
@@ -469,10 +479,7 @@ fn main() -> eframe::Result {
         #[cfg(windows)]
         let tray = tray::install(&ctx).inspect_err(|e| eprintln!("poex2: no tray icon: {e}")).ok();
         win::install(ctx);
-        let data = load_data();
-        if let Ok(d) = &data {
-            panel::init_tags(d);
-        }
+        let data = data.join().unwrap_or_else(|_| Err("cannot load parser data".into()));
         let ua = poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &cfg.contact);
         let prices = start_prices(&cfg, &ua, &cc.egui_ctx);
         let service = (cfg.price_service_url.clone(), cfg.contact.clone());
@@ -484,7 +491,7 @@ fn main() -> eframe::Result {
         }
         main.status = match &data {
             Ok(_) => ready(&main.config),
-            Err(e) => (panel::RED, "Parser data missing".into(), e.clone()),
+            Err(e) => (theme::RED, "Parser data missing".into(), e.clone()),
         };
         Ok(Box::new(App {
             data,

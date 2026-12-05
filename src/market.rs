@@ -1,8 +1,9 @@
 //! Prices page: the price snapshot as a sortable table, split into Currency (exchange kinds) and
 //! Uniques, with category chips, and a detail pane with a 7-day chart for the selected row.
-use crate::panel::{
-    self, ACCENT, AMBER, BG, Btn, FAINT, GREEN, LINE, LINE_HI, MUTED, RAISED, RED, SP_L, SP_M, TEXT, ago, amount,
-    bold, caps, caps_galley, cinzel_b, currency, icon_tex, num, row_hover, semi, spark, txt,
+use crate::panel;
+use crate::theme::{
+    self, ACCENT, AMBER, BG, Btn, FAINT, GREEN, LINE, LINE_HI, MUTED, RAISED, RED, SP_L, SP_M, TEXT, ago, amount, bold,
+    caps, caps_galley, cinzel_b, currency, icon_tex, num, row_hover, semi, spark, txt,
 };
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Shape, Stroke, pos2, vec2};
 use poex2_types::{Kind, PriceEntry, PriceSnapshot};
@@ -50,11 +51,17 @@ pub struct Market {
     reveal: Option<usize>,
     /// Table scroll offset and visible height, from the last frame.
     scroll: (f32, f32),
+    /// The last `rows` result and what it was computed from: filtering and sorting thousands of
+    /// entries every frame would show while hovering.
+    rows_cache: Option<(RowsKey, Vec<usize>)>,
 }
+
+/// Snapshot (address, fetched_at, entries), lowercased query, tab, category, sort, descending.
+type RowsKey = (usize, u64, usize, String, Kind, Option<String>, Col, bool);
 
 impl Default for Market {
     fn default() -> Self {
-        Self { query: String::new(), tab: Kind::Currency, category: None, sort: Col::Value, desc: true, selected: None, reveal: None, scroll: (0.0, 0.0) }
+        Self { query: String::new(), tab: Kind::Currency, category: None, sort: Col::Value, desc: true, selected: None, reveal: None, scroll: (0.0, 0.0), rows_cache: None }
     }
 }
 
@@ -167,7 +174,7 @@ fn icon(p: &egui::Painter, center: egui::Pos2, px: f32, name: &str) {
             p.image(t.id(), Rect::from_center_size(center, vec2(px, px)), uv, Color32::WHITE);
         }
         None if px >= 28.0 => {
-            panel::socket(p, center, px / 2.0);
+            theme::socket(p, center, px / 2.0);
             let initial = name.chars().find(|c| c.is_alphanumeric()).unwrap_or('?').to_string();
             p.text(center, Align2::CENTER_CENTER, initial, semi(px * 0.42), MUTED);
         }
@@ -177,7 +184,7 @@ fn icon(p: &egui::Painter, center: egui::Pos2, px: f32, name: &str) {
 
 /// Engraved caption.
 fn caption(s: &str) -> egui::RichText {
-    caps(s, panel::T_CAPTION - 0.5)
+    caps(s, theme::T_CAPTION - 0.5)
 }
 
 impl Market {
@@ -195,16 +202,23 @@ impl Market {
     }
 
     /// Rows of the current filter, sorted, as entry indices.
-    fn rows(&self, snap: &PriceSnapshot) -> Vec<usize> {
+    fn rows(&mut self, snap: &PriceSnapshot) -> Vec<usize> {
         let q = self.query.trim().to_lowercase();
+        let id = (std::ptr::from_ref(snap) as usize, snap.fetched_at, snap.entries.len(), q, self.tab, self.category.clone(), self.sort, self.desc);
+        if let Some((k, rows)) = &self.rows_cache
+            && *k == id
+        {
+            return rows.clone();
+        }
+        let q = &id.3;
         let mut rows: Vec<usize> = (0..snap.entries.len())
             .filter(|&i| {
                 let e = &snap.entries[i];
                 e.kind == self.tab
                     && self.category.as_ref().is_none_or(|c| *c == e.category)
                     && (q.is_empty()
-                        || e.name.to_lowercase().contains(&q)
-                        || e.base_type.as_ref().is_some_and(|b| b.to_lowercase().contains(&q)))
+                        || e.name.to_lowercase().contains(q)
+                        || e.base_type.as_ref().is_some_and(|b| b.to_lowercase().contains(q)))
             })
             .collect();
         let key = |i: &usize| {
@@ -217,13 +231,14 @@ impl Market {
             }
         };
         if self.sort == Col::Name {
-            rows.sort_by_key(|i| snap.entries[*i].name.to_lowercase());
+            rows.sort_by_cached_key(|i| snap.entries[*i].name.to_lowercase());
         } else {
             rows.sort_by(|a, b| key(a).total_cmp(&key(b)));
         }
         if self.desc {
             rows.reverse();
         }
+        self.rows_cache = Some((id, rows.clone()));
         rows
     }
 
@@ -252,13 +267,13 @@ impl Market {
         let detail_w = (avail.width() * 0.4).clamp(DETAIL_MIN, DETAIL_W);
         let table = Rect::from_min_max(avail.min, pos2(avail.right() - detail_w - GAP, avail.bottom()));
         let detail = Rect::from_min_max(pos2(table.right() + GAP, avail.top()), avail.max);
-        panel::plate(ui.painter(), table);
-        panel::plate(ui.painter(), detail);
+        theme::plate(ui.painter(), table);
+        theme::plate(ui.painter(), detail);
         ui.scope_builder(egui::UiBuilder::new().max_rect(table.shrink2(vec2(PAD, 1.0))), |ui| self.table(ui, snap, &rows));
         if self.selected.is_none() {
             let c = detail.center();
-            panel::socket(ui.painter(), c - vec2(0.0, 26.0), 22.0);
-            panel::diamond(ui.painter(), c - vec2(0.0, 26.0), 4.0, panel::FRAME);
+            theme::socket(ui.painter(), c - vec2(0.0, 26.0), 22.0);
+            theme::diamond(ui.painter(), c - vec2(0.0, 26.0), 4.0, theme::FRAME);
             ui.painter().text(c + vec2(0.0, 14.0), Align2::CENTER_CENTER, "Nothing selected", FontId::proportional(12.5), FAINT);
         }
         if let Some(i) = self.selected {
@@ -292,7 +307,7 @@ impl Market {
             ui.set_min_height(36.0);
             ui.spacing_mut().item_spacing.x = 18.0;
             for (k, label) in [(Kind::Currency, "Currency"), (Kind::Unique, "Uniques")] {
-                if panel::tab(ui, label, Some(count(k)), self.tab == k, 18.0).clicked() && self.tab != k {
+                if theme::tab(ui, label, Some(count(k)), self.tab == k, 18.0).clicked() && self.tab != k {
                     self.tab = k;
                     self.category = None;
                     self.selected = None;
@@ -301,7 +316,7 @@ impl Market {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let hint = if self.tab == Kind::Unique { "Search uniques or base types" } else { "Search currency" };
-                let r = panel::input(ui, &mut self.query, Id::unique("market_search"), hint, 230.0);
+                let r = theme::input(ui, &mut self.query, Id::unique("market_search"), hint, 230.0);
                 if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                     self.query.clear();
                 }
@@ -343,18 +358,18 @@ impl Market {
         let mut pick = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            if panel::chip(ui, "All", Some(total), self.category.is_none()).clicked() {
+            if theme::chip(ui, "All", Some(total), self.category.is_none()).clicked() {
                 pick = Some(None);
             }
             for &i in &shown {
                 let (c, n) = cats[i];
-                if panel::chip(ui, &labels[i], Some(n), self.category.as_deref() == Some(c)).clicked() {
+                if theme::chip(ui, &labels[i], Some(n), self.category.as_deref() == Some(c)).clicked() {
                     pick = Some(Some(c.to_string()));
                 }
             }
             let rest: Vec<usize> = (0..cats.len()).filter(|i| !shown.contains(i)).collect();
             if !rest.is_empty() {
-                let r = panel::chip(ui, "More      ", None, false).on_hover_text(format!("{} more categories", rest.len()));
+                let r = theme::chip(ui, "More      ", None, false).on_hover_text(format!("{} more categories", rest.len()));
                 let c = pos2(r.rect.right() - 16.0, r.rect.center().y);
                 ui.painter().add(Shape::convex_polygon(vec![c + vec2(-3.5, -1.5), c + vec2(3.5, -1.5), c + vec2(0.0, 2.5)], MUTED, Stroke::NONE));
                 egui::Popup::menu(&r).width(200.0).show(|ui| {
@@ -419,7 +434,7 @@ impl Market {
                     ir.left()
                 }
                 None => {
-                    let g = caps_galley(ui.painter(), label, 10.0, if hot { panel::ENGRAVE } else { panel::ENGRAVE.gamma_multiply(0.7) });
+                    let g = caps_galley(ui.painter(), label, 10.0, if hot { theme::ENGRAVE } else { theme::ENGRAVE.gamma_multiply(0.7) });
                     let gx = if left { x } else { x - g.size().x };
                     let (gw, gh) = (g.size().x, g.size().y);
                     ui.painter().galley(pos2(gx, y - gh / 2.0), g, MUTED);
@@ -481,7 +496,7 @@ impl Market {
                     let on = selected == Some(i);
                     if on {
                         p.rect_filled(r, 0, RAISED);
-                        panel::wash(p, r, ACCENT.gamma_multiply(0.10));
+                        theme::wash(p, r, ACCENT.gamma_multiply(0.10));
                         p.rect_filled(Rect::from_min_max(pos2(r.left(), r.top() + 5.0), pos2(r.left() + 2.0, r.bottom() - 5.0)), 0, ACCENT);
                     } else if hov > 0.0 {
                         p.rect_filled(r, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 6.0) as u8));
@@ -491,8 +506,8 @@ impl Market {
                     icon(p, pos2(r.left() + 24.0, y), 22.0, &e.name);
                     let mut job = egui::text::LayoutJob::default();
                     let name_c = match (unique, on) {
-                        (true, _) => panel::UNIQUE,
-                        (false, true) => panel::GOLD_LIGHT,
+                        (true, _) => theme::UNIQUE,
+                        (false, true) => theme::GOLD_LIGHT,
                         _ => TEXT,
                     };
                     job.append(&e.name, 0.0, egui::TextFormat::simple(FontId::proportional(13.0), name_c));
@@ -550,7 +565,7 @@ impl Market {
                 (None, false) => format!("Nothing matches \u{201C}{q}\u{201D}"),
                 (_, true) => "Nothing here".to_string(),
             };
-            ui.label(panel::disp(title, 14.0, TEXT));
+            ui.label(theme::disp(title, 14.0, TEXT));
             ui.add_space(4.0);
             ui.label(txt("Names and base types are searched. Try fewer letters.", 12.0, MUTED));
             ui.add_space(12.0);
@@ -559,10 +574,10 @@ impl Market {
                 let all = within.is_some();
                 let w = [clear, all].iter().filter(|b| **b).count() as f32 * 132.0;
                 ui.add_space((ui.available_width() - w).max(0.0) / 2.0);
-                if clear && panel::button(ui, "Clear search", Btn::Secondary, true, 124.0).clicked() {
+                if clear && theme::button(ui, "Clear search", Btn::Secondary, true, 124.0).clicked() {
                     self.query.clear();
                 }
-                if all && panel::button(ui, "All categories", Btn::Secondary, true, 124.0).clicked() {
+                if all && theme::button(ui, "All categories", Btn::Secondary, true, 124.0).clicked() {
                     self.category = None;
                 }
             });
@@ -597,7 +612,7 @@ fn footer(ui: &mut egui::Ui, r: Rect, snap: &PriceSnapshot, shown: usize, total:
 fn empty(ui: &mut egui::Ui, title: &str, body: &str) {
     ui.add_space(ui.available_height() * 0.3);
     ui.vertical_centered(|ui| {
-        ui.label(panel::disp(title, 16.0, TEXT));
+        ui.label(theme::disp(title, 16.0, TEXT));
         ui.add_space(4.0);
         ui.label(txt(body, 12.5, MUTED));
     });
@@ -611,13 +626,13 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
         let (r, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
-        panel::socket(ui.painter(), r.center(), 26.0);
+        theme::socket(ui.painter(), r.center(), 26.0);
         icon(ui.painter(), r.center(), 38.0, &e.name);
         ui.vertical(|ui| {
             ui.set_width(w - 66.0);
             ui.add_space(4.0);
             ui.spacing_mut().item_spacing.y = 4.0;
-            let c = if e.kind == Kind::Unique { panel::UNIQUE } else { TEXT };
+            let c = if e.kind == Kind::Unique { theme::UNIQUE } else { TEXT };
             ui.add(egui::Label::new(egui::RichText::new(&e.name).font(cinzel_b(18.0)).color(c).extra_letter_spacing(0.4)).wrap());
             let kind = category_label(&e.category);
             let sub = match &e.base_type {
@@ -629,7 +644,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     });
     ui.add_space(SP_M);
     let r = ui.available_rect_before_wrap();
-    panel::ornament_rule(ui.painter(), r.x_range(), r.top() + 4.0, panel::BRONZE.gamma_multiply(0.8));
+    theme::ornament_rule(ui.painter(), r.x_range(), r.top() + 4.0, theme::BRONZE.gamma_multiply(0.8));
     ui.add_space(SP_L + 6.0);
 
     let ex = exalted(snap, e);
@@ -639,7 +654,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     let c = change(e);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        amount(ui, bold(grouped(hero), panel::T_HERO, ACCENT), unit, 26.0);
+        amount(ui, bold(grouped(hero), theme::T_HERO, ACCENT), unit, 26.0);
         if let Some(c) = c {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 egui::Frame::new().fill(change_color(c).gamma_multiply(0.10)).stroke(Stroke::new(1.0, change_color(c).gamma_multiply(0.3))).corner_radius(2).inner_margin(Margin::symmetric(7, 3)).show(ui, |ui| {
@@ -685,7 +700,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
         ("Updated", bold(format!("{} ago", ago(age)), 13.0, if stale { AMBER } else { TEXT })),
     ];
     let r = ui.available_rect_before_wrap();
-    panel::ornament_rule(ui.painter(), r.x_range(), r.top(), panel::BRONZE.gamma_multiply(0.55));
+    theme::ornament_rule(ui.painter(), r.x_range(), r.top(), theme::BRONZE.gamma_multiply(0.55));
     ui.add_space(SP_L);
     egui::Grid::new("detail_stats").num_columns(2).min_col_width((w - 16.0) / 2.0).spacing(vec2(16.0, 14.0)).show(ui, |ui| {
         for (k, (label, value)) in cells.into_iter().enumerate() {
@@ -704,7 +719,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     ui.label(txt(format!("Source: {source}"), 11.5, FAINT)).on_hover_text(&snap.source);
     if stale {
         ui.add_space(10.0);
-        crate::panel::status(ui, AMBER, "Prices may be out of date.");
+        crate::theme::status(ui, AMBER, "Prices may be out of date.");
     }
 }
 
@@ -746,8 +761,8 @@ fn chart(ui: &mut egui::Ui, e: &PriceEntry, now_value: f64, unit: &str) {
     p.add(Shape::mesh(mesh));
     p.add(Shape::line(pts.clone(), Stroke::new(1.75, ACCENT)));
     if let Some(last) = pts.last() {
-        panel::diamond(p, *last, 5.5, BG);
-        panel::diamond(p, *last, 3.8, ACCENT);
+        theme::diamond(p, *last, 5.5, BG);
+        theme::diamond(p, *last, 3.8, ACCENT);
     }
     // Daily change bars sit between the two points each day connects.
     let raw_days = daily(e);
@@ -773,7 +788,7 @@ fn chart(ui: &mut egui::Ui, e: &PriceEntry, now_value: f64, unit: &str) {
     if let Some(h) = resp.hover_pos() {
         let i = (((h.x - line_r.left()) / line_r.width()) * (n - 1) as f32).round().clamp(0.0, (n - 1) as f32) as usize;
         p.vline(pts[i].x, line_r.y_range(), Stroke::new(1.0, LINE_HI));
-        panel::diamond(p, pts[i], 3.5, panel::GOLD_LIGHT);
+        theme::diamond(p, pts[i], 3.5, theme::GOLD_LIGHT);
         let day = n - 1 - i;
         let when = if day == 0 { "now".to_string() } else { format!("{day}d ago") };
         let delta = i.checked_sub(1).and_then(|k| raw_days.get(k).copied().flatten()).map(|d| format!(" ({d:+.1}% that day)")).unwrap_or_default();
@@ -815,6 +830,20 @@ mod tests {
         assert_eq!(compact(384_000.0), "384k");
         assert_eq!(grouped(376_000.0), "376,000");
         assert_eq!(grouped(67.2), "67.2");
+    }
+
+    #[test]
+    fn rows_follow_query_and_sort() {
+        let snap = crate::mock::snapshot(false);
+        let mut m = Market::default();
+        let all = m.rows(&snap);
+        m.query = "Rune".into();
+        let runes = m.rows(&snap);
+        assert!(runes.len() < all.len() && runes.iter().all(|i| snap.entries[*i].name.to_lowercase().contains("rune")));
+        (m.sort, m.desc) = (Col::Name, false);
+        let named = m.rows(&snap);
+        assert_eq!(named.len(), runes.len());
+        assert!(named.windows(2).all(|w| snap.entries[w[0]].name.to_lowercase() <= snap.entries[w[1]].name.to_lowercase()));
     }
 
     #[test]

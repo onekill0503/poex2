@@ -116,7 +116,7 @@ struct State {
     /// Display currency the cached values were converted to.
     currency: String,
     /// Cookies the site set (Cloudflare's `__cf_bm` and the like), sent back as-is.
-    // ponytail: no expiry or path handling; fine for a handful of site-wide cookies.
+    // No expiry or path handling: the trade site sets a handful of site-wide cookies.
     cookies: BTreeMap<String, String>,
 }
 

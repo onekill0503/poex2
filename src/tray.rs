@@ -43,7 +43,7 @@ pub fn install(ctx: &egui::Context) -> Result<TrayIcon, String> {
         &item("quit", "Quit PoEx2"),
     ])
     .map_err(|e| e.to_string())?;
-    let (size, rgba) = crate::panel::decode_png(include_bytes!("../assets/logo/poex2-32.png")).ok_or("cannot decode tray icon")?;
+    let (size, rgba) = crate::theme::decode_png(include_bytes!("../assets/logo/poex2-32.png")).ok_or("cannot decode tray icon")?;
     let icon = tray_icon::Icon::from_rgba(rgba, size[0] as u32, size[1] as u32).map_err(|e| e.to_string())?;
     let c = ctx.clone();
     TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {

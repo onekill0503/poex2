@@ -40,7 +40,7 @@ pub fn on_hotkey(advanced: bool, waystone: bool, tx: Sender<Copied>, ctx: eframe
 fn run(advanced: bool) -> Option<String> {
     let mut cb = arboard::Clipboard::new().ok()?;
     // Previous text; item text left over from an earlier copy counts as empty (as EE2 does).
-    // ponytail: non-text clipboard content (images, files) is not preserved.
+    // Non-text clipboard content (images, files) is not preserved.
     let before = cb.get_text().ok().filter(|t| !is_item(t));
     let _ = cb.clear();
 

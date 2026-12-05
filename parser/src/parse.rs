@@ -348,8 +348,6 @@ fn requirements(value: &str) -> Option<Requirements> {
     any.then_some(req)
 }
 
-// Modifiers
-
 const SUFFIXES: &[(&str, ModKind)] = &[
     (" (scourge)", ModKind::Scourge),
     (" (enchant)", ModKind::Enchant),

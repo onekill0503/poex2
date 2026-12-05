@@ -1,6 +1,9 @@
 //! Waystone checker: rates each mod of a copied waystone by the user's rules, and the Settings
 //! list where those rules are picked.
-use crate::panel::{self, ACCENT, AMBER, BLOOD, Btn, FAINT, GOLD_LIGHT, GREEN, LINE, MUTED, RED, TEXT, WELL, button, caps, disp, ornament_rule, plated, txt};
+use crate::theme::{
+    self, ACCENT, AMBER, BLOOD, Btn, FAINT, GOLD_LIGHT, GREEN, LINE, MUTED, RED, TEXT, WELL, button, caps, disp,
+    ornament_rule, plated, txt,
+};
 use eframe::egui::{self, Color32, Id, Margin, Rect, Sense, Shape, Stroke, pos2, vec2};
 use poex2_regex::{Category, Kind, Mod, ModList};
 use serde::{Deserialize, Serialize};
@@ -181,7 +184,7 @@ pub fn overlay(ctx: &egui::Context, pos: egui::Pos2, card: &Card) -> Rect {
             ui.set_width(340.0);
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(caps("Waystone check", 9.5));
-            ui.add(egui::Label::new(disp(&card.name, panel::T_TITLE, GOLD_LIGHT)).truncate());
+            ui.add(egui::Label::new(disp(&card.name, theme::T_TITLE, GOLD_LIGHT)).truncate());
             let mut sub = vec![card.tier.map_or("Waystone".into(), |t| format!("Tier {t}"))];
             sub.extend(card.area_level.map(|a| format!("Area level {a}")));
             if card.corrupted {
@@ -196,20 +199,20 @@ pub fn overlay(ctx: &egui::Context, pos: egui::Pos2, card: &Card) -> Rect {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (d, w, g) = (card.count(Severity::Danger), card.count(Severity::Warn), card.count(Severity::Good));
                 if d > 0 {
-                    panel::tag(ui, &plural(d, "dangerous mod", "dangerous mods"), RED, 1.0, false);
+                    theme::tag(ui, &plural(d, "dangerous mod", "dangerous mods"), RED, 1.0, false);
                 }
                 if w > 0 {
-                    panel::tag(ui, &plural(w, "warning", "warnings"), AMBER, 1.0, false);
+                    theme::tag(ui, &plural(w, "warning", "warnings"), AMBER, 1.0, false);
                 }
                 if g > 0 {
-                    panel::tag(ui, &plural(g, "good mod", "good mods"), GREEN, 1.0, false);
+                    theme::tag(ui, &plural(g, "good mod", "good mods"), GREEN, 1.0, false);
                 }
                 if d + w == 0 && !card.unidentified {
-                    panel::tag(ui, "Nothing flagged", ACCENT, 1.0, false);
+                    theme::tag(ui, "Nothing flagged", ACCENT, 1.0, false);
                 }
             });
             let y = ui.cursor().top() + 6.0;
-            ornament_rule(ui.painter(), ui.max_rect().x_range(), y, panel::BRONZE.gamma_multiply(0.7));
+            ornament_rule(ui.painter(), ui.max_rect().x_range(), y, theme::BRONZE.gamma_multiply(0.7));
             ui.add_space(12.0);
             if card.unidentified {
                 ui.label(txt("Unidentified: its mods are hidden until identified.", 12.0, MUTED));
@@ -233,8 +236,8 @@ fn mod_line(ui: &mut egui::Ui, l: &Line) {
     let (r, _) = ui.allocate_exact_size(vec2(w, g.size().y + 6.0), Sense::hover());
     let p = ui.painter();
     match l.severity {
-        Severity::Danger => panel::wash(p, r, BLOOD.gamma_multiply(0.28)),
-        Severity::Warn => panel::wash(p, r, AMBER.gamma_multiply(0.12)),
+        Severity::Danger => theme::wash(p, r, BLOOD.gamma_multiply(0.28)),
+        Severity::Warn => theme::wash(p, r, AMBER.gamma_multiply(0.12)),
         _ => {}
     }
     let bar = Rect::from_min_max(pos2(r.left(), r.top() + 2.0), pos2(r.left() + 2.0, r.bottom() - 2.0));
@@ -246,8 +249,8 @@ fn mod_line(ui: &mut egui::Ui, l: &Line) {
 pub fn settings(ui: &mut egui::Ui, rules: &mut Rules, query: &mut String) {
     let mods: Vec<&Mod> = list().mods.iter().filter(|m| m.kind == Kind::Mod).collect();
     ui.horizontal(|ui| {
-        panel::input(ui, query, Id::unique("waystone_filter"), "Filter mods", 240.0);
-        ui.add_space(panel::SP_S);
+        theme::input(ui, query, Id::unique("waystone_filter"), "Filter mods", 240.0);
+        ui.add_space(theme::SP_S);
         for s in [Severity::Danger, Severity::Warn, Severity::Good] {
             let n = mods.iter().filter(|m| severity(m, rules) == s).count();
             ui.label(txt(format!("{n} {}", s.label().to_lowercase()), 11.5, s.color()));
@@ -258,7 +261,7 @@ pub fn settings(ui: &mut egui::Ui, rules: &mut Rules, query: &mut String) {
             }
         });
     });
-    ui.add_space(panel::SP_S);
+    ui.add_space(theme::SP_S);
     let needle = query.trim().to_lowercase();
     egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
         egui::ScrollArea::vertical().id_salt("waystone_rules").max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
@@ -285,7 +288,7 @@ fn rule_row(ui: &mut egui::Ui, m: &Mod, rules: &mut Rules) {
                     }
                 }
             }
-            ui.add_space(panel::SP_M);
+            ui.add_space(theme::SP_M);
             let c = if cur == Severity::Neutral { MUTED } else { TEXT };
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add(egui::Label::new(txt(&m.text, 12.5, c)).truncate());
@@ -309,7 +312,7 @@ fn pick(ui: &mut egui::Ui, s: Severity, on: bool) -> egui::Response {
         p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 8.0) as u8));
     }
     let t = if on { c } else { FAINT.lerp_to_gamma(c, 0.6 * hov) };
-    p.text(r.center(), egui::Align2::CENTER_CENTER, s.label().to_uppercase(), panel::semi(9.5), t);
+    p.text(r.center(), egui::Align2::CENTER_CENTER, s.label().to_uppercase(), theme::semi(9.5), t);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

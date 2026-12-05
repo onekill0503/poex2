@@ -2,11 +2,12 @@
 //! pages, and resize edges (the window has no OS decorations).
 use crate::config::{self, Config};
 use crate::market::Market;
-use crate::panel::{
-    self, ABOUT, ACCENT, AMBER, BG, BLOOD, BRONZE, Btn, FAINT, FRAME, LINE, LINE_HI, LOGO_GOLD, LOGO_HERO, MUTED, RED, SP_L, SP_M,
-    SP_S, SURFACE, T_DISPLAY, TEXT, button, cinzel, cinzel_b, disp, heading, logo_tex, plated, row_hover, txt,
-};
+use crate::panel::{self, ABOUT};
 use crate::regex_ui::RegexUi;
+use crate::theme::{
+    self, ACCENT, AMBER, BG, BLOOD, BRONZE, Btn, FAINT, FRAME, LINE, LINE_HI, LOGO_GOLD, LOGO_HERO, MUTED, RED, SP_L,
+    SP_M, SP_S, SURFACE, T_DISPLAY, TEXT, button, cinzel, cinzel_b, disp, heading, logo_tex, plated, row_hover, txt,
+};
 use eframe::egui::{self, Align, Align2, Color32, CursorIcon, Id, Key, Layout, Margin, Rect, ResizeDirection, Sense, Stroke, ViewportCommand, pos2, vec2};
 use global_hotkey::hotkey::HotKey;
 use poex2_types::PriceSnapshot;
@@ -126,7 +127,7 @@ impl MainUi {
             .show(ui, |ui| match self.page {
                 Page::Currency => {
                     if let Some(n) = panel::other_league(self.snapshot.as_deref(), &self.config.league) {
-                        panel::status(ui, AMBER, &n);
+                        theme::status(ui, AMBER, &n);
                         ui.add_space(SP_S);
                     }
                     self.market.show(ui, self.snapshot.as_deref())
@@ -162,7 +163,7 @@ impl MainUi {
         }
         let p = ui.painter();
         // Lit from above: a touch lighter at the top, the canvas at the foot.
-        p.extend(panel::plate_shapes(r, SURFACE, BG).into_iter().take(2));
+        p.extend(theme::plate_shapes(r, SURFACE, BG).into_iter().take(2));
         p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, LINE_HI));
         let y = r.center().y;
         // Symbol, then the name as plain text; clear space is a quarter of the symbol height.
@@ -178,7 +179,7 @@ impl MainUi {
             let g = p.layout_no_wrap(self.config.league.clone(), egui::FontId::proportional(11.5), MUTED);
             let pill = Rect::from_min_size(pos2(x, y - 10.0), vec2(g.size().x + 26.0, 20.0));
             p.rect_stroke(pill, 2, Stroke::new(1.0, FRAME), egui::StrokeKind::Inside);
-            panel::diamond(p, pos2(pill.left() + 9.0, y), 2.5, ACCENT.gamma_multiply(0.8));
+            theme::diamond(p, pos2(pill.left() + 9.0, y), 2.5, ACCENT.gamma_multiply(0.8));
             p.galley(pos2(pill.left() + 17.0, y - g.size().y / 2.0), g, MUTED);
             ui.interact(pill, Id::unique("titlebar_league"), Sense::hover()).on_hover_text("League for prices and trade searches (Settings)");
         }
@@ -242,7 +243,7 @@ impl MainUi {
                 ui.add(egui::Label::new(txt("The overlay and its hotkeys stay active while this window is hidden. Click the PoEx2 icon in the tray to bring it back, or choose Quit PoEx2 from its menu.", 12.5, MUTED)).wrap());
                 ui.add_space(SP_L);
                 let r = ui.available_rect_before_wrap();
-                panel::ornament_rule(ui.painter(), r.x_range(), r.top(), BRONZE.gamma_multiply(0.6));
+                theme::ornament_rule(ui.painter(), r.x_range(), r.top(), BRONZE.gamma_multiply(0.6));
                 ui.add_space(SP_L);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if button(ui, "Hide to tray", Btn::Primary, true, 120.0).clicked() {
@@ -309,7 +310,7 @@ impl MainUi {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;
                     let (r, _) = ui.allocate_exact_size(vec2(6.0, 14.0), Sense::hover());
-                    panel::diamond(ui.painter(), r.center(), 3.0, *dot);
+                    theme::diamond(ui.painter(), r.center(), 3.0, *dot);
                     ui.add(egui::Label::new(txt(text, 11.5, TEXT)).truncate()).on_hover_text(tip);
                 });
             }
@@ -320,16 +321,16 @@ impl MainUi {
             if let Some(rate) = snap.divine_in_exalted {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    panel::amount(ui, txt("1", 12.0, MUTED), "div", 15.0);
+                    theme::amount(ui, txt("1", 12.0, MUTED), "div", 15.0);
                     ui.label(txt("=", 11.5, FAINT));
-                    panel::amount(ui, panel::bold(panel::num(rate), 12.0, TEXT), "ex", 15.0);
+                    theme::amount(ui, theme::bold(theme::num(rate), 12.0, TEXT), "ex", 15.0);
                 });
             }
             let f = panel::freshness(snap);
             let age = f.changed_age;
             let source = snap.source.split(" (").next().unwrap_or(&snap.source);
-            let (t, c) = if f.stale { (format!("{} old \u{b7} {source}", panel::ago(age)), AMBER) } else { (format!("{} ago \u{b7} {source}", panel::ago(age)), FAINT) };
-            ui.add(egui::Label::new(txt(t, 11.0, c)).truncate()).on_hover_text(format!("{}\nchecked {} ago", snap.source, panel::ago(f.checked_age)));
+            let (t, c) = if f.stale { (format!("{} old \u{b7} {source}", theme::ago(age)), AMBER) } else { (format!("{} ago \u{b7} {source}", theme::ago(age)), FAINT) };
+            ui.add(egui::Label::new(txt(t, 11.0, c)).truncate()).on_hover_text(format!("{}\nchecked {} ago", snap.source, theme::ago(f.checked_age)));
         });
     }
 
@@ -351,12 +352,13 @@ impl MainUi {
                     Some(l) => *s.leagues.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(l.clone())),
                     None => {
                         *s.leagues.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                        let (slot, ctx) = (s.leagues.clone(), ui.ctx().clone());
+                        let (slot, ctx, viewport) = (s.leagues.clone(), ui.ctx().clone(), ui.ctx().viewport_id());
                         let (url, ua) = (s.draft.price_service_url.clone(), poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &s.draft.contact));
                         std::thread::spawn(move || {
                             let r = poex2_net::fetch_leagues(&url, &ua).map(|l| l.into_iter().map(|l| l.name).collect());
                             *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
-                            ctx.request_repaint();
+                            // Off the UI thread, request_repaint() would wake the overlay, not this window.
+                            ctx.request_repaint_of(viewport);
                         });
                     }
                 }
@@ -378,7 +380,7 @@ impl MainUi {
                 crate::waystone::settings(ui, &mut s.draft.waystone_rules, &mut s.waystone_query);
             });
             about_section(ui);
-            ui.add_space(panel::SP_XL);
+            ui.add_space(theme::SP_XL);
         });
     }
 
@@ -459,7 +461,6 @@ fn league_section(ui: &mut egui::Ui, s: &mut Settings, config: &mut Config) {
                         }
                     });
                 if s.draft.league != before {
-                    // Applies at once: the saved config carries the new league, other edits wait for Save.
                     config.league = s.draft.league.clone();
                     if let Err(e) = config::save(config) {
                         s.note = Some((format!("Could not save: {e}"), true));
@@ -473,7 +474,7 @@ fn league_section(ui: &mut egui::Ui, s: &mut Settings, config: &mut Config) {
                 if button(ui, "Retry", Btn::Ghost, true, 0.0).clicked() {
                     s.asked = false;
                 }
-                panel::input(ui, &mut s.draft.league, Id::unique("league_text"), "League name", 200.0);
+                theme::input(ui, &mut s.draft.league, Id::unique("league_text"), "League name", 200.0);
                 league_note = Some("Couldn\u{2019}t load leagues \u{2014} check the price service address.");
             }
         });
@@ -481,7 +482,6 @@ fn league_section(ui: &mut egui::Ui, s: &mut Settings, config: &mut Config) {
             ui.label(txt(n, 11.5, AMBER));
         }
     });
-
 }
 
 fn hotkeys_section(ui: &mut egui::Ui, s: &mut Settings) {
@@ -500,20 +500,18 @@ fn hotkeys_section(ui: &mut egui::Ui, s: &mut Settings) {
             hotkey_row(ui, s, k, name, help);
         }
     });
-
 }
 
 fn service_section(ui: &mut egui::Ui, s: &mut Settings) {
     section(ui, "Price service", |ui| {
         form_row(ui, "Service address", "PoEx2 Price Service, for currency and unique prices.", |ui| {
-            panel::input(ui, &mut s.draft.price_service_url, Id::unique("service_url"), "https://\u{2026}", 250.0);
+            theme::input(ui, &mut s.draft.price_service_url, Id::unique("service_url"), "https://\u{2026}", 250.0);
         });
         rule(ui);
         form_row(ui, "Contact", "Sent in the User-Agent to the price service and the trade site.", |ui| {
-            panel::input(ui, &mut s.draft.contact, Id::unique("contact"), "you@example.com", 250.0);
+            theme::input(ui, &mut s.draft.contact, Id::unique("contact"), "you@example.com", 250.0);
         });
     });
-
 }
 
 fn about_section(ui: &mut egui::Ui) {
@@ -545,7 +543,6 @@ fn about_section(ui: &mut egui::Ui) {
         }
     });
 }
-
 
 /// Invisible strips along the window's edges and corners that start an OS resize.
 fn resize_edges(ui: &egui::Ui) {
@@ -635,7 +632,7 @@ fn glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
             p.circle_stroke(back, 5.0, s);
             p.circle_filled(c + vec2(-1.5, 1.5), 5.6, BG);
             p.circle_stroke(c + vec2(-1.5, 1.5), 5.0, s);
-            panel::diamond(p, c + vec2(-1.5, 1.5), 1.8, color);
+            theme::diamond(p, c + vec2(-1.5, 1.5), 1.8, color);
         }
         Glyph::Rune => {
             let d = 7.0;
@@ -664,15 +661,7 @@ fn nav(ui: &mut egui::Ui, label: &str, g: Glyph, on: bool) -> bool {
     ui.ctx().data_mut(|d| d.insert_temp(id, r));
     let p = ui.painter();
     if on {
-        // A gold wash from the marker, fading into the sidebar.
-        let mut m = egui::Mesh::default();
-        let (a, z) = (ACCENT.gamma_multiply(0.13), Color32::TRANSPARENT);
-        for (pt, c) in [(r.left_top(), a), (r.right_top(), z), (r.right_bottom(), z), (r.left_bottom(), a)] {
-            m.colored_vertex(pt, c);
-        }
-        m.add_triangle(0, 1, 2);
-        m.add_triangle(0, 2, 3);
-        p.add(egui::Shape::mesh(m));
+        theme::wash(p, r, ACCENT.gamma_multiply(0.13));
         p.rect_filled(Rect::from_min_max(pos2(r.left(), r.top() + 6.0), pos2(r.left() + 2.0, r.bottom() - 6.0)), 0, ACCENT);
     } else if hov > 0.0 {
         p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8));
@@ -695,7 +684,7 @@ fn dev_section(ui: &mut egui::Ui, dev: &mut dyn FnMut(&mut egui::Ui)) {
         ui.ctx().data_mut(|d| d.insert_temp(id, !open));
     }
     if open {
-        egui::Frame::new().fill(panel::WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::same(6)).show(ui, |ui| {
+        egui::Frame::new().fill(theme::WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::same(6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             dev(ui);
         });
@@ -740,8 +729,8 @@ fn hotkey_row(ui: &mut egui::Ui, s: &mut Settings, k: usize, name: &str, help: &
     form_row(ui, name, help, |ui| {
         let value = hotkey_field(&mut s.draft, k);
         let (text, color) = if capturing { ("Press keys\u{2026}".to_string(), ACCENT) } else { (pretty(value), TEXT) };
-        let b = egui::Button::new(txt(text, 12.0, color).font(panel::semi(12.0)))
-            .fill(panel::WELL)
+        let b = egui::Button::new(txt(text, 12.0, color).font(theme::semi(12.0)))
+            .fill(theme::WELL)
             .stroke(Stroke::new(1.0, if capturing { BRONZE } else { LINE_HI }))
             .corner_radius(2)
             .min_size(vec2(150.0, 28.0));

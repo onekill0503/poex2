@@ -1,12 +1,13 @@
 //! Sample items, a fake price snapshot and fake trade listings for `--mock`. No network.
 use crate::main_ui::{MainUi, Page};
-use crate::screen::{self, OcrLine};
 use crate::panel::{self, ListedItem, ListedMod, ListedProperty, Listing, PanelState, Search};
+use crate::screen::{self, OcrLine};
+use crate::theme;
 use eframe::egui;
 use poex2_parser::{Data, ModKind, Rarity};
 use poex2_types::{Kind, PriceEntry, PriceSnapshot};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const DIVINE_IN_EXALTED: f64 = 160.0;
 
@@ -141,10 +142,6 @@ const SAMPLES: [(&str, &str); 6] = [
     ("Corrupted", CORRUPTED),
 ];
 
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
 /// Seven points of % change against 7 days ago (poe.ninja's cumulative sparkline), varied but
 /// stable per name; `drift` tilts the week up or down.
 fn week(name: &str, drift: f64) -> Vec<Option<f64>> {
@@ -236,7 +233,7 @@ pub fn snapshot(stale: bool) -> PriceSnapshot {
     PriceSnapshot {
         league: "Mock League".into(),
         source: "poe.ninja (mock)".into(),
-        fetched_at: now().saturating_sub(age),
+        fetched_at: panel::now().saturating_sub(age),
         divine_in_exalted: Some(DIVINE_IN_EXALTED),
         entries,
     }
@@ -487,7 +484,7 @@ impl MockApp {
     pub fn new() -> Self {
         let data = crate::load_data();
         if let Ok(d) = &data {
-            panel::init_tags(d);
+            theme::init_tags(d);
         }
         let shot = std::env::var("POEX2_SCREENSHOT").ok().map(|path| Shot { path, frame: 0, asked: false });
         let stale = std::env::var("POEX2_STALE").is_ok();
@@ -523,7 +520,7 @@ impl MockApp {
         // Screenshots: a saved price-service snapshot instead of the small mock one.
         let real = std::env::var("POEX2_SNAPSHOT").ok().and_then(|p| {
             let mut s: PriceSnapshot = serde_json::from_slice(&std::fs::read(&p).ok()?).inspect_err(|e| eprintln!("poex2: {p}: {e}")).ok()?;
-            s.fetched_at = now().saturating_sub(if stale { 5 * 3600 } else { 420 });
+            s.fetched_at = panel::now().saturating_sub(if stale { 5 * 3600 } else { 420 });
             Some(s)
         });
         let mut snap = real.unwrap_or_else(|| snapshot(stale));
@@ -539,7 +536,7 @@ impl MockApp {
         }
         main.hint = std::env::var("POEX2_HINT").is_ok();
         main.hover_button = env_usize("POEX2_TITLE_HOVER");
-        main.status = (panel::AMBER, "Mock mode".into(), "No game hooks: use the Dev samples below to open the price panel.".into());
+        main.status = (theme::AMBER, "Mock mode".into(), "No game hooks: use the Dev samples below to open the price panel.".into());
         main.page = match view.as_str() {
             "regex" => Page::Regex,
             "settings" => Page::Settings,
@@ -586,20 +583,16 @@ impl MockApp {
 }
 
 fn link(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
-    let r = ui.add(egui::Button::new(panel::txt(text, 11.0, if on { panel::TEXT } else { panel::MUTED })).frame(false));
+    let r = ui.add(egui::Button::new(theme::txt(text, 11.0, if on { theme::TEXT } else { theme::MUTED })).frame(false));
     if on {
-        ui.painter().hline(r.rect.x_range(), r.rect.bottom(), egui::Stroke::new(1.0, panel::ACCENT));
+        ui.painter().hline(r.rect.x_range(), r.rect.bottom(), egui::Stroke::new(1.0, theme::ACCENT));
     }
     r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 impl Dev {
     fn show(&mut self, ui: &mut egui::Ui) {
-        self.links(ui);
-    }
-
-    fn links(&mut self, ui: &mut egui::Ui) {
-        ui.label(panel::txt("Samples simulate the price-check hotkey.", 10.5, panel::FAINT));
+        ui.label(theme::txt("Samples simulate the price-check hotkey.", 10.5, theme::FAINT));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
             ui.spacing_mut().button_padding = egui::vec2(0.0, 2.0);
@@ -673,7 +666,7 @@ impl eframe::App for MockApp {
             self.state = None;
             self.dev.selected = None;
             let bg = std::env::var("POEX2_SCREEN_BG").ok().and_then(|p| {
-                let (size, buf) = panel::decode_png(&std::fs::read(p).ok()?)?;
+                let (size, buf) = theme::decode_png(&std::fs::read(p).ok()?)?;
                 Some(ctx.load_texture("screen_bg", egui::ColorImage::from_rgba_unmultiplied(size, &buf), egui::TextureOptions::LINEAR))
             });
             let (lines, size, item) = if reveal {
@@ -787,7 +780,7 @@ fn show_screen(ctx: &egui::Context, view: &mut screen::View, bg: Option<&egui::T
     let scale = (room.width() / size.x).min(room.height() / size.y);
     let img = egui::Rect::from_center_size(full.center(), size * scale);
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("screen_bg")));
-    p.rect_filled(full, 0.0, panel::BG);
+    p.rect_filled(full, 0.0, theme::BG);
     if let Some(t) = bg {
         p.image(t.id(), img, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
     }

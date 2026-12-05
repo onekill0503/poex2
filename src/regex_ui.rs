@@ -1,8 +1,8 @@
 //! Regex page: pick mods to want / avoid and copy the generated stash or vendor search string.
 //! Copying writes to the clipboard only; nothing is sent to the game.
-use crate::panel::{
-    self, ACCENT, AMBER, Btn, FAINT, GREEN, LINE, MUTED, RED, SP_M, TEXT, WELL, bold, button, heading, plated, row_hover,
-    semi, txt, value_chip,
+use crate::theme::{
+    self, ACCENT, AMBER, Btn, FAINT, GREEN, LINE, MUTED, RED, SP_M, TEXT, WELL, bold, button, heading, plated,
+    row_hover, semi, txt, value_chip,
 };
 use eframe::egui::{self, Align, Color32, Id, Key, Layout, Margin, Rect, Sense, Shape, Stroke, UiBuilder, pos2, vec2};
 use poex2_regex::{Category, Choice, Kind, MAX_LEN, Mod, ModList, Mode, Output, Preset, Presets, Selection, Threshold, Warning};
@@ -238,7 +238,7 @@ impl RegexUi {
         let side = (avail.width() * 0.4).clamp(240.0, 320.0);
         let left = Rect::from_min_max(avail.min, pos2(avail.right() - side - 16.0, avail.bottom()));
         let right = Rect::from_min_max(pos2(avail.right() - side, avail.top()), avail.max);
-        panel::plate(ui.painter(), left);
+        theme::plate(ui.painter(), left);
         ui.scope_builder(UiBuilder::new().max_rect(left.shrink2(vec2(12.0, 12.0))), |ui| {
             self.filter_row(ui);
             ui.add_space(4.0);
@@ -263,7 +263,7 @@ impl RegexUi {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             for c in Category::ALL {
-                if panel::tab(ui, label(c), None, self.cat == c, 15.0).clicked() {
+                if theme::tab(ui, label(c), None, self.cat == c, 15.0).clicked() {
                     self.set_category(c);
                 }
             }
@@ -286,7 +286,7 @@ impl RegexUi {
         let all: Vec<(String, usize)> = self.presets.list(self.cat).iter().map(|p| (p.name.clone(), p.selections.len())).collect();
         let modified = self.modified();
         heading(ui, &if all.is_empty() { "Presets".to_string() } else { format!("Presets  {}", all.len()) });
-        ui.add_space(panel::SP_XS);
+        ui.add_space(theme::SP_XS);
         if let Some((msg, err)) = &self.note {
             ui.add(egui::Label::new(txt(msg, 11.0, if *err { RED } else { MUTED })).wrap());
         }
@@ -428,7 +428,7 @@ impl RegexUi {
                 if want > 0 {
                     ui.label(txt(format!("{want} wanted"), 11.0, GREEN));
                 }
-                panel::input(ui, &mut self.filter, Id::unique("regex_filter"), "Filter mods", f32::INFINITY);
+                theme::input(ui, &mut self.filter, Id::unique("regex_filter"), "Filter mods", f32::INFINITY);
             });
         });
     }
@@ -446,7 +446,7 @@ impl RegexUi {
                 continue;
             }
             ui.add_space(10.0);
-            panel::subheading(ui, title, 12.0);
+            theme::subheading(ui, title, 12.0);
             ui.add_space(4.0);
             for m in rows {
                 changed |= row(ui, m, picks, Id::unique(("regex_row", i, &m.id)));
@@ -630,7 +630,7 @@ fn name_row(ui: &mut egui::Ui, name: &mut String) -> NameAction {
                 act = NameAction::Cancel;
             }
             let id = Id::unique("regex_preset_name");
-            let frame = egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, panel::BRONZE)).corner_radius(2).inner_margin(Margin::symmetric(8, 6));
+            let frame = egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, theme::BRONZE)).corner_radius(2).inner_margin(Margin::symmetric(8, 6));
             let r = ui.add(egui::TextEdit::singleline(name).id(id).frame(frame).font(semi(12.5)).hint_text(txt("Preset name", 12.5, FAINT)).desired_width(f32::INFINITY));
             if !r.has_focus() && !r.lost_focus() && matches!(act, NameAction::Typing) {
                 r.request_focus();
@@ -679,7 +679,7 @@ fn row(ui: &mut egui::Ui, m: &Mod, picks: &mut Picks, id: Id) -> bool {
                         }
                         if m.dangerous {
                             let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                            panel::diamond(ui.painter(), r.center(), 3.5, RED.gamma_multiply(0.5 + 0.5 * avoid));
+                            theme::diamond(ui.painter(), r.center(), 3.5, RED.gamma_multiply(0.5 + 0.5 * avoid));
                             ui.interact(r, id.with("danger"), Sense::hover()).on_hover_text("Dangerous: makes the map harder");
                         }
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {

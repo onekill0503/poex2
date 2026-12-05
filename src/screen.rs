@@ -1,7 +1,7 @@
 //! Screen price check: on one key press, capture the game's client area once, read it with the
 //! Windows OCR engine, and put a price chip beside each line that names a priced item. The image
 //! stays in memory for the OCR call only; it is never saved or sent anywhere.
-use crate::panel::{self, ACCENT, AMBER, BG, RED};
+use crate::theme::{self, ACCENT, AMBER, BG, RED};
 use crate::reveal;
 use eframe::egui::{self, Align2, Color32, Id, Margin, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use poex2_types::{PriceEntry, PriceSnapshot};
@@ -201,12 +201,12 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(BG.gamma_multiply(0.94))
-                    .stroke(Stroke::new(1.0, panel::FRAME.lerp_to_gamma(panel::BRONZE, 0.4)))
+                    .stroke(Stroke::new(1.0, theme::FRAME.lerp_to_gamma(theme::BRONZE, 0.4)))
                     .corner_radius(2)
                     .inner_margin(Margin::symmetric(8, 4))
                     .show(ui, |ui| {
                         let tip = if h.qty > 1 { format!("{} \u{d7} {}", h.qty, h.name) } else { h.name.clone() };
-                        panel::amount(ui, panel::bold(panel::num(h.value), 13.5, ACCENT), h.cur, 16.0).on_hover_text(tip);
+                        theme::amount(ui, theme::bold(theme::num(h.value), 13.5, ACCENT), h.cur, 16.0).on_hover_text(tip);
                     });
             });
     }
@@ -219,9 +219,9 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
         .fade_in(false)
         .show(ctx, |ui| {
             banner(ui, "Screen check", |ui| {
-                ui.add(egui::Label::new(panel::txt(text, 12.5, *color)).wrap());
+                ui.add(egui::Label::new(theme::txt(text, 12.5, *color)).wrap());
                 sep(ui);
-                ui.label(panel::txt("Esc to close", 12.5, panel::MUTED));
+                ui.label(theme::txt("Esc to close", 12.5, theme::MUTED));
             });
         });
     pill.response.rect
@@ -230,11 +230,11 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
 /// The status banner at the top of the screen: a plate with a gold title.
 pub(crate) fn banner(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     let shadow = ui.painter().add(egui::Shape::Noop);
-    let r = panel::plated(ui, Margin::symmetric(14, 7), |ui| {
+    let r = theme::plated(ui, Margin::symmetric(14, 7), |ui| {
         ui.set_max_width(720.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(panel::disp(title, 13.0, ACCENT));
+            ui.label(theme::disp(title, 13.0, ACCENT));
             sep(ui);
             add(ui);
         });
@@ -245,7 +245,7 @@ pub(crate) fn banner(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui:
 /// Lozenge separator between banner items.
 pub(crate) fn sep(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(6.0, 12.0), Sense::hover());
-    panel::diamond(ui.painter(), r.center(), 2.0, panel::FAINT);
+    theme::diamond(ui.painter(), r.center(), 2.0, theme::FAINT);
 }
 
 static BUSY: AtomicBool = AtomicBool::new(false);

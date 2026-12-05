@@ -1,7 +1,7 @@
 //! Desecrated reveal helper: on the reveal screen (three unrevealed-mod options in caps), match
 //! each OCR line to a mod template and show its tier, affix, lord, roll and an estimated chance
 //! of being offered. Mod data is trimmed from RePoE-fork (see data/README).
-use crate::panel::{self, ACCENT, FAINT, LINE, LINE_HI, MUTED, TEXT, WELL};
+use crate::theme::{self, ACCENT, FAINT, LINE, LINE_HI, MUTED, TEXT, WELL};
 use crate::screen::{self, OcrLine};
 use eframe::egui::{self, Align2, Color32, Id, Margin, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use poex2_parser::ModKind;
@@ -84,7 +84,8 @@ impl Db {
         let mut groups: Vec<String> = Vec::new();
         for l in lines {
             let (k, nums) = key(l);
-            if let Some(cands) = self.lines.iter().find(|(n, _)| *n == k).map(|(_, c)| c) {
+            if let Ok(at) = self.lines.binary_search_by(|(n, _)| n.as_str().cmp(&k)) {
+                let cands = &self.lines[at].1;
                 let (i, _) = pick(self, cands, &nums, None);
                 if !groups.contains(&self.mods[i].group) {
                     groups.push(self.mods[i].group.clone());
@@ -343,12 +344,8 @@ fn chip(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
         .stroke(Stroke::new(1.0, color.gamma_multiply(0.35)))
         .corner_radius(2)
         .inner_margin(Margin::symmetric(5, 1))
-        .show(ui, |ui| ui.label(panel::txt(text, 11.0, color)))
+        .show(ui, |ui| ui.label(theme::txt(text, 11.0, color)))
         .inner
-}
-
-fn dot(ui: &mut egui::Ui) {
-    screen::sep(ui);
 }
 
 /// Roll position inside its range, as the panel draws it.
@@ -365,30 +362,30 @@ fn card(ui: &mut egui::Ui, db: &Db, c: &Card) {
     let m = &db.mods[c.id];
     ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
     ui.horizontal(|ui| {
-        ui.label(panel::disp(format!("T{}", c.tier), 14.0, ACCENT)).on_hover_text(format!("Tier within this mod's ladder; T1 is the highest.\n{}", m.id));
-        ui.label(panel::txt(format!("iLvl {}", m.level), 11.5, MUTED));
-        dot(ui);
-        ui.label(panel::txt(if m.affix == "prefix" { "Prefix" } else { "Suffix" }, 11.5, TEXT));
+        ui.label(theme::disp(format!("T{}", c.tier), 14.0, ACCENT)).on_hover_text(format!("Tier within this mod's ladder; T1 is the highest.\n{}", m.id));
+        ui.label(theme::txt(format!("iLvl {}", m.level), 11.5, MUTED));
+        screen::sep(ui);
+        ui.label(theme::txt(if m.affix == "prefix" { "Prefix" } else { "Suffix" }, 11.5, TEXT));
         match &m.lord {
             Some(l) => chip(ui, l, lord_tint(l)),
             None => chip(ui, "Regular", MUTED).on_hover_text("A regular item mod, not a lord's"),
         };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(t) = m.tags.iter().find(|t| !matches!(t.as_str(), "defences" | "damage")) {
-                ui.label(panel::txt(pretty_tag(t), 11.0, FAINT)).on_hover_text(m.tags.iter().map(|t| pretty_tag(t)).collect::<Vec<_>>().join(", "));
+                ui.label(theme::txt(pretty_tag(t), 11.0, FAINT)).on_hover_text(m.tags.iter().map(|t| pretty_tag(t)).collect::<Vec<_>>().join(", "));
             }
         });
     });
     ui.horizontal(|ui| {
         if let Some((v, [a, b])) = c.roll {
-            ui.label(panel::bold(panel::num(v), 12.0, TEXT));
+            ui.label(theme::bold(theme::num(v), 12.0, TEXT));
             roll_bar(ui, v, [a, b]);
-            let range = if a == b { panel::num(a) } else { format!("{}\u{2013}{}", panel::num(a), panel::num(b)) };
-            ui.label(panel::txt(range, 11.0, FAINT)).on_hover_text("Roll range of this tier");
+            let range = if a == b { theme::num(a) } else { format!("{}\u{2013}{}", theme::num(a), theme::num(b)) };
+            ui.label(theme::txt(range, 11.0, FAINT)).on_hover_text("Roll range of this tier");
         }
         let (text, color, tip) = match &c.chance {
             Chance::Offered { p, pool } => (
-                format!("\u{2248} {}% to be offered", panel::num(p * 100.0)),
+                format!("\u{2248} {}% to be offered", theme::num(p * 100.0)),
                 ACCENT,
                 format!("Estimate: one of {pool} eligible desecrated {}es for this item, {OFFERED} offered. The exact draw rules aren't published.", m.affix),
             ),
@@ -398,7 +395,7 @@ fn card(ui: &mut egui::Ui, db: &Db, c: &Card) {
             Chance::NotEligible => ("not expected here".into(), FAINT, "Its level, the base's tags or the selected omens rule it out.".into()),
         };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(panel::txt(text, 11.5, color)).on_hover_text(tip);
+            ui.label(theme::txt(text, 11.5, color)).on_hover_text(tip);
         });
     });
 }
@@ -438,7 +435,7 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
             .fade_in(false)
             .show(ctx, |ui| {
                 let shadow = ui.painter().add(egui::Shape::Noop);
-                let r = panel::plated(ui, Margin { left: 12, right: 12, top: 8, bottom: 9 }, |ui| {
+                let r = theme::plated(ui, Margin { left: 12, right: 12, top: 8, bottom: 9 }, |ui| {
                     ui.set_width(CARD_W);
                     card(ui, db, c)
                 });
@@ -454,25 +451,25 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
         .fade_in(false)
         .show(ctx, |ui| {
             screen::banner(ui, "Desecrated reveal", |ui| {
-                    match &r.item {
-                        Some(it) => ui.label(panel::txt(format!("{} \u{b7} iLvl {}", it.base, it.ilvl), 12.5, MUTED)),
-                        None => ui.label(panel::txt("Price-check the item first to see chances", 12.5, panel::AMBER)),
-                    };
-                    screen::sep(ui);
-                    ui.label(panel::txt("Omens", 12.5, FAINT)).on_hover_text("Omens that narrow the pool; chances update");
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for (i, l) in LORDS.iter().enumerate() {
-                        toggle(ui, l, &mut omens.lords[i], lord_tint(l), &format!("Only {l} mods"));
-                    }
-                    let before = (omens.prefix_only, omens.suffix_only);
-                    toggle(ui, "Prefix", &mut omens.prefix_only, TEXT, "Only prefixes");
-                    toggle(ui, "Suffix", &mut omens.suffix_only, TEXT, "Only suffixes");
-                    if omens.prefix_only && omens.suffix_only {
-                        if before.0 { omens.prefix_only = false } else { omens.suffix_only = false }
-                    }
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    screen::sep(ui);
-                    ui.label(panel::txt("Esc to close", 12.5, MUTED));
+                match &r.item {
+                    Some(it) => ui.label(theme::txt(format!("{} \u{b7} iLvl {}", it.base, it.ilvl), 12.5, MUTED)),
+                    None => ui.label(theme::txt("Price-check the item first to see chances", 12.5, theme::AMBER)),
+                };
+                screen::sep(ui);
+                ui.label(theme::txt("Omens", 12.5, FAINT)).on_hover_text("Omens that narrow the pool; chances update");
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (i, l) in LORDS.iter().enumerate() {
+                    toggle(ui, l, &mut omens.lords[i], lord_tint(l), &format!("Only {l} mods"));
+                }
+                let before = (omens.prefix_only, omens.suffix_only);
+                toggle(ui, "Prefix", &mut omens.prefix_only, TEXT, "Only prefixes");
+                toggle(ui, "Suffix", &mut omens.suffix_only, TEXT, "Only suffixes");
+                if omens.prefix_only && omens.suffix_only {
+                    if before.0 { omens.prefix_only = false } else { omens.suffix_only = false }
+                }
+                ui.spacing_mut().item_spacing.x = 8.0;
+                screen::sep(ui);
+                ui.label(theme::txt("Esc to close", 12.5, MUTED));
             });
         });
     if omens != r.omens {
@@ -484,7 +481,7 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
 
 fn toggle(ui: &mut egui::Ui, label: &str, on: &mut bool, color: Color32, tip: &str) {
     let (fill, stroke, fg) = if *on { (color.gamma_multiply(0.2), color.gamma_multiply(0.6), color) } else { (Color32::TRANSPARENT, LINE_HI, MUTED) };
-    let b = egui::Button::new(panel::txt(label, 11.5, fg)).fill(fill).stroke(Stroke::new(1.0, stroke)).corner_radius(2).min_size(vec2(0.0, 22.0));
+    let b = egui::Button::new(theme::txt(label, 11.5, fg)).fill(fill).stroke(Stroke::new(1.0, stroke)).corner_radius(2).min_size(vec2(0.0, 22.0));
     if ui.add(b).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         *on = !*on;
     }
