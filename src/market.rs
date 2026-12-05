@@ -114,7 +114,7 @@ fn daily(e: &PriceEntry) -> Vec<Option<f64>> {
     e.sparkline.iter().enumerate().map(|(k, raw)| raw.map(|_| ((1.0 + c[k] / 100.0) / (1.0 + k.checked_sub(1).map_or(0.0, |j| c[j]) / 100.0).max(1e-9) - 1.0) * 100.0)).collect()
 }
 
-fn exalted(snap: &PriceSnapshot, e: &PriceEntry) -> Option<f64> {
+pub(crate) fn exalted(snap: &PriceSnapshot, e: &PriceEntry) -> Option<f64> {
     e.value_exalted.or(snap.divine_in_exalted.map(|r| e.value_divine * r))
 }
 
@@ -147,11 +147,11 @@ pub(crate) fn grouped(v: f64) -> String {
 }
 
 /// Signed percent; whole numbers from 100% up so wild swings keep the column narrow.
-fn pct(c: f64) -> String {
+pub(crate) fn pct(c: f64) -> String {
     if c.abs() >= 100.0 { format!("{c:+.0}%") } else { format!("{c:+.1}%") }
 }
 
-fn change_color(c: f64) -> Color32 {
+pub(crate) fn change_color(c: f64) -> Color32 {
     if c > 0.05 {
         GREEN
     } else if c < -0.05 {
@@ -754,7 +754,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
 
 /// Implied value over the last 7 days, value axis on the right, daily change bars underneath and
 /// day labels at the foot. Hover reads a day.
-fn chart(ui: &mut egui::Ui, e: &PriceEntry, now_value: f64, unit: &str) {
+pub(crate) fn chart(ui: &mut egui::Ui, e: &PriceEntry, now_value: f64, unit: &str) {
     let vals = history(e, now_value);
     let w = ui.available_width();
     let (r, resp) = ui.allocate_exact_size(vec2(w, 168.0), Sense::hover());

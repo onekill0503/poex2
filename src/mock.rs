@@ -444,7 +444,7 @@ struct Dev {
     waystone: bool,
 }
 
-/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal|waystone`] [`POEX2_TAB=uniques|flip`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`] [`POEX2_OTHER_LEAGUE=1`] [`POEX2_WIDTH=<points>`] [`POEX2_HEIGHT=<points>`].
+/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal|waystone|invest`] [`POEX2_TAB=uniques|flip`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`] [`POEX2_OTHER_LEAGUE=1`] [`POEX2_WIDTH=<points>`] [`POEX2_HEIGHT=<points>`].
 /// Screen: [`POEX2_SCREEN_BG=<png>`] (a Runeshape Combinations capture, 1264 x 1202).
 /// Currency: [`POEX2_ROW=<entry index>`]. Price (the simulated overlay; also the default when
 /// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`]
@@ -575,6 +575,7 @@ impl MockApp {
             "regex" => Page::Regex,
             "settings" => Page::Settings,
             "waystones" => Page::Waystones,
+            "invest" => Page::Invest,
             _ => Page::Currency,
         };
         main.market.selected = env_usize("POEX2_ROW");

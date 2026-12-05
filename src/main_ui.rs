@@ -24,6 +24,7 @@ const BUTTON_W: f32 = 46.0;
 pub enum Page {
     Currency,
     Regex,
+    Invest,
     Waystones,
     Settings,
 }
@@ -31,6 +32,7 @@ pub enum Page {
 pub struct MainUi {
     pub page: Page,
     pub market: Market,
+    pub invest: crate::invest::Invest,
     pub regex: RegexUi,
     pub snapshot: Option<Arc<PriceSnapshot>>,
     pub exchange: Option<Arc<ExchangeSnapshot>>,
@@ -84,6 +86,7 @@ impl MainUi {
         Self {
             page: Page::Currency,
             market: Market::default(),
+            invest: Default::default(),
             regex,
             snapshot: None,
             exchange: None,
@@ -137,6 +140,10 @@ impl MainUi {
                 Page::Regex => {
                     title(ui, "Regex", "Search strings for the stash and vendor windows. Copy, then paste into the game's search box.");
                     self.regex.show(ui);
+                }
+                Page::Invest => {
+                    title(ui, "Invest", "Park currency in items that held or gained value this week, so inflation eats less of it.");
+                    self.invest.show(ui, self.snapshot.as_deref());
                 }
                 Page::Waystones => self.waystones(ui),
                 Page::Settings => self.settings(ui),
@@ -281,7 +288,7 @@ impl MainUi {
         let edge = ui.max_rect().right() + 10.0;
         ui.painter().vline(edge - 0.5, ui.max_rect().y_range().expand(16.0), Stroke::new(1.0, LINE));
         ui.spacing_mut().item_spacing.y = 2.0;
-        for (page, label, glyph) in [(Page::Currency, "Prices", Glyph::Coins), (Page::Regex, "Regex", Glyph::Rune), (Page::Waystones, "Waystones", Glyph::Waystone), (Page::Settings, "Settings", Glyph::Gear)] {
+        for (page, label, glyph) in [(Page::Currency, "Prices", Glyph::Coins), (Page::Invest, "Invest", Glyph::Trend), (Page::Regex, "Regex", Glyph::Rune), (Page::Waystones, "Waystones", Glyph::Waystone), (Page::Settings, "Settings", Glyph::Gear)] {
             if nav(ui, label, glyph, self.page == page) {
                 self.page = page;
             }
@@ -629,6 +636,7 @@ fn form_row(ui: &mut egui::Ui, name: &str, help: &str, control: impl FnOnce(&mut
 #[derive(Clone, Copy)]
 enum Glyph {
     Coins,
+    Trend,
     Rune,
     Waystone,
     Gear,
@@ -644,6 +652,12 @@ fn glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
             p.circle_filled(c + vec2(-1.5, 1.5), 5.6, BG);
             p.circle_stroke(c + vec2(-1.5, 1.5), 5.0, s);
             theme::diamond(p, c + vec2(-1.5, 1.5), 1.8, color);
+        }
+        Glyph::Trend => {
+            let tip = c + vec2(7.0, -5.5);
+            p.add(egui::Shape::line(vec![c + vec2(-7.0, 5.0), c + vec2(-2.0, -0.5), c + vec2(1.5, 2.5), tip], s));
+            p.line_segment([tip, tip + vec2(-4.5, 0.0)], s);
+            p.line_segment([tip, tip + vec2(0.0, 4.5)], s);
         }
         Glyph::Rune => {
             let d = 7.0;

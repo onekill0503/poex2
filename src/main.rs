@@ -3,6 +3,7 @@
 mod config;
 mod copy;
 mod flip;
+mod invest;
 mod main_ui;
 mod market;
 mod mock;
