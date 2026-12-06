@@ -3,6 +3,7 @@
 mod config;
 mod copy;
 mod flip;
+mod icons;
 mod invest;
 mod main_ui;
 mod market;
@@ -299,6 +300,9 @@ impl eframe::App for App {
             self.exchange.set_league(league.clone());
             self.league = league;
         }
+        if let Some(snap) = self.prices.snapshot() {
+            icons::sync(&snap);
+        }
         let want = self.panel.is_none() && self.screen.is_none() && self.waystone.is_none();
         if want != self.passthrough {
             self.passthrough = want;
@@ -479,7 +483,7 @@ fn main() -> eframe::Result {
             options,
             Box::new(|cc| {
                 theme::apply_theme(&cc.egui_ctx);
-                Ok(Box::new(mock::MockApp::new()))
+                Ok(Box::new(mock::MockApp::new(&cc.egui_ctx)))
             }),
         );
     }
@@ -578,6 +582,11 @@ fn main() -> eframe::Result {
         let ua = poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &cfg.contact);
         let prices = start_feed(&cfg, &ua, &cc.egui_ctx, "prices.json");
         let exchange = start_feed(&cfg, &ua, &cc.egui_ctx, "exchange.json");
+        let repaint = cc.egui_ctx.clone();
+        icons::start(ua.clone(), move || {
+            repaint.request_repaint_of(egui::ViewportId::ROOT);
+            repaint.request_repaint_of(main_viewport());
+        });
         let service = (cfg.price_service_url.clone(), cfg.contact.clone());
         let league = cfg.league.clone();
         let mut main = main_ui::MainUi::new(cfg, regex_ui::RegexUi::new());

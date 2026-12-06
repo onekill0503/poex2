@@ -171,6 +171,7 @@ fn entry(kind: Kind, category: &str, name: &str, div: f64, volume: f64, drift: f
         volume: (kind == Kind::Currency).then_some(volume),
         listings: (kind == Kind::Unique).then_some(volume as u32),
         sparkline: week(name, drift),
+        icon: None,
     }
 }
 
@@ -227,9 +228,23 @@ pub fn snapshot(stale: bool) -> PriceSnapshot {
     if let Some(m) = entries.iter_mut().find(|e| e.name == "Mirror of Kalandra") {
         m.sparkline[2] = None;
     }
-    let mut spark = entry(Kind::Unique, "UniqueFoci", "The Eternal Spark", 0.35, 23.0, 1.5);
-    spark.base_type = Some("Crystal Focus".into());
-    entries.push(spark);
+    // New-league items and uniques have no embedded art: their icons come from the cache.
+    let art = |f: &str| Some(format!("https://web.poecdn.com/gen/image/{f}"));
+    #[rustfmt::skip]
+    let extra = [
+        (Kind::Currency, "LineageSupportGems", "Garukhan's Resolve", None, 485.2, 40.0, "WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvTmV3U3VwcG9ydC9MaW5lYWdlL0dhcnVraGFuIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/392773e9fd/Garukhan.png"),
+        (Kind::Currency, "LineageSupportGems", "Rakiata's Flow", None, 98.1, 25.0, "WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9OZXcvTmV3U3VwcG9ydC9MaW5lYWdlL1Jha2lhdGEiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/20a70b7bd3/Rakiata.png"),
+        (Kind::Unique, "UniqueArmours", "The Eternal Spark", Some("Crystal Focus"), 0.35, 23.0, "WzI1LDE0LHsiZiI6IjJESXRlbXMvT2ZmaGFuZC9Gb2NpL1VuaXF1ZXMvRXRlcm5hbFNwYXJrIiwidyI6MiwiaCI6Mywic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/97e8b781ae/EternalSpark.png"),
+        (Kind::Unique, "UniqueWeapons", "Redbeak", Some("Shortsword"), 7358.0, 12.0, "WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9PbmVIYW5kU3dvcmRzL1VuaXF1ZXMvUmVkYmVhayIsInciOjIsImgiOjMsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/33c430b8b4/Redbeak.png"),
+        (Kind::Unique, "UniqueAccessories", "Headhunter", Some("Heavy Belt"), 87.7, 817.0, "WzI1LDE0LHsiZiI6IjJESXRlbXMvQmVsdHMvVW5pcXVlcy9IZWFkaHVudGVyIiwidyI6MiwiaCI6MSwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/24accb4eec/Headhunter.png"),
+        (Kind::Unique, "UniqueAccessories", "Astramentis", Some("Stellar Amulet"), 0.184, 3786.0, "WzI1LDE0LHsiZiI6IjJESXRlbXMvQW11bGV0cy9VbmlxdWVzL0FzdHJhbWVudGlzIiwidyI6MSwiaCI6MSwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/541d1c98f9/Astramentis.png"),
+    ];
+    for (kind, cat, name, base, div, n, file) in extra {
+        let mut e = entry(kind, cat, name, div, n, 1.5);
+        e.base_type = base.map(String::from);
+        e.icon = art(file);
+        entries.push(e);
+    }
     PriceSnapshot {
         league: "Mock League".into(),
         source: "poe.ninja (mock)".into(),
@@ -451,7 +466,7 @@ struct Dev {
 /// [`POEX2_HOVER=<row>`]. Regex: [`POEX2_REGEX_CAT=0..3`] [`POEX2_REGEX_PICK=id,id!,id>=70`]
 /// [`POEX2_REGEX_STATE=naming|modified`]. Update banner: [`POEX2_UPDATE=<version>`]
 /// [`POEX2_UPDATE_PHASE=<percent>|failed`]. Settings: [`POEX2_CHAT=1`] (sample chat commands)
-/// (picks are also saved as an in-memory preset).
+/// (picks are also saved as an in-memory preset). Title bar: [`POEX2_ICON_SYNC=<done>/<total>[/<failed>]`].
 struct Shot {
     path: String,
     frame: u32,
@@ -513,7 +528,7 @@ fn env_usize(k: &str) -> Option<usize> {
 }
 
 impl MockApp {
-    pub fn new() -> Self {
+    pub fn new(ctx: &egui::Context) -> Self {
         let data = crate::load_data();
         if let Ok(d) = &data {
             theme::init_tags(d);
@@ -563,6 +578,19 @@ impl MockApp {
         let mut snap = real.unwrap_or_else(|| snapshot(stale));
         if std::env::var("POEX2_OTHER_LEAGUE").is_ok() {
             snap.league = "Standard".into();
+        }
+        // `POEX2_ICON_SYNC=<done>/<total>[/<failed>]` fixes the title bar's icon sync state;
+        // otherwise missing icons are downloaded as in the app.
+        match std::env::var("POEX2_ICON_SYNC").ok().map(|v| v.split('/').map(|n| n.parse::<usize>().unwrap_or(0)).collect::<Vec<_>>()) {
+            Some(v) => {
+                let (done, total, failed) = (v.first().copied().unwrap_or(0), v.get(1).copied().unwrap_or(0), v.get(2).copied().unwrap_or(0));
+                let finished = (done + failed >= total).then(std::time::Instant::now);
+                crate::icons::set_progress(crate::icons::Progress { done, total, failed, finished });
+            }
+            None => {
+                let repaint = ctx.clone();
+                crate::icons::start(poex2_net::user_agent(env!("CARGO_PKG_VERSION"), "mock"), move || repaint.request_repaint());
+            }
         }
         main.snapshot = Some(Arc::new(snap));
         main.exchange = Some(Arc::new(exchange()));
@@ -704,6 +732,9 @@ impl eframe::App for MockApp {
                     std::process::exit(0);
                 })));
             }
+        }
+        if let Some(s) = &self.main.snapshot {
+            crate::icons::sync(s);
         }
         let was_stale = self.dev.stale;
         let dev = &mut self.dev;

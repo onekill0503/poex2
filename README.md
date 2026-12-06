@@ -106,6 +106,11 @@ capture of the Runeshape Combinations panel.
 Optional `config.toml` next to the exe, or `%APPDATA%\poex2\config.toml`. Missing file means defaults.
 The Settings page writes the same file; changes apply when you save.
 
+Item art that is not built in (new-league items, uniques) is downloaded from the price snapshot's
+icon URLs (https, `web.poecdn.com` / `poe.ninja` only) into `%LOCALAPPDATA%\poex2\cache\icons`
+(`~/Library/Caches/poex2/icons` on macOS, `$XDG_CACHE_HOME/poex2/icons` elsewhere), at most 4000
+files. Deleting the folder is safe; the title bar shows progress while icons sync.
+
 ```toml
 league = "Standard"
 price_check_hotkey = "ctrl+d"

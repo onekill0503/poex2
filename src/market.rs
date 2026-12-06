@@ -173,7 +173,7 @@ pub(crate) fn icon(p: &egui::Painter, center: egui::Pos2, px: f32, name: &str) {
     match icon_tex(currency(name).0) {
         Some(t) => {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            p.image(t.id(), Rect::from_center_size(center, vec2(px, px)), uv, Color32::WHITE);
+            p.image(t.id(), theme::icon_rect(&t, center, px), uv, Color32::WHITE);
         }
         None if px >= 28.0 => {
             theme::socket(p, center, px / 2.0);
@@ -841,6 +841,7 @@ mod tests {
             volume: None,
             listings: None,
             sparkline: vec![Some(10.0), None, Some(-50.0)],
+            icon: None,
         };
         // Cumulative: +10% vs a week ago, a gap, then -50% vs a week ago.
         let h = history(&e, 2.0);

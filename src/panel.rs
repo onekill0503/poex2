@@ -379,10 +379,10 @@ fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search
                 ui.add_space(10.0);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                if let Some(t) = icon_tex(currency(&it.name).0) {
+                if let Some(t) = icon_tex(currency(entry.map_or(&it.name, |e| &e.name)).0) {
                     let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
                     socket(ui.painter(), r.center(), 20.0);
-                    ui.painter().image(t.id(), Rect::from_center_size(r.center(), vec2(30.0, 30.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    ui.painter().image(t.id(), crate::theme::icon_rect(&t, r.center(), 30.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                     ui.add_space(4.0);
                 }
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {

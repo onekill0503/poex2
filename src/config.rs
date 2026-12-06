@@ -85,6 +85,19 @@ pub fn path() -> Option<PathBuf> {
     c.iter().find(|p| p.is_file()).or(c.last()).cloned()
 }
 
+/// Per-user cache: `%LOCALAPPDATA%\poex2\cache` on Windows, `~/Library/Caches/poex2` on macOS,
+/// `$XDG_CACHE_HOME/poex2` (or `~/.cache/poex2`) elsewhere.
+pub fn cache_dir() -> Option<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if cfg!(windows) {
+        var("LOCALAPPDATA").or_else(|| var("USERPROFILE").map(|p| p.join("AppData").join("Local"))).map(|p| p.join("poex2").join("cache"))
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|h| h.join("Library").join("Caches").join("poex2"))
+    } else {
+        var("XDG_CACHE_HOME").or_else(|| var("HOME").map(|h| h.join(".cache"))).map(|p| p.join("poex2"))
+    }
+}
+
 pub fn save(cfg: &Config) -> Result<PathBuf, String> {
     let path = path().ok_or("no place to save config.toml")?;
     let text = toml::to_string(cfg).map_err(|e| e.to_string())?;

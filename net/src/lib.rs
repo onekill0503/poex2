@@ -25,6 +25,26 @@ fn agent(user_agent: &str) -> ureq::Agent {
         .into()
 }
 
+/// Item art from an allow-listed https host (`poex2_types::icon_url_ok`): no redirects, at most 512 KB.
+pub fn fetch_icon(url: &str, user_agent: &str) -> Result<Vec<u8>, String> {
+    if !poex2_types::icon_url_ok(url) {
+        return Err("icon URL not allowed".into());
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .https_only(true)
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(15)))
+        .user_agent(user_agent)
+        .build()
+        .into();
+    let mut resp = agent.get(url).call().map_err(|e| e.to_string())?;
+    if resp.status() != 200 {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    resp.body_mut().with_config().limit(512 << 10).read_to_vec().map_err(|e| e.to_string())
+}
+
 fn encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -98,5 +118,12 @@ mod tests {
     fn encodes_league() {
         assert_eq!(super::encode("Fate of the Vaal"), "Fate%20of%20the%20Vaal");
         assert_eq!(super::encode("Standard"), "Standard");
+    }
+
+    #[test]
+    fn refuses_other_icon_hosts() {
+        for url in ["http://web.poecdn.com/a.png", "https://example.com/a.png", "file:///etc/passwd"] {
+            assert_eq!(super::fetch_icon(url, "test").unwrap_err(), "icon URL not allowed");
+        }
     }
 }

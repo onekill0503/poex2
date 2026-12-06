@@ -10,6 +10,7 @@ use eframe::egui::{
 use poex2_parser::{Data, Ns};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const BG: Color32 = Color32::from_rgb(0x0F, 0x0C, 0x0A);
 /// Panels (plates) sit on the canvas.
@@ -342,6 +343,9 @@ const ICON_BYTES: [(&str, &[u8]); 3] = [
 
 pub(crate) fn decode_png(bytes: &[u8]) -> Option<([usize; 2], Vec<u8>)> {
     let mut r = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().ok()?;
+    if r.info().width > 2048 || r.info().height > 2048 {
+        return None;
+    }
     let mut buf = vec![0; r.output_buffer_size()?];
     let info = r.next_frame(&mut buf).ok()?;
     if info.bit_depth != png::BitDepth::Eight {
@@ -409,27 +413,109 @@ pub(crate) fn currency(name: &str) -> (&str, &str) {
 
 include!(concat!(env!("OUT_DIR"), "/item_icons.rs"));
 
-/// Item and currency icons are embedded (see `build.rs`); decoded on first use.
+/// Item and currency icons: embedded (see `build.rs`), else downloaded (`icons`). Textures are
+/// made on first draw, shrunk to `ICON_PX`, and dropped when not drawn for `TEX_IDLE` or when
+/// more than `TEX_MAX` are held.
 struct Items {
     ctx: egui::Context,
     files: HashMap<&'static str, &'static [u8]>,
-    cache: Mutex<HashMap<String, Option<egui::TextureHandle>>>,
+    cache: Mutex<TexCache>,
 }
+
+struct TexCache {
+    map: HashMap<String, (Option<egui::TextureHandle>, Instant)>,
+    swept: Instant,
+}
+
 static ITEMS: OnceLock<Items> = OnceLock::new();
+pub(crate) const ICON_PX: usize = 64;
+const TEX_MAX: usize = 256;
+const TEX_IDLE: Duration = Duration::from_secs(60);
+const SWEEP_EVERY: Duration = Duration::from_secs(5);
 
 fn init_items(ctx: &egui::Context) {
-    ITEMS.get_or_init(|| Items { ctx: ctx.clone(), files: ITEM_ICONS.iter().chain(&ICON_BYTES).copied().collect(), cache: Mutex::new(HashMap::new()) });
+    ITEMS.get_or_init(|| Items {
+        ctx: ctx.clone(),
+        files: ITEM_ICONS.iter().chain(&ICON_BYTES).copied().collect(),
+        cache: Mutex::new(TexCache { map: HashMap::new(), swept: Instant::now() }),
+    });
+}
+
+pub(crate) fn embedded(name: &str) -> bool {
+    ITEMS.get().is_some_and(|it| it.files.contains_key(name))
 }
 
 pub(crate) fn icon_tex(name: &str) -> Option<egui::TextureHandle> {
     let it = ITEMS.get()?;
-    let mut cache = it.cache.lock().ok()?;
-    if let Some(t) = cache.get(name) {
+    let mut c = it.cache.lock().ok()?;
+    let now = Instant::now();
+    if now - c.swept > SWEEP_EVERY {
+        c.swept = now;
+        c.map.retain(|_, (_, used)| now - *used < TEX_IDLE);
+        if c.map.len() > TEX_MAX {
+            let mut used: Vec<Instant> = c.map.values().map(|v| v.1).collect();
+            used.sort_unstable();
+            let cut = used[used.len() - TEX_MAX];
+            c.map.retain(|_, (_, u)| *u >= cut);
+        }
+    }
+    if let Some((t, used)) = c.map.get_mut(name) {
+        *used = now;
         return t.clone();
     }
-    let t = decode_png(it.files.get(name)?).map(|(size, buf)| it.ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied(size, &buf), egui::TextureOptions::LINEAR));
-    cache.insert(name.to_string(), t.clone());
+    let disk;
+    let bytes = match it.files.get(name) {
+        Some(b) => *b,
+        // Not cached until the file exists: a download may still bring it.
+        None => {
+            disk = std::fs::read(crate::icons::cached(name)?).ok()?;
+            &disk[..]
+        }
+    };
+    let t = decode_png(bytes).map(|(size, buf)| {
+        let (size, buf) = shrink(size, buf, ICON_PX);
+        it.ctx.load_texture(name, egui::ColorImage::from_rgba_unmultiplied(size, &buf), egui::TextureOptions::LINEAR)
+    });
+    c.map.insert(name.to_string(), (t.clone(), now));
     t
+}
+
+/// Box filter down to at most `max` px on the long edge, keeping the aspect; alpha-weighted so
+/// transparent pixels do not darken the edges.
+pub(crate) fn shrink(size: [usize; 2], rgba: Vec<u8>, max: usize) -> ([usize; 2], Vec<u8>) {
+    let [w, h] = size;
+    let long = w.max(h);
+    if long <= max {
+        return (size, rgba);
+    }
+    let (nw, nh) = ((w * max).div_ceil(long).max(1), (h * max).div_ceil(long).max(1));
+    let mut out = Vec::with_capacity(nw * nh * 4);
+    for y in 0..nh {
+        let (y0, y1) = (y * h / nh, ((y + 1) * h / nh).max(y * h / nh + 1));
+        for x in 0..nw {
+            let (x0, x1) = (x * w / nw, ((x + 1) * w / nw).max(x * w / nw + 1));
+            let mut acc = [0u64; 4];
+            for sy in y0..y1 {
+                for p in rgba[(sy * w + x0) * 4..(sy * w + x1) * 4].as_chunks::<4>().0 {
+                    let a = u64::from(p[3]);
+                    for k in 0..3 {
+                        acc[k] += u64::from(p[k]) * a;
+                    }
+                    acc[3] += a;
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)) as u64;
+            let rgb = |k: usize| acc[k].checked_div(acc[3]).unwrap_or(0) as u8;
+            out.extend([rgb(0), rgb(1), rgb(2), (acc[3] / n) as u8]);
+        }
+    }
+    ([nw, nh], out)
+}
+
+/// Where to draw `t` inside a `px` square at `center`, keeping its aspect (unique art is often 2x3).
+pub(crate) fn icon_rect(t: &egui::TextureHandle, center: egui::Pos2, px: f32) -> Rect {
+    let s = t.resolution_vec2();
+    Rect::from_center_size(center, s * (px / s.x.max(s.y).max(1.0)))
 }
 
 pub(crate) fn semi(size: f32) -> FontId {
@@ -643,4 +729,17 @@ pub(crate) fn row_hover(ui: &egui::Ui, id: Id) -> f32 {
     let prev: Option<Rect> = ui.ctx().data(|d| d.get_temp(id));
     let hov = prev.is_some_and(|r| ui.rect_contains_pointer(r));
     ui.ctx().animate_bool_with_time(id.with("hover"), hov, 0.1)
+}
+
+#[cfg(test)]
+mod icon_tests {
+    #[test]
+    fn shrinks_keeping_aspect() {
+        let (size, buf) = super::shrink([94, 141], vec![200; 94 * 141 * 4], 64);
+        assert_eq!(size, [43, 64]);
+        assert_eq!(buf.len(), 43 * 64 * 4);
+        assert!(buf.iter().all(|v| *v == 200));
+        let (size, _) = super::shrink([64, 64], vec![0; 64 * 64 * 4], 64);
+        assert_eq!(size, [64, 64]);
+    }
 }

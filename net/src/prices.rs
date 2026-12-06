@@ -286,6 +286,7 @@ mod tests {
                 volume: Some(12.0),
                 listings: None,
                 sparkline: vec![Some(1.0), None],
+                icon: None,
             }],
         };
         let path = std::env::temp_dir().join(format!("poex2-net-test-{}", std::process::id())).join("prices.json");

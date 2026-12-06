@@ -6,7 +6,7 @@ use crate::market::Market;
 use crate::panel::{self, ABOUT};
 use crate::regex_ui::RegexUi;
 use crate::theme::{
-    self, ACCENT, AMBER, BG, BLOOD, BRONZE, Btn, FAINT, FRAME, LINE, LINE_HI, LOGO_GOLD, LOGO_HERO, MUTED, RED, SP_L,
+    self, ACCENT, AMBER, BG, BLOOD, BRONZE, Btn, FAINT, FRAME, GREEN, LINE, LINE_HI, LOGO_GOLD, LOGO_HERO, MUTED, RED, SP_L,
     SP_M, SP_S, SURFACE, T_DISPLAY, TEXT, button, cinzel, cinzel_b, disp, heading, logo_tex, plated, row_hover, txt,
 };
 use eframe::egui::{self, Align, Align2, Color32, CursorIcon, Id, Key, Layout, Margin, Rect, ResizeDirection, Sense, Stroke, ViewportCommand, pos2, vec2};
@@ -251,7 +251,9 @@ impl MainUi {
             theme::diamond(p, pos2(pill.left() + 9.0, y), 2.5, ACCENT.gamma_multiply(0.8));
             p.galley(pos2(pill.left() + 17.0, y - g.size().y / 2.0), g, MUTED);
             ui.interact(pill, Id::unique("titlebar_league"), Sense::hover()).on_hover_text("League for prices and trade searches (Settings)");
+            x = pill.right() + 12.0;
         }
+        icon_sync(ui, x, y);
         let close_tip = if self.tray { "Hide to tray (PoEx2 keeps running)" } else { "Close" };
         let buttons: [(&str, ViewportCommand); 3] = [
             (close_tip, ViewportCommand::Close),
@@ -682,6 +684,57 @@ fn about_section(ui: &mut egui::Ui, s: &mut Settings, shared: &update::Shared) {
 }
 
 /// Invisible strips along the window's edges and corners that start an OS resize.
+/// Icon download state after the league badge: progress while syncing, a check that fades out
+/// when done, a muted warning while some icons failed. Repaints only while something changes.
+fn icon_sync(ui: &egui::Ui, x: f32, y: f32) {
+    const SHOW: f32 = 3.0;
+    const FADE: f32 = 1.0;
+    let s = crate::icons::progress();
+    let p = ui.painter();
+    let font = egui::FontId::proportional(11.0);
+    let where_ = crate::icons::dir().map(|d| format!("\n{}", d.display())).unwrap_or_default();
+    let rect = match s.finished {
+        None if s.total > 0 => {
+            let g = p.layout_no_wrap(format!("Syncing icons {}/{}", s.done, s.total), font, FAINT);
+            let bar = Rect::from_min_size(pos2(x + g.size().x + 8.0, y - 1.5), vec2(44.0, 3.0));
+            p.galley(pos2(x, y - g.size().y / 2.0), g, FAINT);
+            p.rect_filled(bar, 1.5, LINE_HI);
+            let frac = s.done as f32 / s.total as f32;
+            p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height())), 1.5, ACCENT.gamma_multiply(0.75));
+            let tip = format!("Downloading art for items without a built-in icon (new items, uniques).{where_}");
+            Some((Rect::from_min_max(pos2(x, y - 8.0), pos2(bar.right(), y + 8.0)), tip))
+        }
+        Some(_) if s.failed > 0 => {
+            let c = pos2(x + 6.0, y);
+            let col = AMBER.gamma_multiply(0.55);
+            p.add(egui::Shape::convex_polygon(vec![c + vec2(0.0, -6.0), c + vec2(6.5, 5.0), c + vec2(-6.5, 5.0)], Color32::TRANSPARENT, Stroke::new(1.0, col)));
+            p.vline(c.x, (c.y - 2.5)..=(c.y + 1.0), Stroke::new(1.2, col));
+            p.circle_filled(c + vec2(0.0, 3.0), 0.7, col);
+            let n = s.failed;
+            let tip = format!("{n} icon{} could not be downloaded; they show a placeholder until the next start.", if n == 1 { "" } else { "s" });
+            Some((Rect::from_center_size(c, vec2(14.0, 14.0)), tip))
+        }
+        Some(t) if s.total > 0 => {
+            let age = t.elapsed().as_secs_f32();
+            let a = 1.0 - ((age - SHOW) / FADE).clamp(0.0, 1.0);
+            if a > 0.0 {
+                ui.ctx().request_repaint_after(if age < SHOW { std::time::Duration::from_secs_f32(SHOW - age) } else { std::time::Duration::from_millis(33) });
+                let col = GREEN.gamma_multiply(0.8 * a);
+                let c = pos2(x + 5.0, y);
+                p.line_segment([c + vec2(-4.0, 0.0), c + vec2(-1.0, 3.0)], Stroke::new(1.4, col));
+                p.line_segment([c + vec2(-1.0, 3.0), c + vec2(4.5, -3.5)], Stroke::new(1.4, col));
+                let g = p.layout_no_wrap("Icons up to date".into(), font, FAINT.gamma_multiply(a));
+                p.galley(pos2(x + 15.0, y - g.size().y / 2.0), g, FAINT);
+            }
+            None
+        }
+        _ => None,
+    };
+    if let Some((r, tip)) = rect {
+        ui.interact(r, Id::unique("titlebar_icons"), Sense::hover()).on_hover_text(tip);
+    }
+}
+
 fn resize_edges(ui: &egui::Ui) {
     use CursorIcon as C;
     use ResizeDirection as D;

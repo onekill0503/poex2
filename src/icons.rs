@@ -1,0 +1,227 @@
+//! Art for priced items without an embedded icon (new-league items, uniques): one background
+//! thread downloads the snapshot's icon URLs into the per-user cache; textures are made lazily by
+//! `theme::icon_tex`.
+use poex2_types::PriceSnapshot;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, Weak};
+use std::time::{Duration, Instant};
+
+const MAX_FILES: usize = 4000;
+const PAUSE: Duration = Duration::from_millis(150);
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Progress {
+    pub done: usize,
+    pub total: usize,
+    /// Wanted icons that failed twice this session; not tried again until restart.
+    pub failed: usize,
+    /// Set once the queue is empty.
+    pub finished: Option<Instant>,
+}
+
+#[derive(Default)]
+struct State {
+    progress: Progress,
+    /// Item name to its cached file.
+    files: HashMap<String, PathBuf>,
+}
+
+type Want = Vec<(String, String)>;
+
+static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
+static TX: OnceLock<Sender<Want>> = OnceLock::new();
+static LAST: Mutex<Weak<PriceSnapshot>> = Mutex::new(Weak::new());
+
+fn state() -> MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn dir() -> Option<PathBuf> {
+    crate::config::cache_dir().map(|d| d.join("icons"))
+}
+
+/// FNV-1a of the URL: stable across builds, and new art gets a new file.
+pub fn file_name(url: &str) -> String {
+    let h = url.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    format!("{h:016x}.png")
+}
+
+pub fn cached(name: &str) -> Option<PathBuf> {
+    state().files.get(name).cloned()
+}
+
+pub fn progress() -> Progress {
+    state().progress
+}
+
+pub fn set_progress(p: Progress) {
+    state().progress = p;
+}
+
+/// Starts the download thread; `repaint` runs whenever an icon lands or the progress changes.
+pub fn start(ua: String, repaint: impl Fn() + Send + 'static) {
+    let Some(dir) = dir() else { return };
+    let (tx, rx) = channel();
+    if TX.set(tx).is_ok() {
+        let _ = std::thread::Builder::new().name("icons".into()).spawn(move || run(&rx, &dir, &ua, &repaint));
+    }
+}
+
+/// Points the cache at `snap`'s art. Cheap while the snapshot is unchanged, so call it every frame.
+/// Without a download thread (mock) only files already cached are used.
+pub fn sync(snap: &Arc<PriceSnapshot>) {
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if std::ptr::eq(last.as_ptr(), Arc::as_ptr(snap)) {
+            return;
+        }
+        *last = Arc::downgrade(snap);
+    }
+    let mut seen = HashSet::new();
+    let want: Want = snap
+        .entries
+        .iter()
+        .filter_map(|e| Some((e.name.clone(), e.icon.clone()?)))
+        .filter(|(n, u)| poex2_types::icon_url_ok(u) && !crate::theme::embedded(n) && seen.insert(n.clone()))
+        .collect();
+    match TX.get() {
+        Some(tx) => drop(tx.send(want)),
+        None => {
+            if let Some(d) = dir() {
+                state().files = plan(&d, want, &HashSet::new()).0;
+            }
+        }
+    }
+}
+
+/// Cached files for `want`, what is left to download, and how many were skipped as failed.
+fn plan(dir: &Path, want: Want, failed: &HashSet<String>) -> (HashMap<String, PathBuf>, Want, usize) {
+    let (mut files, mut todo, mut skipped) = (HashMap::new(), Vec::new(), 0);
+    for (name, url) in want {
+        let path = dir.join(file_name(&url));
+        if path.is_file() {
+            files.insert(name, path);
+        } else if failed.contains(&url) {
+            skipped += 1;
+        } else {
+            todo.push((name, url));
+        }
+    }
+    (files, todo, skipped)
+}
+
+/// When `adding` more would pass `MAX_FILES`, deletes cached files outside `keep`. Returns the
+/// number of files left.
+fn prune(dir: &Path, keep: &HashSet<PathBuf>, adding: usize) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let files: Vec<PathBuf> = rd.filter_map(|e| Some(e.ok()?.path())).collect();
+    if files.len() + adding <= MAX_FILES {
+        return files.len();
+    }
+    files.iter().filter(|f| keep.contains(*f) || std::fs::remove_file(f).is_err()).count()
+}
+
+fn run(rx: &Receiver<Want>, dir: &Path, ua: &str, repaint: &dyn Fn()) {
+    let mut failed = HashSet::new();
+    let mut next = None;
+    'jobs: loop {
+        let Some(want) = next.take().or_else(|| rx.recv().ok()) else { return };
+        let (files, mut todo, skipped) = plan(dir, want, &failed);
+        let keep: HashSet<PathBuf> = files.values().cloned().collect();
+        todo.truncate(MAX_FILES.saturating_sub(prune(dir, &keep, todo.len())));
+        {
+            let mut s = state();
+            s.files = files;
+            s.progress = match (todo.len(), skipped) {
+                (0, 0) => Progress::default(),
+                (0, f) => Progress { failed: f, finished: Some(Instant::now()), ..Default::default() },
+                (n, f) => Progress { done: 0, total: n, failed: f, finished: None },
+            };
+        }
+        repaint();
+        let mut queue: VecDeque<(String, String, Option<Instant>)> = todo.into_iter().map(|(n, u)| (n, u, None)).collect();
+        if queue.is_empty() {
+            continue;
+        }
+        while let Some((name, url, retry_at)) = queue.pop_front() {
+            let wait = retry_at.map_or(PAUSE, |t| t.saturating_duration_since(Instant::now()).max(PAUSE));
+            match rx.recv_timeout(wait) {
+                Ok(w) => {
+                    next = Some(w);
+                    continue 'jobs;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let path = dir.join(file_name(&url));
+            match fetch(&url, &path, ua) {
+                Ok(()) => {
+                    let mut s = state();
+                    s.files.insert(name, path);
+                    s.progress.done += 1;
+                }
+                Err(_) if retry_at.is_none() => queue.push_back((name, url, Some(Instant::now() + RETRY_AFTER))),
+                Err(e) => {
+                    eprintln!("poex2: icon for {name}: {e}");
+                    failed.insert(url);
+                    state().progress.failed += 1;
+                }
+            }
+            repaint();
+        }
+        state().progress.finished = Some(Instant::now());
+        repaint();
+    }
+}
+
+/// Downloads, checks it decodes as a PNG, then writes via a temp file so a partial file is never
+/// taken for an icon.
+fn fetch(url: &str, path: &Path, ua: &str) -> Result<(), String> {
+    let bytes = poex2_net::fetch_icon(url, ua)?;
+    crate::theme::decode_png(&bytes).ok_or("not a PNG")?;
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("part");
+    std::fs::write(&tmp, &bytes).and_then(|()| std::fs::rename(&tmp, path)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_are_stable() {
+        // FNV-1a 64 reference values.
+        assert_eq!(file_name(""), "cbf29ce484222325.png");
+        assert_eq!(file_name("a"), "af63dc4c8601ec8c.png");
+        let url = "https://web.poecdn.com/gen/image/WzI1/33c430b8b4/Redbeak.png";
+        assert_eq!(file_name(url), file_name(url));
+        assert_ne!(file_name(url), file_name(&url.replace("Redbeak", "Bluetongue")));
+    }
+
+    #[test]
+    fn plans_and_prunes() {
+        let dir = std::env::temp_dir().join(format!("poex2-icons-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b, c) = ("https://web.poecdn.com/a.png", "https://web.poecdn.com/b.png", "https://web.poecdn.com/c.png");
+        std::fs::write(dir.join(file_name(a)), b"x").unwrap();
+        std::fs::write(dir.join("stale.png"), b"x").unwrap();
+        let want = vec![("A".to_string(), a.to_string()), ("B".into(), b.into()), ("C".into(), c.into())];
+        let (files, todo, skipped) = plan(&dir, want, &HashSet::from([c.to_string()]));
+        assert_eq!(files.get("A"), Some(&dir.join(file_name(a))));
+        assert_eq!(todo, vec![("B".to_string(), b.to_string())]);
+        assert_eq!(skipped, 1);
+        let keep: HashSet<PathBuf> = files.values().cloned().collect();
+        assert_eq!(prune(&dir, &keep, 1), 2, "under the cap nothing is deleted");
+        assert_eq!(prune(&dir, &keep, MAX_FILES), 1, "over the cap only wanted files stay");
+        assert!(dir.join(file_name(a)).is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
