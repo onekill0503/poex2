@@ -11,7 +11,9 @@ use eframe::egui::{
 };
 use poex2_net::{Query, StatQuery};
 use poex2_parser::{Data, ModKind, Ns, ParsedItem, Properties, Rarity, StatId};
-use poex2_types::{Kind, PriceEntry, PriceSnapshot};
+use crate::flip;
+use crate::market::{compact, shown_price};
+use poex2_types::{ExchangeSnapshot, Kind, PriceEntry, PriceSnapshot};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -104,6 +106,49 @@ pub struct PanelState {
     pub search: Search,
     /// Listing row whose details are shown regardless of hover (screenshots).
     pub pinned_listing: Option<usize>,
+    /// Unique picked from an unidentified item's candidates; searched by name.
+    guess: Option<String>,
+    lookup: Lookup,
+}
+
+/// What the popup shows from the snapshots, built once per snapshot pair rather than per frame.
+#[derive(Default)]
+struct Lookup {
+    key: (usize, u64, usize, u64),
+    /// The item against the base currencies, from the exchange digest.
+    rates: Vec<flip::Row>,
+    hour: u64,
+    /// Unidentified uniques: priced uniques on the same base, dearest first.
+    guesses: Vec<Guess>,
+}
+
+struct Guess {
+    name: String,
+    price: (f64, &'static str),
+    listings: Option<u32>,
+}
+
+fn unidentified_unique(it: &ParsedItem) -> bool {
+    it.rarity == Rarity::Unique && it.unidentified
+}
+
+/// The base type of an unidentified unique (its only name line).
+fn base_name(it: &ParsedItem) -> String {
+    it.info.as_ref().map_or_else(|| it.name.clone(), |i| i.name.to_string())
+}
+
+/// Priced uniques whose base is `base` (any case), dearest first.
+fn guesses(snap: &PriceSnapshot, base: &str) -> Vec<Guess> {
+    let mut v: Vec<&PriceEntry> =
+        snap.entries.iter().filter(|e| e.kind == Kind::Unique && e.base_type.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(base))).collect();
+    v.sort_by(|a, b| b.value_divine.total_cmp(&a.value_divine));
+    v.into_iter().map(|e| Guess { name: e.name.clone(), price: shown_price(snap, e), listings: e.listings }).collect()
+}
+
+/// `n` items at the reference mid (exalted) and at the exchange's hourly low and high (in its pay currency).
+fn stack_total(n: u32, mid: Option<f64>, rate: Option<&flip::Row>) -> (Option<f64>, Option<(f64, f64)>) {
+    let n = f64::from(n);
+    (mid.map(|m| m * n), rate.map(|r| (r.buy * n, r.sell * n)))
 }
 
 fn fmt(v: f64, dp: bool) -> String {
@@ -196,7 +241,24 @@ impl PanelState {
             corrupted: Tri::Any,
             search: Search::Idle,
             pinned_listing: None,
+            guess: None,
+            lookup: Lookup::default(),
         }
+    }
+
+    fn refresh(&mut self, snap: Option<&PriceSnapshot>, ex: Option<&ExchangeSnapshot>) {
+        let Ok(it) = &self.item else { return };
+        let key = (snap.map_or(0, |s| std::ptr::from_ref(s) as usize), snap.map_or(0, |s| s.fetched_at), ex.map_or(0, |e| std::ptr::from_ref(e) as usize), ex.map_or(0, |e| e.hour));
+        if self.lookup.key == key {
+            return;
+        }
+        let guessing = unidentified_unique(it);
+        self.lookup = Lookup {
+            key,
+            rates: ex.filter(|_| !guessing).map(|e| flip::rates_for(e, &it.name)).unwrap_or_default(),
+            hour: ex.map_or(0, |e| e.hour),
+            guesses: snap.filter(|_| guessing).map(|s| guesses(s, &base_name(it))).unwrap_or_default(),
+        };
     }
 }
 
@@ -300,6 +362,11 @@ impl PanelState {
         let it = self.item.as_ref().map_err(|e| format!("Cannot search: {e}"))?;
         let mut q = Query::default();
         match it.rarity {
+            Rarity::Unique if it.unidentified => {
+                q.name = self.guess.clone();
+                q.base = Some(base_name(it));
+                q.unique = true;
+            }
             Rarity::Unique => {
                 q.name = Some(it.info.as_ref().map_or(it.name.clone(), |i| i.name.to_string()));
                 q.base = it.base.as_ref().map(|b| b.name.to_string()).or(it.base_line.clone());
@@ -360,14 +427,15 @@ pub(crate) fn glow_rule(ui: &egui::Ui, left: f32, right: f32, y: f32, color: Col
 }
 
 /// Item identity and, for priced items, what it is worth: one block, read in one glance.
-fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search: &Search) {
+fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search: &Search, lookup: &Lookup) {
     let color = rarity_color(it.rarity);
-    let priced = matches!(it.rarity, Rarity::Currency | Rarity::Unique | Rarity::Gem);
-    let entry = snap.and_then(|s| find_price(s, it));
+    // An unidentified unique has no name to price: its candidates are listed below instead.
+    let priced = matches!(it.rarity, Rarity::Currency | Rarity::Unique | Rarity::Gem) && !unidentified_unique(it);
+    let entry = snap.filter(|_| priced).and_then(|s| find_price(s, it));
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             if priced {
-                price_block(ui, it, snap, entry);
+                price_block(ui, it, snap, entry, lookup.rates.is_empty());
                 ui.add_space(10.0);
             } else if let Some((first, mid)) = spread(search) {
                 // No reference price for rares: the trade result is the price.
@@ -396,6 +464,10 @@ fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search
     if let (Some(s), Some(e)) = (snap, entry) {
         ui.add_space(6.0);
         market(ui, s, e);
+    }
+    if !lookup.rates.is_empty() {
+        ui.add_space(6.0);
+        exchange(ui, it, snap.zip(entry).and_then(|(s, e)| crate::market::exalted(s, e)), lookup);
     }
     ui.add_space(8.0);
     let r = ui.available_rect_before_wrap();
@@ -497,7 +569,7 @@ fn subline(ui: &mut egui::Ui, it: &ParsedItem) {
     });
 }
 
-fn price_block(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, entry: Option<&PriceEntry>) {
+fn price_block(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, entry: Option<&PriceEntry>, stack: bool) {
     ui.with_layout(Layout::top_down(Align::Max), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         let Some(e) = entry else {
@@ -517,7 +589,7 @@ fn price_block(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>,
                 amount(ui, bold(num(e.value_divine), 26.0, ACCENT), "div", 24.0);
             }
         }
-        if let Some(n) = it.stack_size.filter(|s| s.value > 1).map(|s| s.value as f64) {
+        if let Some(n) = it.stack_size.filter(|s| stack && s.value > 1).map(|s| s.value as f64) {
             let (v, cur) = exalted.map_or((e.value_divine * n, "div"), |x| (x * n, "ex"));
             amount(ui, txt(format!("stack {}", num(v)), 12.0, MUTED), cur, 15.0);
         }
@@ -560,6 +632,99 @@ fn market(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
             }
         });
     });
+}
+
+/// Hourly exchange rates against the base currencies and, for a stack, what it comes to.
+fn exchange(ui: &mut egui::Ui, it: &ParsedItem, mid: Option<f64>, lookup: &Lookup) {
+    egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::symmetric(10, 6)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.label(caps("Exchange", 10.0));
+        for r in &lookup.rates {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(txt("Buy", 11.5, FAINT));
+                ui.label(bold(flip::rate(r.buy), 12.5, TEXT));
+                ui.label(txt("\u{2013}", 11.5, FAINT));
+                ui.label(txt("Sell", 11.5, FAINT));
+                amount(ui, bold(flip::rate(r.sell), 12.5, TEXT), &r.pay, 15.0);
+                ui.label(txt("each", 11.5, FAINT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    amount(ui, txt(compact(r.volume as f64), 11.5, MUTED), &r.pay, 13.0).on_hover_text(format!("{} traded during the hour", r.pay));
+                    ui.label(txt("vol", 11.0, FAINT));
+                });
+            });
+        }
+        if let Some(n) = it.stack_size.map(|s| s.value).filter(|n| *n > 1) {
+            let first = lookup.rates.first();
+            let (total, range) = stack_total(n, mid, first);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(txt(format!("{n} \u{d7}"), 12.0, MUTED));
+                if let (Some(m), Some(t)) = (mid, total) {
+                    amount(ui, txt(num(m), 12.0, MUTED), "ex", 14.0);
+                    ui.label(txt("\u{2248}", 12.0, FAINT));
+                    amount(ui, bold(num(t), 13.0, ACCENT), "ex", 15.0).on_hover_text("At the reference price");
+                }
+                if let (Some((lo, hi)), Some(r)) = (range, first) {
+                    ui.label(txt(if total.is_some() { "\u{b7} exchange" } else { "exchange" }, 11.5, FAINT));
+                    amount(ui, txt(format!("{}\u{2013}{}", compact(lo), compact(hi)), 12.0, TEXT), &r.pay, 14.0);
+                }
+            });
+        }
+        let age = now().saturating_sub(lookup.hour);
+        let c = if age > flip::STALE_SECS { AMBER } else { FAINT };
+        ui.label(txt(format!("Currency Exchange \u{b7} hourly range \u{b7} ~{} old", ago(age)), 10.5, c));
+    });
+}
+
+/// Priced uniques an unidentified item could be. Returns the one clicked, to search by name.
+fn guess_list(ui: &mut egui::Ui, list: &[Guess], picked: Option<&str>) -> Option<String> {
+    if list.is_empty() {
+        ui.label(txt("No priced unique on this base", 12.5, MUTED));
+        return None;
+    }
+    let n = list.len();
+    ui.horizontal(|ui| {
+        let head = if n == 1 { "One priced unique on this base".to_string() } else { format!("Could be one of {n} uniques") };
+        ui.label(caps(&head, 11.0));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let (hi, lo) = (list[0].price, list[n - 1].price);
+            amount(ui, bold(compact(hi.0), 12.5, ACCENT), hi.1, 15.0);
+            if n > 1 {
+                ui.label(txt("\u{2013}", 12.0, FAINT));
+                amount(ui, bold(compact(lo.0), 12.5, TEXT), lo.1, 15.0);
+            }
+        });
+    });
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let base = ui.make_persistent_id("guesses");
+    let mut clicked = None;
+    for (i, g) in list.iter().enumerate() {
+        let id = base.with(i);
+        let hov = row_hover(ui, id);
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+        ui.ctx().data_mut(|d| d.insert_temp(id, rect));
+        let p = ui.painter();
+        if picked == Some(g.name.as_str()) {
+            wash(p, rect, ACCENT.gamma_multiply(0.10));
+        } else if hov > 0.0 {
+            p.rect_filled(rect, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8));
+        }
+        let y = rect.center().y;
+        crate::market::icon(p, pos2(rect.left() + 14.0, y), 22.0, &g.name);
+        p.text(pos2(rect.left() + 32.0, y), Align2::LEFT_CENTER, &g.name, FontId::proportional(13.0), UNIQUE);
+        crate::market::price_cell(p, rect.right() - 74.0, y, g.price, semi(13.0), TEXT);
+        if let Some(l) = g.listings {
+            p.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, format!("{} listed", compact(f64::from(l))), FontId::proportional(11.0), FAINT);
+        }
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Search trade for {}", g.name)).clicked() {
+            clicked = Some(g.name.clone());
+        }
+    }
+    ui.spacing_mut().item_spacing.y = 6.0;
+    clicked
 }
 
 fn match_label(m: MatchAs) -> (&'static str, Color32) {
@@ -688,7 +853,8 @@ fn disclosure(ui: &mut egui::Ui, id: Id, label: &str, add: impl FnOnce(&mut egui
 fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) -> bool {
     let base = ui.make_persistent_id("mods");
     ui.spacing_mut().item_spacing.y = 0.0;
-    if st.filters.is_empty() {
+    let hidden = st.item.as_ref().is_ok_and(|it| it.unidentified);
+    if st.filters.is_empty() && !hidden {
         ui.add_space(4.0);
         ui.label(txt("No modifiers recognised.", 12.5, MUTED));
     }
@@ -1101,18 +1267,29 @@ pub fn show(
     ui: &mut egui::Ui,
     st: &mut PanelState,
     snap: Option<&PriceSnapshot>,
+    ex: Option<&ExchangeSnapshot>,
     league: &str,
     searchable: bool,
 ) -> bool {
     let mut search = false;
     ui.spacing_mut().item_spacing.y = 6.0;
+    st.refresh(snap, ex);
     let rarity = st.item.as_ref().ok().map(|it| it.rarity);
+    let mut picked = None;
     match &st.item {
         Err(e) => status(ui, RED, &format!("Cannot read item: {e}")),
         Ok(it) => {
-            hero(ui, it, snap, &st.search);
+            hero(ui, it, snap, &st.search, &st.lookup);
+            if unidentified_unique(it) && snap.is_some() {
+                picked = guess_list(ui, &st.lookup.guesses, st.guess.as_deref());
+                ui.add_space(4.0);
+            }
             info(ui, it);
         }
+    }
+    if let Some(name) = picked.filter(|_| searchable && !matches!(st.search, Search::Searching)) {
+        st.guess = Some(name);
+        search = true;
     }
     if let Some(n) = other_league(snap, league) {
         status(ui, AMBER, &n);
@@ -1122,7 +1299,7 @@ pub fn show(
         && gear
     {
         ui.add_space(2.0);
-        search = mods(ui, st, searchable, r == Rarity::Unique);
+        search |= mods(ui, st, searchable, r == Rarity::Unique);
         results(ui, st, r == Rarity::Unique);
     } else {
         unknown_lines(ui, st);
@@ -1161,6 +1338,7 @@ pub fn overlay(
     pos: egui::Pos2,
     st: &mut PanelState,
     snap: Option<&PriceSnapshot>,
+    ex: Option<&ExchangeSnapshot>,
     league: &str,
     advanced: bool,
 ) -> (Rect, bool) {
@@ -1178,7 +1356,7 @@ pub fn overlay(
             let r = Rect::from_min_size(ui.cursor().min, vec2(372.0, h));
             ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
                 egui::ScrollArea::vertical().max_height(h).show(ui, |ui| {
-                    search = show(ui, st, snap, league, true);
+                    search = show(ui, st, snap, ex, league, true);
                 });
             });
         });
@@ -1239,6 +1417,15 @@ mod tests {
     }
 
     #[test]
+    fn unidentified_unique_query() {
+        let text = "Item Class: Amulets\nRarity: Unique\nStellar Amulet\n--------\nItem Level: 79\n--------\nUnidentified\n";
+        let q = query(text, |_| {});
+        assert!(q.contains(r#""type":"Stellar Amulet""#) && q.contains(r#""rarity":{"option":"unique"}"#) && !q.contains(r#""name""#), "{q}");
+        let q = query(text, |st| st.guess = Some("Astramentis".into()));
+        assert!(q.contains(r#""name":"Astramentis""#), "{q}");
+    }
+
+    #[test]
     fn shape_ignores_numbers() {
         assert_eq!(super::shape("+4.4% to Critical Hit Chance"), "+#% to Critical Hit Chance");
         assert_eq!(super::shape("Adds 32 to 59 Physical Damage"), super::shape("Adds 1 to 2 Physical Damage"));
@@ -1248,6 +1435,49 @@ mod tests {
 #[cfg(test)]
 mod other_league_tests {
     use super::*;
+
+    fn unique(name: &str, base: &str, div: f64) -> PriceEntry {
+        PriceEntry {
+            kind: Kind::Unique,
+            category: String::new(),
+            id: name.into(),
+            name: name.into(),
+            base_type: Some(base.into()),
+            value_divine: div,
+            value_exalted: None,
+            volume: None,
+            listings: Some(3),
+            sparkline: vec![],
+            icon: None,
+            implicits: vec![],
+            mods: vec![],
+            flavour: None,
+        }
+    }
+
+    #[test]
+    fn guesses_match_base_dearest_first() {
+        let entries = vec![unique("A", "Stellar Amulet", 0.1), unique("B", "Gold Ring", 9.0), unique("C", "stellar amulet", 2.0), unique("D", "Stellar Amulets", 5.0)];
+        let snap = PriceSnapshot { league: "L".into(), source: String::new(), fetched_at: 0, divine_in_exalted: Some(100.0), entries };
+        let g = guesses(&snap, "Stellar Amulet");
+        assert_eq!(g.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["C", "A"]);
+        assert_eq!((g[0].price, g[1].price), ((2.0, "div"), (10.0, "ex")));
+        assert!(guesses(&snap, "Heavy Belt").is_empty());
+    }
+
+    #[test]
+    fn stack_totals() {
+        let ex = ExchangeSnapshot {
+            league: "L".into(),
+            hour: 0,
+            pairs: vec![poex2_types::ExchangePair { a: "Exalted Orb".into(), b: "Orb of Annulment".into(), a_id: "x".into(), b_id: "y".into(), volume_a: 1, volume_b: 1, low: 0.01, high: 0.02, stock_a: 0, stock_b: 0 }],
+        };
+        // Annulment is the second side: 50 to 100 exalted each.
+        let r = flip::rates_for(&ex, "Orb of Annulment");
+        assert_eq!((r[0].buy, r[0].sell), (50.0, 100.0));
+        assert_eq!(stack_total(12, Some(80.0), r.first()), (Some(960.0), Some((600.0, 1200.0))));
+        assert_eq!(stack_total(3, None, None), (None, None));
+    }
 
     #[test]
     fn notice_only_for_other_league() {

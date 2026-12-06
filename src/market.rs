@@ -946,7 +946,7 @@ mod tests {
         assert_eq!(unit("Mirror of Kalandra"), (2350.0, "div"));
         assert_eq!(unit("Omen of Whittling"), (1.6, "div"));
         let (v, u) = unit("Orb of Annulment");
-        assert!(u == "ex" && (v - 0.11 * 160.0).abs() < 1e-9);
+        assert!(u == "ex" && (v - 0.6 * 160.0).abs() < 1e-9);
         assert_eq!(unit("Divine Orb"), (160.0, "ex"));
         assert_eq!(unit("Exalted Orb").1, "div");
         let mut e = snap.entries[3].clone();

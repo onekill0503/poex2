@@ -14,7 +14,7 @@ const MARGIN_W: f32 = 72.0;
 const VOL_W: f32 = 84.0;
 const STOCK_W: f32 = 64.0;
 /// GGG publishes an hour 1-2 hours late; older than this the digest is stale.
-const STALE_SECS: u64 = 4 * 3600;
+pub(crate) const STALE_SECS: u64 = 4 * 3600;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Col {
@@ -30,12 +30,12 @@ enum Col {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Row {
     key: String,
-    item: String,
-    pay: String,
-    buy: f64,
-    sell: f64,
+    pub(crate) item: String,
+    pub(crate) pay: String,
+    pub(crate) buy: f64,
+    pub(crate) sell: f64,
     /// Traded during the hour, in `pay` and in `item`.
-    volume: u64,
+    pub(crate) volume: u64,
     item_volume: u64,
     stock: u64,
     pay_stock: u64,
@@ -54,13 +54,25 @@ fn rank(name: &str) -> usize {
 }
 
 pub(crate) fn orient(p: &ExchangePair) -> Row {
+    oriented(p, rank(&p.a) >= rank(&p.b))
+}
+
+fn oriented(p: &ExchangePair, a_is_item: bool) -> Row {
     let key = format!("{}|{}", p.a_id, p.b_id);
     // Rates come as b per a; paying with a inverts them (and swaps low and high).
-    if rank(&p.a) < rank(&p.b) {
+    if !a_is_item {
         Row { key, item: p.b.clone(), pay: p.a.clone(), buy: 1.0 / p.high, sell: 1.0 / p.low, volume: p.volume_a, item_volume: p.volume_b, stock: p.stock_b, pay_stock: p.stock_a, volume_div: None }
     } else {
         Row { key, item: p.a.clone(), pay: p.b.clone(), buy: p.low, sell: p.high, volume: p.volume_b, item_volume: p.volume_a, stock: p.stock_a, pay_stock: p.stock_b, volume_div: None }
     }
+}
+
+/// `item`'s pairs against the base currencies, oriented so `item` is what is bought and sold; base order.
+pub(crate) fn rates_for(ex: &ExchangeSnapshot, item: &str) -> Vec<Row> {
+    let base = |n: &str| BASES.contains(&n);
+    let mut v: Vec<Row> = ex.pairs.iter().filter(|p| (p.a == item && base(&p.b)) || (p.b == item && base(&p.a))).map(|p| oriented(p, p.a == item)).collect();
+    v.sort_by_key(|r| rank(&r.pay));
+    v
 }
 
 /// Every pair oriented, with volume in divines from the digest's own Divine Orb pairs (geometric mid).
@@ -82,7 +94,7 @@ pub(crate) fn rows(ex: &ExchangeSnapshot) -> Vec<Row> {
 }
 
 /// Rates span 0.001 to 100k: three significant digits below 0.1.
-fn rate(v: f64) -> String {
+pub(crate) fn rate(v: f64) -> String {
     if v >= 0.1 {
         return compact(v);
     }
@@ -466,6 +478,23 @@ mod tests {
         assert!((r.margin() - 1.0).abs() < 1e-9);
         // Chaos is commoner than Divine.
         assert_eq!(orient(&pair("Divine Orb", "Chaos Orb", 6.0, 8.0)).pay, "Chaos Orb");
+    }
+
+    #[test]
+    fn rates_for_item_side() {
+        let ex = ExchangeSnapshot {
+            league: "L".into(),
+            hour: 0,
+            pairs: vec![pair("Divine Orb", "Exalted Orb", 400.0, 500.0), pair("Exalted Orb", "Chaos Orb", 0.025, 0.05), pair("Chaos Orb", "Vaal Orb", 1.0, 2.0)],
+        };
+        // Exalted is the item: Divine|Exalted inverted to divines per exalted, Exalted|Chaos kept.
+        let r = rates_for(&ex, "Exalted Orb");
+        assert_eq!(r.iter().map(|r| r.pay.as_str()).collect::<Vec<_>>(), ["Chaos Orb", "Divine Orb"]);
+        assert_eq!((r[0].buy, r[0].sell, r[0].volume), (0.025, 0.05, 5000));
+        assert_eq!((r[1].buy, r[1].sell, r[1].volume), (1.0 / 500.0, 1.0 / 400.0, 10));
+        let v = &rates_for(&ex, "Vaal Orb")[0];
+        assert_eq!((v.pay.as_str(), v.buy, v.sell), ("Chaos Orb", 0.5, 1.0));
+        assert!(rates_for(&ex, "Mirror of Kalandra").is_empty());
     }
 
     #[test]

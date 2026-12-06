@@ -133,13 +133,19 @@ Corrupted
 Fractured Item
 "##;
 
-const SAMPLES: [(&str, &str); 6] = [
+const STACK: &str = "Item Class: Stackable Currency\nRarity: Currency\nOrb of Annulment\n--------\nStack Size: 12/20\n--------\nRemoves a random modifier from an item\n--------\nRight click this item then left click a magic or rare item to apply it.\n";
+
+const UNID_UNIQUE: &str = "Item Class: Amulets\nRarity: Unique\nStellar Amulet\n--------\nRequires: Level 59\n--------\nItem Level: 79\n--------\nUnidentified\n";
+
+const SAMPLES: [(&str, &str); 8] = [
     ("Currency", CURRENCY),
     ("Unique", UNIQUE),
     ("Unique+", UNIQUE_ADV),
     ("Rare", RARE_PLAIN),
     ("Rare+", RARE_ADVANCED),
     ("Corrupted", CORRUPTED),
+    ("Stack", STACK),
+    ("Unid unique", UNID_UNIQUE),
 ];
 
 /// Seven points of % change against 7 days ago (poe.ninja's cumulative sparkline), varied but
@@ -187,7 +193,7 @@ pub fn snapshot(stale: bool) -> PriceSnapshot {
         ("Currency", "Exalted Orb", ex, 61500.0, -0.2),
         ("Currency", "Chaos Orb", 8.0 * ex, 9200.0, 0.9),
         ("Currency", "Mirror of Kalandra", 2350.0, 41.0, 1.6),
-        ("Currency", "Orb of Annulment", 0.11, 3100.0, -1.1),
+        ("Currency", "Orb of Annulment", 0.6, 3100.0, -1.1),
         ("Currency", "Fracturing Orb", 0.42, 2650.0, 2.4),
         ("Currency", "Perfect Jeweller's Orb", 0.6, 1900.0, -0.6),
         ("Currency", "Greater Jeweller's Orb", 0.07, 740.0, 0.2),
@@ -241,11 +247,13 @@ pub fn snapshot(stale: bool) -> PriceSnapshot {
         (Kind::Unique, "UniqueWeapons", "Redbeak", Some("Shortsword"), 7358.0, 12.0, "WzI1LDE0LHsiZiI6IjJESXRlbXMvV2VhcG9ucy9PbmVIYW5kV2VhcG9ucy9PbmVIYW5kU3dvcmRzL1VuaXF1ZXMvUmVkYmVhayIsInciOjIsImgiOjMsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/33c430b8b4/Redbeak.png"),
         (Kind::Unique, "UniqueAccessories", "Headhunter", Some("Heavy Belt"), 87.7, 817.0, "WzI1LDE0LHsiZiI6IjJESXRlbXMvQmVsdHMvVW5pcXVlcy9IZWFkaHVudGVyIiwidyI6MiwiaCI6MSwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/24accb4eec/Headhunter.png"),
         (Kind::Unique, "UniqueAccessories", "Astramentis", Some("Stellar Amulet"), 0.184, 3786.0, "WzI1LDE0LHsiZiI6IjJESXRlbXMvQW11bGV0cy9VbmlxdWVzL0FzdHJhbWVudGlzIiwidyI6MSwiaCI6MSwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/541d1c98f9/Astramentis.png"),
+        (Kind::Unique, "UniqueAccessories", "Hinekora's Sight", Some("Stellar Amulet"), 2.1, 214.0, ""),
+        (Kind::Unique, "UniqueAccessories", "Strugglescream", Some("Stellar Amulet"), 0.031, 1290.0, ""),
     ];
     for (kind, cat, name, base, div, n, file) in extra {
         let mut e = entry(kind, cat, name, div, n, 1.5);
         e.base_type = base.map(String::from);
-        e.icon = art(file);
+        e.icon = (!file.is_empty()).then(|| art(file)).flatten();
         entries.push(e);
     }
     let text = |m: &[&str], f: &str| (m.iter().map(|s| s.to_string()).collect::<Vec<_>>(), Some(f.to_string()));
@@ -813,7 +821,7 @@ impl eframe::App for MockApp {
         let Some(st) = &mut self.state else { return };
         let snap = self.main.snapshot.as_deref();
         let pos = egui::pos2(crate::main_ui::SIDEBAR_W + 12.0, 12.0);
-        let (rect, search) = panel::overlay(&ctx, pos, st, snap, &self.main.config.league, false);
+        let (rect, search) = panel::overlay(&ctx, pos, st, snap, self.main.exchange.as_deref(), &self.main.config.league, false);
         if search {
             st.search = Search::Searching;
             self.pending = Some(Instant::now());
@@ -893,7 +901,8 @@ mod tests {
             let st = PanelState::from_text(text.to_string(), &data);
             let it = st.item.as_ref().unwrap_or_else(|e| panic!("{name}: {e}"));
             match name {
-                "Currency" | "Unique" | "Unique+" => assert!(panel::find_price(&snap, it).is_some(), "{name}"),
+                "Currency" | "Unique" | "Unique+" | "Stack" => assert!(panel::find_price(&snap, it).is_some(), "{name}"),
+                "Unid unique" => assert!(it.unidentified && it.rarity == Rarity::Unique, "{name}"),
                 _ => assert!(!st.filters.is_empty(), "{name}"),
             }
         }

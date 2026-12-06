@@ -28,6 +28,8 @@ pub struct Query {
     pub corrupted: Option<bool>,
     /// Normal, magic and rare items: only non-unique, not mirrored, not sanctified (as EE2).
     pub non_unique: bool,
+    /// Uniques of `base` whatever their name (an unidentified unique).
+    pub unique: bool,
 }
 
 /// One stat filter. Several ids become a "count at least 1" group (any of them matches).
@@ -68,6 +70,8 @@ impl Query {
         let mut type_f = Map::new();
         if self.non_unique {
             type_f.insert("rarity".into(), json!({ "option": "nonunique" }));
+        } else if self.unique {
+            type_f.insert("rarity".into(), json!({ "option": "unique" }));
         }
         if let Some(l) = self.ilvl_min {
             type_f.insert("ilvl".into(), json!({ "min": l }));

@@ -380,7 +380,8 @@ impl eframe::App for App {
         let league = lock(&self.main).config.league.clone();
         let pos = egui::pos2(panel.cursor.0 as f32 / ppp + 12.0, panel.cursor.1 as f32 / ppp + 12.0);
         let snap = self.prices.snapshot();
-        let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), &league, panel.advanced);
+        let ex = self.exchange.snapshot();
+        let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), ex.as_deref(), &league, panel.advanced);
         if search {
             match self.data.as_ref().map_err(Clone::clone).and_then(|d| Ok((panel.state.trade_query(d)?, d))) {
                 Err(e) => panel.state.search = panel::Search::Failed(e),
