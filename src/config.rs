@@ -46,7 +46,7 @@ impl Default for Config {
             screen_check_hotkey: "ctrl+shift+d".into(),
             waystone_hotkey: "ctrl+alt+w".into(),
             price_service_url: "https://poex-svc.alwaysbedream.dev".into(),
-            contact: "https://github.com/poex2/poex2".into(),
+            contact: "https://github.com/onekill0503/poex2".into(),
             tray_hint_shown: false,
             waystone_rules: Default::default(),
             check_updates: true,

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 pub const REPO: &str = match option_env!("POEX2_REPO") {
     Some(r) => r,
-    None => "poex2/poex2",
+    None => "onekill0503/poex2",
 };
 const EVERY: Duration = Duration::from_secs(6 * 3600);
 /// Passed to the new exe: the old process is exiting, wait for it before taking the hotkeys.

@@ -29,6 +29,12 @@ jobs:
         with:
           workspaces: app
       - run: cargo test --workspace
+      - name: Tag matches Cargo version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $ver = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'poex2' | Select-Object -ExpandProperty version
+          if ("${{ github.ref_name }}" -ne "v$ver") { throw "Tag ${{ github.ref_name }} does not match Cargo.toml version $ver" }
       - name: Package exe and zip
         run: packaging\package.ps1
       - name: Build installer

@@ -163,7 +163,7 @@ Installer (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)): after the s
 
 CI: pushing a tag `v*` runs `.github/workflows/release.yml` (tests, MSVC build, exe, zip, installer) and
 attaches the files to the GitHub release, plus `poex2.exe` and `poex2.exe.sha256` for the
-updater (builds set `POEX2_REPO` to the repository the updater checks; default `poex2/poex2`). `ci.yml` runs clippy and tests on every push and PR.
+updater (builds set `POEX2_REPO` to the repository the updater checks; default `onekill0503/poex2`). `ci.yml` runs clippy and tests on every push and PR.
 
 The shared `poex2-types` crate lives in the separate service repo and is used as `../service/types`,
 so clone both repos side by side. CI checks the service repo out next to this one: set the repository
