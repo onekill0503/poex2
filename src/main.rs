@@ -14,6 +14,7 @@ mod screen;
 mod theme;
 #[cfg(windows)]
 mod tray;
+mod update;
 mod waystone;
 mod win;
 
@@ -24,6 +25,8 @@ use poex2_net::{Exchange, Prices, Trade, TradeError};
 use poex2_parser::Data;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 static ESC_PRESSED: AtomicBool = AtomicBool::new(false);
@@ -103,7 +106,7 @@ struct App {
     screen_rx: Receiver<screen::Outcome>,
     /// Base and item level of the last item price-checked this session, for reveal chances.
     last_item: Option<reveal::Item>,
-    hotkeys: GlobalHotKeyManager,
+    hotkeys: Rc<GlobalHotKeyManager>,
     esc: HotKey,
     /// The waystone checker's card and where the cursor was.
     waystone: Option<(waystone::Card, (i32, i32))>,
@@ -112,6 +115,10 @@ struct App {
     keys: [HotKey; 5],
     /// Ids of `keys`, read by the event handler.
     key_ids: Arc<[AtomicU32; 5]>,
+    /// Chat commands as registered now, and what the event handler sends per hotkey id.
+    chat: Vec<config::ChatCommand>,
+    chat_keys: ChatKeys,
+    chat_ids: ChatIds,
     /// Price service address and contact the clients were started with.
     service: (String, String),
     prices: Prices,
@@ -157,6 +164,40 @@ impl App {
             self.keys[i] = new[i];
             self.key_ids[i].store(new[i].id(), Relaxed);
         }
+        Ok(())
+    }
+
+    /// Like `rebind`, for the chat command hotkeys.
+    fn rebind_chat(&mut self, want: &[config::ChatCommand]) -> Result<(), String> {
+        let new = chat_keys(want);
+        let mut live = self.chat_keys.borrow_mut();
+        if live.active {
+            for k in &live.keys {
+                let _ = self.hotkeys.unregister(*k);
+            }
+        }
+        // Registered even while the game is in the background, to report refused keys on Save.
+        for (i, (k, c)) in new.iter().enumerate() {
+            if let Err(e) = self.hotkeys.register(*k) {
+                for (k, _) in &new[..i] {
+                    let _ = self.hotkeys.unregister(*k);
+                }
+                if live.active {
+                    for k in &live.keys {
+                        let _ = self.hotkeys.register(*k);
+                    }
+                }
+                return Err(format!("{} can't be used as a hotkey ({e}); keeping the previous chat commands.", main_ui::pretty(&c.hotkey)));
+            }
+        }
+        if !live.active {
+            for (k, _) in &new {
+                let _ = self.hotkeys.unregister(*k);
+            }
+        }
+        live.keys = new.iter().map(|(k, _)| *k).collect();
+        drop(live);
+        *self.chat_ids.lock().unwrap_or_else(|e| e.into_inner()) = new.into_iter().map(|(k, c)| (k.id(), c.text.clone(), c.send)).collect();
         Ok(())
     }
 
@@ -225,16 +266,22 @@ impl eframe::App for App {
         {
             p.state.search = s;
         }
-        let (league, hk, service) = {
+        let (league, hk, chat, service) = {
             let m = lock(&self.main);
             let c = &m.config;
             let hk = [c.price_check_hotkey.clone(), c.advanced_hotkey.clone(), c.regex_hotkey.clone(), c.screen_check_hotkey.clone(), c.waystone_hotkey.clone()];
-            (c.league.clone(), hk, (c.price_service_url.clone(), c.contact.clone()))
+            (c.league.clone(), hk, c.chat_commands.clone(), (c.price_service_url.clone(), c.contact.clone()))
         };
         if hk != self.bound {
             match self.rebind(&hk) {
                 Ok(()) => self.bound = hk,
-                Err(e) => lock(&self.main).hotkeys_rejected(&self.bound, e),
+                Err(e) => lock(&self.main).hotkeys_rejected(&self.bound, &self.chat, e),
+            }
+        }
+        if chat != self.chat {
+            match self.rebind_chat(&chat) {
+                Ok(()) => self.chat = chat,
+                Err(e) => lock(&self.main).hotkeys_rejected(&self.bound, &self.chat, e),
             }
         }
         if service != self.service {
@@ -379,6 +426,37 @@ fn start_feed<T: poex2_net::Snapshot>(cfg: &config::Config, ua: &str, ctx: &egui
     )
 }
 
+type ChatIds = Arc<Mutex<Vec<(u32, String, bool)>>>;
+
+/// Chat command hotkeys are only registered while the game is the foreground window, so keys
+/// like F5 keep working in other programs.
+#[derive(Default)]
+struct ChatLive {
+    keys: Vec<HotKey>,
+    active: bool,
+}
+
+type ChatKeys = Rc<RefCell<ChatLive>>;
+
+fn set_chat_active(m: &GlobalHotKeyManager, c: &mut ChatLive, on: bool) {
+    if c.active == on {
+        return;
+    }
+    c.active = on;
+    for k in &c.keys {
+        if !on {
+            let _ = m.unregister(*k);
+        } else if let Err(e) = m.register(*k) {
+            eprintln!("poex2: cannot register chat hotkey: {e}");
+        }
+    }
+}
+
+/// Chat commands that have both a valid hotkey and text.
+fn chat_keys(cmds: &[config::ChatCommand]) -> Vec<(HotKey, &config::ChatCommand)> {
+    cmds.iter().filter(|c| !c.text.trim().is_empty()).filter_map(|c| Some((c.hotkey.parse().ok()?, c))).collect()
+}
+
 fn parse(s: &str, fallback: &str) -> HotKey {
     s.parse().unwrap_or_else(|e| {
         eprintln!("poex2: bad hotkey {s:?}: {e}; using {fallback}");
@@ -405,6 +483,7 @@ fn main() -> eframe::Result {
             }),
         );
     }
+    update::clean_up(std::env::args().any(|a| a == update::UPDATED_ARG));
     // Parsed while the window and GL context come up; the reveal data is warmed for the first check.
     let data = std::thread::spawn(|| {
         let data = load_data();
@@ -448,7 +527,7 @@ fn main() -> eframe::Result {
         theme::apply_theme(&ctx);
         let (tx, rx) = channel();
         let (screen_tx, screen_rx) = channel();
-        let hotkeys = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
+        let hotkeys = Rc::new(GlobalHotKeyManager::new().map_err(|e| e.to_string())?);
         let bound = [cfg.price_check_hotkey.clone(), cfg.advanced_hotkey.clone(), cfg.regex_hotkey.clone(), cfg.screen_check_hotkey.clone(), cfg.waystone_hotkey.clone()];
         let keys: [HotKey; 5] = std::array::from_fn(|i| parse(&bound[i], DEFAULT_KEYS[i]));
         let key_ids = Arc::new(keys.map(|k| AtomicU32::new(k.id())));
@@ -457,9 +536,16 @@ fn main() -> eframe::Result {
                 eprintln!("poex2: cannot register hotkey: {e}");
             }
         }
+        let chat = cfg.chat_commands.clone();
+        let valid = self::chat_keys(&chat);
+        let chat_ids: ChatIds = Arc::new(Mutex::new(valid.iter().map(|(k, c)| (k.id(), c.text.clone(), c.send)).collect()));
+        let chat_keys = ChatKeys::new(RefCell::new(ChatLive { keys: valid.iter().map(|(k, _)| *k).collect(), active: false }));
+        let (m, live) = (hotkeys.clone(), chat_keys.clone());
+        win::on_game_focus(move |fg| set_chat_active(&m, &mut live.borrow_mut(), fg));
         let esc = HotKey::new(None, Code::Escape);
         let esc_id = esc.id();
         let ids = key_ids.clone();
+        let chat_cmds = chat_ids.clone();
         let handler_ctx = ctx.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
             if e.state != HotKeyState::Pressed {
@@ -480,6 +566,8 @@ fn main() -> eframe::Result {
             } else if e.id == scan_id {
                 // Reads the screen once for this press; never sends input to the game.
                 screen::on_hotkey(screen_tx.clone(), handler_ctx.clone());
+            } else if let Some((_, text, send)) = chat_cmds.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.0 == e.id) {
+                copy::on_chat(text.clone(), *send);
             }
         }));
         // Created here, on the main thread, so winit's message loop services it.
@@ -493,6 +581,8 @@ fn main() -> eframe::Result {
         let service = (cfg.price_service_url.clone(), cfg.contact.clone());
         let league = cfg.league.clone();
         let mut main = main_ui::MainUi::new(cfg, regex_ui::RegexUi::new());
+        update::lock(&main.update).enabled = main.config.check_updates;
+        update::start(&main.update, cc.egui_ctx.clone(), ua.clone());
         #[cfg(windows)]
         {
             main.tray = tray.is_some();
@@ -516,6 +606,9 @@ fn main() -> eframe::Result {
             bound,
             keys,
             key_ids,
+            chat,
+            chat_keys,
+            chat_ids,
             service,
             prices,
             exchange,

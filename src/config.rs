@@ -19,6 +19,21 @@ pub struct Config {
     pub tray_hint_shown: bool,
     /// Waystone checker ratings that differ from the built-in ones.
     pub waystone_rules: crate::waystone::Rules,
+    /// Look for a new release at start and every 6 hours.
+    pub check_updates: bool,
+    /// A release whose banner was dismissed.
+    pub skipped_version: String,
+    pub chat_commands: Vec<ChatCommand>,
+}
+
+#[derive(Deserialize, Serialize, Clone, PartialEq, Debug)]
+pub struct ChatCommand {
+    /// Empty: not bound yet.
+    pub hotkey: String,
+    /// Starting with "@last " replies to the last whisper.
+    pub text: String,
+    /// Press Enter after pasting; otherwise the text is left in the chat box.
+    pub send: bool,
 }
 
 impl Default for Config {
@@ -34,6 +49,9 @@ impl Default for Config {
             contact: "https://github.com/poex2/poex2".into(),
             tray_hint_shown: false,
             waystone_rules: Default::default(),
+            check_updates: true,
+            skipped_version: String::new(),
+            chat_commands: vec![ChatCommand { hotkey: "f5".into(), text: "/hideout".into(), send: true }],
         }
     }
 }
@@ -104,7 +122,15 @@ mod tests {
     fn round_trips() {
         let mut c = super::Config { league: "Dawn".into(), ..Default::default() };
         c.waystone_rules.insert("monsters_are_armoured".into(), crate::waystone::Severity::Good);
+        c.chat_commands.push(super::ChatCommand { hotkey: String::new(), text: "@last ty".into(), send: false });
         let back: super::Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert!(back == c);
+    }
+
+    #[test]
+    fn old_config_gets_defaults() {
+        let c: super::Config = toml::from_str("league = \"Dawn\"\nprice_check_hotkey = \"ctrl+d\"\n").unwrap();
+        assert!(c.check_updates);
+        assert_eq!(c.chat_commands, super::Config::default().chat_commands);
     }
 }

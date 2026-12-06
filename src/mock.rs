@@ -449,7 +449,8 @@ struct Dev {
 /// Currency: [`POEX2_ROW=<entry index>`]. Price (the simulated overlay; also the default when
 /// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`]
 /// [`POEX2_HOVER=<row>`]. Regex: [`POEX2_REGEX_CAT=0..3`] [`POEX2_REGEX_PICK=id,id!,id>=70`]
-/// [`POEX2_REGEX_STATE=naming|modified`]
+/// [`POEX2_REGEX_STATE=naming|modified`]. Update banner: [`POEX2_UPDATE=<version>`]
+/// [`POEX2_UPDATE_PHASE=<percent>|failed`]. Settings: [`POEX2_CHAT=1`] (sample chat commands)
 /// (picks are also saved as an in-memory preset).
 struct Shot {
     path: String,
@@ -546,6 +547,11 @@ impl MockApp {
         if cfg.league.is_empty() {
             cfg.league = "Mock League".into();
         }
+        if std::env::var("POEX2_CHAT").is_ok() {
+            use crate::config::ChatCommand;
+            let c = |k: &str, t: &str, send| ChatCommand { hotkey: k.into(), text: t.into(), send };
+            cfg.chat_commands.extend([c("f6", "@last ty, gl", true), c("ctrl+f7", "/kingsmarch", true), c("", "@last sold, sorry", false)]);
+        }
         let mut main = MainUi::new(cfg, regex);
         main.mock_leagues = Some(["Mock League", "Mock Hardcore", "Standard", "Hardcore"].map(String::from).to_vec());
         // Screenshots: a saved price-service snapshot instead of the small mock one.
@@ -570,6 +576,16 @@ impl MockApp {
         }
         main.hint = std::env::var("POEX2_HINT").is_ok();
         main.hover_button = env_usize("POEX2_TITLE_HOVER");
+        if let Ok(v) = std::env::var("POEX2_UPDATE") {
+            let mut u = crate::update::lock(&main.update);
+            let page = format!("https://github.com/{}/releases/tag/v{v}", crate::update::REPO);
+            u.release = Some(poex2_net::update::Release { version: v, page, exe: None, sum: None });
+            u.phase = match std::env::var("POEX2_UPDATE_PHASE").as_deref() {
+                Ok("failed") => crate::update::Phase::Failed("the download does not match the release checksum".into()),
+                Ok(p) => p.parse::<f32>().map_or(crate::update::Phase::Idle, |p| crate::update::Phase::Downloading(p / 100.0)),
+                _ => crate::update::Phase::Idle,
+            };
+        }
         main.status = (theme::AMBER, "Mock mode".into(), "No game hooks: use the Dev samples below to open the price panel.".into());
         main.page = match view.as_str() {
             "regex" => Page::Regex,

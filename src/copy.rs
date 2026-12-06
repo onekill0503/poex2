@@ -1,4 +1,5 @@
 //! Copy-item flow: save clipboard, send Ctrl+C / Ctrl+Alt+C once, poll for item text, restore.
+//! Chat commands: save clipboard, paste one line into chat, restore.
 use crate::win;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::Sender;
@@ -35,6 +36,37 @@ pub fn on_hotkey(advanced: bool, waystone: bool, tx: Sender<Copied>, ctx: eframe
         }
         BUSY.store(false, SeqCst);
     });
+}
+
+/// One chat command per hotkey press, only while the game is in front.
+pub fn on_chat(text: String, send: bool) {
+    // GGG's macro rule: one key press may send one chat message. No repeats, timers or chaining.
+    if !win::game_foreground() || BUSY.swap(true, SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        chat(&text, send);
+        BUSY.store(false, SeqCst);
+    });
+}
+
+fn chat(text: &str, send: bool) {
+    let (reply, body) = match text.strip_prefix("@last ") {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let Ok(mut cb) = arboard::Clipboard::new() else { return };
+    let before = cb.get_text().ok();
+    if cb.set_text(body).is_err() {
+        return;
+    }
+    win::send_chat(reply, send);
+    // The game reads the clipboard when it handles Ctrl+V; give it time before restoring.
+    std::thread::sleep(Duration::from_millis(300));
+    let _ = match before {
+        Some(t) => cb.set_text(t),
+        None => cb.clear(),
+    };
 }
 
 fn run(advanced: bool) -> Option<String> {

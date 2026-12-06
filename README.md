@@ -34,9 +34,29 @@ The Windows exe icon is `assets/logo/poex2.ico`; it is to be embedded later with
 | Ctrl+Shift+R | Bring the main window forward on the Regex page (stash / vendor search strings) |
 | Ctrl+Shift+D | Screen price check (see below) |
 | Esc, click outside the panel, or return to the game | Close the panel |
+| F5 | Chat command `/hideout` (see "Chat commands") |
 
 Hotkeys work only while the game is the foreground window. One key press sends one copy command; nothing is automated.
 The previous clipboard text is restored after the copy (images and files in the clipboard are not preserved).
+
+## Chat commands
+
+Settings > Chat commands binds a hotkey to a line of chat (up to 12). While the game is in front,
+the key (only registered while the game window is in front, so F5 etc. keep working elsewhere) opens chat with Enter, pastes the text with Ctrl+V and, when set to **Send**, presses Enter
+again (**Fill** leaves it in the chat box for you). Text starting with `@last ` opens a reply to the
+last whisper (Ctrl+Enter) and pastes the rest. The clipboard text is restored afterwards.
+One key press sends one chat message: no repeats, no timers, no chaining of commands.
+The default is F5 for `/hideout`.
+
+## Updates
+
+At start and every 6 hours PoEx2 asks GitHub for the latest release (prereleases are ignored).
+A newer version shows a banner: **Update & restart** downloads `poex2.exe` from the release,
+checks it against the published `poex2.exe.sha256` (no checksum, no update), swaps it in for the
+running exe (the old one is kept as `poex2.exe.old` until the next start) and restarts. On any
+error the current exe is left as it was. **×** hides the banner for that version. Settings >
+About has "Check now" and the switch for automatic checks. Outside Windows the button opens the
+release page.
 
 ## Screen price check
 
@@ -93,6 +113,13 @@ advanced_hotkey = "ctrl+alt+d"
 regex_hotkey = "ctrl+shift+r"
 screen_check_hotkey = "ctrl+shift+d"
 waystone_hotkey = "ctrl+alt+w"
+check_updates = true      # look for a new release at start and every 6 hours
+skipped_version = ""      # a release whose update banner was dismissed
+
+[[chat_commands]]
+hotkey = "f5"
+text = "/hideout"         # "@last <text>" replies to the last whisper
+send = true               # false: fill the chat box without sending
 ```
 
 ## Regex page
@@ -135,7 +162,8 @@ Installer (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)): after the s
 (per-user install, no admin; `%APPDATA%\poex2` is kept on uninstall).
 
 CI: pushing a tag `v*` runs `.github/workflows/release.yml` (tests, MSVC build, exe, zip, installer) and
-attaches the files to the GitHub release. `ci.yml` runs clippy and tests on every push and PR.
+attaches the files to the GitHub release, plus `poex2.exe` and `poex2.exe.sha256` for the
+updater (builds set `POEX2_REPO` to the repository the updater checks; default `poex2/poex2`). `ci.yml` runs clippy and tests on every push and PR.
 
 The shared `poex2-types` crate lives in the separate service repo and is used as `../service/types`,
 so clone both repos side by side. CI checks the service repo out next to this one: set the repository

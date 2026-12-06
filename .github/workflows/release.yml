@@ -11,6 +11,9 @@ defaults:
 jobs:
   release:
     runs-on: windows-latest
+    env:
+      # Repo the built-in updater checks for new releases.
+      POEX2_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,12 +36,18 @@ jobs:
           choco install innosetup -y --no-progress
           $ver = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'poex2' | Select-Object -ExpandProperty version
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" packaging\poex2.iss
+      - name: Updater asset
+        run: |
+          Copy-Item (Get-ChildItem dist\poex2-*-windows-x64.exe)[0].FullName dist\poex2.exe
+          $hash = (Get-FileHash dist\poex2.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -NoNewline -Path dist\poex2.exe.sha256 -Value "$hash  poex2.exe"
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: |
             app/dist/*.zip
             app/dist/*.exe
+            app/dist/*.sha256
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
@@ -46,3 +55,4 @@ jobs:
           path: |
             app/dist/*.zip
             app/dist/*.exe
+            app/dist/*.sha256

@@ -1595,6 +1595,8 @@ version = "0.1.0"
 dependencies = [
  "poex2-parser",
  "poex2-types",
+ "ring",
+ "semver",
  "serde",
  "serde_json",
  "ureq",

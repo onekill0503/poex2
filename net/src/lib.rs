@@ -3,6 +3,7 @@
 mod limit;
 mod prices;
 mod trade;
+pub mod update;
 
 use poex2_parser::{ModKind, Rarity};
 use std::time::Duration;

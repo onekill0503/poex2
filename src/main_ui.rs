@@ -1,6 +1,7 @@
 //! The main window: our own title bar, sidebar navigation with the Prices, Regex and Settings
 //! pages, and resize edges (the window has no OS decorations).
-use crate::config::{self, Config};
+use crate::config::{self, ChatCommand, Config};
+use crate::update::{self, Phase};
 use crate::market::Market;
 use crate::panel::{self, ABOUT};
 use crate::regex_ui::RegexUi;
@@ -51,6 +52,7 @@ pub struct MainUi {
     pub hint: bool,
     /// Screenshots: draw this window button (0 close, 1 maximize, 2 minimize) as hovered.
     pub hover_button: Option<usize>,
+    pub update: update::Shared,
     settings: Settings,
 }
 
@@ -59,7 +61,7 @@ type Leagues = Arc<Mutex<Option<Result<Vec<String>, String>>>>;
 
 struct Settings {
     draft: Config,
-    /// Hotkey row waiting for a key press.
+    /// Hotkey row waiting for a key press: `ROWS` index, then 5 + chat command index.
     capturing: Option<usize>,
     /// Result of the last save or capture, and whether it is an error.
     note: Option<(String, bool)>,
@@ -97,6 +99,7 @@ impl MainUi {
             quit: false,
             hint: false,
             hover_button: None,
+            update: Default::default(),
             status: (FAINT, String::new(), String::new()),
             config,
         }
@@ -127,26 +130,12 @@ impl MainUi {
         if self.page != Page::Settings {
             self.settings.asked = false;
         }
+        update::lock(&self.update).enabled = self.config.check_updates;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 20, bottom: 18 }))
-            .show(ui, |ui| match self.page {
-                Page::Currency => {
-                    if let Some(n) = panel::other_league(self.snapshot.as_deref(), &self.config.league) {
-                        theme::status(ui, AMBER, &n);
-                        ui.add_space(SP_S);
-                    }
-                    self.market.show(ui, self.snapshot.as_deref(), self.exchange.as_deref())
-                }
-                Page::Regex => {
-                    title(ui, "Regex", "Search strings for the stash and vendor windows. Copy, then paste into the game's search box.");
-                    self.regex.show(ui);
-                }
-                Page::Invest => {
-                    title(ui, "Invest", "Park currency in items that held or gained value this week, so inflation eats less of it.");
-                    self.invest.show(ui, self.snapshot.as_deref());
-                }
-                Page::Waystones => self.waystones(ui),
-                Page::Settings => self.settings(ui),
+            .show(ui, |ui| {
+                self.update_banner(ui);
+                self.page_content(ui);
             });
         if self.hint {
             self.tray_hint(ui.ctx());
@@ -156,6 +145,76 @@ impl MainUi {
             resize_edges(ui);
             let r = ui.ctx().content_rect();
             ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("window_edge"))).rect_stroke(r, 0, Stroke::new(1.0, FRAME), egui::StrokeKind::Inside);
+        }
+    }
+
+    fn page_content(&mut self, ui: &mut egui::Ui) {
+        match self.page {
+            Page::Currency => {
+                if let Some(n) = panel::other_league(self.snapshot.as_deref(), &self.config.league) {
+                    theme::status(ui, AMBER, &n);
+                    ui.add_space(SP_S);
+                }
+                self.market.show(ui, self.snapshot.as_deref(), self.exchange.as_deref())
+            }
+            Page::Regex => {
+                title(ui, "Regex", "Search strings for the stash and vendor windows. Copy, then paste into the game's search box.");
+                self.regex.show(ui);
+            }
+            Page::Invest => {
+                title(ui, "Invest", "Park currency in items that held or gained value this week, so inflation eats less of it.");
+                self.invest.show(ui, self.snapshot.as_deref());
+            }
+            Page::Waystones => self.waystones(ui),
+            Page::Settings => self.settings(ui),
+        }
+    }
+
+    /// A newer release: update, read its notes, or dismiss this version.
+    fn update_banner(&mut self, ui: &mut egui::Ui) {
+        let shared = self.update.clone();
+        let u = update::lock(&shared);
+        let Some(rel) = u.release.clone() else { return };
+        if !u.forced && rel.version == self.config.skipped_version {
+            return;
+        }
+        let (color, text) = match &u.phase {
+            Phase::Idle => (ACCENT, format!("PoEx2 v{} is available", rel.version)),
+            Phase::Downloading(p) => (ACCENT, format!("Downloading PoEx2 v{}\u{2026} {:.0}%", rel.version, p * 100.0)),
+            Phase::Failed(e) => (RED, format!("Update failed: {e}. Nothing was changed.")),
+        };
+        let busy = matches!(u.phase, Phase::Downloading(_));
+        drop(u);
+        let (mut skip, mut notes, mut apply) = (false, false, false);
+        egui::Frame::new().fill(color.gamma_multiply(0.08)).stroke(Stroke::new(1.0, color.gamma_multiply(0.25))).corner_radius(2).inner_margin(Margin::symmetric(10, 3)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 30.0), Layout::right_to_left(Align::Center), |ui| {
+                if !busy {
+                    skip = button(ui, "\u{d7}", Btn::Ghost, true, 24.0).on_hover_text("Don't show this version again").clicked();
+                    notes = button(ui, "Release notes", Btn::Ghost, true, 0.0).clicked();
+                    apply = button(ui, "Update & restart", Btn::Secondary, true, 0.0).clicked();
+                    ui.add_space(SP_S);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(6.0, 6.0), Sense::hover());
+                    theme::diamond(ui.painter(), r.center(), 3.0, color);
+                    ui.add(egui::Label::new(txt(text, 12.5, color)).truncate());
+                });
+            });
+        });
+        ui.add_space(SP_M);
+        if skip {
+            update::lock(&shared).forced = false;
+            self.config.skipped_version = rel.version.clone();
+            self.settings.draft.skipped_version = rel.version;
+            if let Err(e) = config::save(&self.config) {
+                self.settings.note = Some((format!("Could not save: {e}"), true));
+            }
+        } else if notes || (apply && cfg!(not(windows))) {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(&rel.page));
+        } else if apply {
+            #[cfg(windows)]
+            update::apply(&shared, ui.ctx().clone(), poex2_net::user_agent(env!("CARGO_PKG_VERSION"), &self.config.contact));
         }
     }
 
@@ -378,13 +437,15 @@ impl MainUi {
                     league_section(&mut cols[0], s, &mut self.config);
                     service_section(&mut cols[0], s);
                     hotkeys_section(&mut cols[1], s);
+                    chat_section(&mut cols[1], s);
                 });
             } else {
                 league_section(ui, s, &mut self.config);
                 hotkeys_section(ui, s);
+                chat_section(ui, s);
                 service_section(ui, s);
             }
-            about_section(ui);
+            about_section(ui, s, &self.update);
             ui.add_space(theme::SP_XL);
         });
     }
@@ -451,9 +512,10 @@ impl MainUi {
     }
 
     /// A hotkey could not be registered: the live binding stays, the config goes back to it.
-    pub fn hotkeys_rejected(&mut self, bound: &[String; 5], msg: String) {
+    pub fn hotkeys_rejected(&mut self, bound: &[String; 5], chat: &[ChatCommand], msg: String) {
         let c = &mut self.config;
         [c.price_check_hotkey, c.advanced_hotkey, c.regex_hotkey, c.screen_check_hotkey, c.waystone_hotkey] = bound.clone();
+        c.chat_commands = chat.to_vec();
         if let Err(e) = config::save(&self.config) {
             eprintln!("poex2: cannot save config: {e}");
         }
@@ -506,20 +568,60 @@ fn league_section(ui: &mut egui::Ui, s: &mut Settings, config: &mut Config) {
     });
 }
 
+const ROWS: [(&str, &str); 5] = [
+    ("Price check", "Copies the item under the cursor and opens the price panel."),
+    ("Advanced price check", "Same, with mod tiers and roll ranges."),
+    ("Open regex", "Brings this window forward on the Regex page."),
+    ("Screen price check", "Reads the game screen once and prices each listed item."),
+    ("Waystone check", "Copies the waystone under the cursor and rates its mods."),
+];
+
+const MAX_CHAT: usize = 12;
+
 fn hotkeys_section(ui: &mut egui::Ui, s: &mut Settings) {
     section(ui, "Hotkeys", |ui| {
-        let rows: [(&str, &str); 5] = [
-            ("Price check", "Copies the item under the cursor and opens the price panel."),
-            ("Advanced price check", "Same, with mod tiers and roll ranges."),
-            ("Open regex", "Brings this window forward on the Regex page."),
-            ("Screen price check", "Reads the game screen once and prices each listed item."),
-            ("Waystone check", "Copies the waystone under the cursor and rates its mods."),
-        ];
-        for (k, (name, help)) in rows.into_iter().enumerate() {
+        for (k, (name, help)) in ROWS.into_iter().enumerate() {
             if k > 0 {
                 rule(ui);
             }
             hotkey_row(ui, s, k, name, help);
+        }
+    });
+}
+
+fn chat_section(ui: &mut egui::Ui, s: &mut Settings) {
+    section(ui, "Chat commands", |ui| {
+        ui.add(egui::Label::new(txt("One key press sends one chat message. Use @last to reply to the last whisper.", 11.5, FAINT)).wrap());
+        ui.add_space(SP_S);
+        let mut remove = None;
+        for i in 0..s.draft.chat_commands.len() {
+            ui.horizontal(|ui| {
+                ui.set_min_height(40.0);
+                ui.spacing_mut().item_spacing.x = SP_S;
+                hotkey_button(ui, s, 5 + i, 120.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if button(ui, "\u{d7}", Btn::Ghost, true, 24.0).on_hover_text("Remove").clicked() {
+                        remove = Some(i);
+                    }
+                    let c = &mut s.draft.chat_commands[i];
+                    let tip = if c.send { "Sends the message. Click to only fill the chat box." } else { "Fills the chat box without sending. Click to send." };
+                    let chip = ui.allocate_ui_with_layout(vec2(52.0, 26.0), Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| theme::chip(ui, if c.send { "Send" } else { "Fill" }, None, c.send)).inner;
+                    if chip.on_hover_text(tip).clicked() {
+                        c.send = !c.send;
+                    }
+                    let w = ui.available_width() - 2.0;
+                    theme::input(ui, &mut c.text, Id::unique(("chat_text", i)), "/hideout", w);
+                });
+            });
+        }
+        if let Some(i) = remove {
+            s.draft.chat_commands.remove(i);
+            s.capturing = None;
+        }
+        ui.add_space(SP_S);
+        let n = s.draft.chat_commands.len();
+        if button(ui, "+ Add command", Btn::Secondary, n < MAX_CHAT, 0.0).clicked() {
+            s.draft.chat_commands.push(ChatCommand { hotkey: String::new(), text: String::new(), send: true });
         }
     });
 }
@@ -536,7 +638,7 @@ fn service_section(ui: &mut egui::Ui, s: &mut Settings) {
     });
 }
 
-fn about_section(ui: &mut egui::Ui) {
+fn about_section(ui: &mut egui::Ui, s: &mut Settings, shared: &update::Shared) {
     section(ui, "About", |ui| {
         ui.horizontal(|ui| {
             if let Some(t) = logo_tex(ui, "poex2-hero", LOGO_HERO) {
@@ -553,6 +655,19 @@ fn about_section(ui: &mut egui::Ui) {
                 ui.add(egui::Label::new(txt(ABOUT, 12.0, MUTED)).wrap());
             });
         });
+        ui.add_space(SP_S);
+        let note = update::lock(shared).note.clone();
+        let help = if note.is_empty() { "Looks for a new release at start and every 6 hours." } else { &note };
+        form_row(ui, "Check for updates", help, |ui| {
+            if button(ui, "Check now", Btn::Secondary, true, 0.0).clicked() {
+                update::check_now(shared);
+            }
+            let on = s.draft.check_updates;
+            if theme::chip(ui, if on { "On" } else { "Off" }, None, on).on_hover_text("Check automatically").clicked() {
+                s.draft.check_updates = !on;
+            }
+        });
+        rule(ui);
         ui.add_space(SP_M);
         ui.spacing_mut().item_spacing.y = 4.0;
         for line in [
@@ -728,8 +843,16 @@ fn hotkey_field(c: &mut Config, k: usize) -> &mut String {
         1 => &mut c.advanced_hotkey,
         2 => &mut c.regex_hotkey,
         3 => &mut c.screen_check_hotkey,
-        _ => &mut c.waystone_hotkey,
+        4 => &mut c.waystone_hotkey,
+        _ => &mut c.chat_commands[k - 5].hotkey,
     }
+}
+
+/// What else, besides row `k`, already uses `combo`.
+fn clash(c: &mut Config, k: usize, combo: &str) -> Option<String> {
+    let id = combo.parse::<HotKey>().ok()?.id();
+    let j = (0..5 + c.chat_commands.len()).filter(|&j| j != k).find(|&j| hotkey_field(c, j).parse::<HotKey>().is_ok_and(|h| h.id() == id))?;
+    Some(if j < 5 { ROWS[j].0.to_string() } else { format!("the chat command \u{201c}{}\u{201d}", c.chat_commands[j - 5].text) })
 }
 
 fn captured(ui: &egui::Ui) -> Option<String> {
@@ -755,34 +878,44 @@ fn captured(ui: &egui::Ui) -> Option<String> {
 }
 
 fn hotkey_row(ui: &mut egui::Ui, s: &mut Settings, k: usize, name: &str, help: &str) {
+    form_row(ui, name, help, |ui| hotkey_button(ui, s, k, 150.0));
+}
+
+/// Click, then press a combination: hotkey `k` of the draft (see `hotkey_field`).
+fn hotkey_button(ui: &mut egui::Ui, s: &mut Settings, k: usize, width: f32) {
     let capturing = s.capturing == Some(k);
-    form_row(ui, name, help, |ui| {
-        let value = hotkey_field(&mut s.draft, k);
-        let (text, color) = if capturing { ("Press keys\u{2026}".to_string(), ACCENT) } else { (pretty(value), TEXT) };
-        let b = egui::Button::new(txt(text, 12.0, color).font(theme::semi(12.0)))
-            .fill(theme::WELL)
-            .stroke(Stroke::new(1.0, if capturing { BRONZE } else { LINE_HI }))
-            .corner_radius(2)
-            .min_size(vec2(150.0, 28.0));
-        let r = ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if capturing { "Press the new combination, or Esc to cancel" } else { "Click, then press a new combination" });
-        if r.clicked() {
-            s.capturing = if capturing { None } else { Some(k) };
-            s.note = None;
-        }
-        if capturing {
-            if ui.input(|i| i.key_pressed(Key::Escape)) {
-                s.capturing = None;
-            } else if let Some(combo) = captured(ui) {
-                match combo.parse::<HotKey>() {
-                    Ok(_) => {
-                        *value = combo;
+    let value = hotkey_field(&mut s.draft, k);
+    let (text, color) = match () {
+        _ if capturing => ("Press keys\u{2026}".to_string(), ACCENT),
+        _ if value.is_empty() => ("Set key".to_string(), FAINT),
+        _ => (pretty(value), TEXT),
+    };
+    let b = egui::Button::new(txt(text, 12.0, color).font(theme::semi(12.0)))
+        .fill(theme::WELL)
+        .stroke(Stroke::new(1.0, if capturing { BRONZE } else { LINE_HI }))
+        .corner_radius(2)
+        .min_size(vec2(width, 28.0));
+    let r = ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if capturing { "Press the new combination, or Esc to cancel" } else { "Click, then press a new combination" });
+    if r.clicked() {
+        s.capturing = if capturing { None } else { Some(k) };
+        s.note = None;
+    }
+    if capturing {
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            s.capturing = None;
+        } else if let Some(combo) = captured(ui) {
+            match combo.parse::<HotKey>() {
+                Ok(_) => match clash(&mut s.draft, k, &combo) {
+                    Some(other) => s.note = Some((format!("{} is already used by {other}.", pretty(&combo)), true)),
+                    None => {
+                        *hotkey_field(&mut s.draft, k) = combo;
                         s.capturing = None;
                     }
-                    Err(_) => s.note = Some((format!("{} can't be used as a hotkey.", pretty(&combo)), true)),
-                }
+                },
+                Err(_) => s.note = Some((format!("{} can't be used as a hotkey.", pretty(&combo)), true)),
             }
         }
-    });
+    }
 }
 
 #[cfg(test)]

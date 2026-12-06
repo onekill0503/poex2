@@ -19,6 +19,16 @@ mod imp {
     /// Set when the result panel should close (game regained focus, or overlay hidden).
     pub static CLOSE_PANEL: AtomicBool = AtomicBool::new(false);
     static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
+    type FocusFn = Option<Box<dyn Fn(bool)>>;
+    thread_local! {
+        static ON_FOCUS: std::cell::RefCell<FocusFn> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// `f(game_foreground)` on every change, on the UI thread (where the WinEvent hook runs).
+    /// Set it before `install`.
+    pub fn on_game_focus(f: impl Fn(bool) + 'static) {
+        ON_FOCUS.with(|c| *c.borrow_mut() = Some(Box::new(f)));
+    }
 
     fn h(v: &AtomicIsize) -> HWND {
         HWND(v.load(Relaxed) as *mut _)
@@ -89,6 +99,13 @@ mod imp {
             }
         }
         let was = GAME_FG.swap(game_fg, Relaxed);
+        if was != game_fg {
+            ON_FOCUS.with(|c| {
+                if let Some(f) = &*c.borrow() {
+                    f(game_fg);
+                }
+            });
+        }
         if (game_fg && !was) || !show {
             CLOSE_PANEL.store(true, Relaxed);
         }
@@ -179,6 +196,35 @@ mod imp {
         seq.extend(mods.iter().rev().map(|m| key(*m, true)));
         unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
     }
+
+    fn tap(vk: VIRTUAL_KEY, ctrl: bool) {
+        let mut seq = vec![key(vk, false), key(vk, true)];
+        if ctrl {
+            seq.insert(0, key(VK_CONTROL, false));
+            seq.push(key(VK_CONTROL, true));
+        }
+        unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+
+    /// Enter (Ctrl+Enter for `reply`) to open chat, Ctrl+V, then Enter when `send`.
+    pub fn send_chat(reply: bool, send: bool) {
+        // A held hotkey modifier would turn Enter into Alt+Enter (fullscreen) or Ctrl+Enter.
+        let mods = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN];
+        let start = std::time::Instant::now();
+        while mods.iter().any(|m| held(*m)) && start.elapsed() < std::time::Duration::from_millis(400) {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        let up: Vec<INPUT> = mods.iter().filter(|m| held(**m)).map(|m| key(*m, true)).collect();
+        if !up.is_empty() {
+            unsafe { SendInput(&up, std::mem::size_of::<INPUT>() as i32) };
+        }
+        tap(VK_RETURN, reply);
+        tap(VIRTUAL_KEY(0x56), true);
+        if send {
+            tap(VK_RETURN, false);
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -188,6 +234,7 @@ mod imp {
     pub static CLOSE_PANEL: AtomicBool = AtomicBool::new(false);
 
     pub fn install(_ctx: eframe::egui::Context) {}
+    pub fn on_game_focus(_f: impl Fn(bool) + 'static) {}
     pub fn game_foreground() -> bool {
         false
     }
@@ -196,6 +243,7 @@ mod imp {
     }
     pub fn return_focus_to_game() {}
     pub fn send_copy(_alt: bool) {}
+    pub fn send_chat(_reply: bool, _send: bool) {}
 }
 
 pub use imp::*;
