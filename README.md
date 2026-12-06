@@ -172,4 +172,4 @@ variable `SERVICE_REPO` (`owner/name`) and, if that repo is private, a secret `S
 
 ## License
 
-MIT OR Apache-2.0, see `LICENSE-MIT` and `LICENSE-APACHE`. See `NOTICE` for attribution.
+MIT, see `LICENSE`. See `NOTICE` for attribution.

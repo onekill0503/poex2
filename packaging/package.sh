@@ -11,7 +11,7 @@ STAGE="dist/$NAME"
 rm -rf "$STAGE" "dist/$NAME.zip" "dist/$NAME.exe"
 mkdir -p "$STAGE"
 cp "target/$TARGET/release/poex2.exe" "dist/$NAME.exe"
-cp "target/$TARGET/release/poex2.exe" LICENSE-MIT LICENSE-APACHE NOTICE README.md "$STAGE/"
+cp "target/$TARGET/release/poex2.exe" LICENSE NOTICE README.md "$STAGE/"
 (cd dist && zip -qr "$NAME.zip" "$NAME")
 rm -rf "$STAGE"
 echo "dist/$NAME.exe dist/$NAME.zip"

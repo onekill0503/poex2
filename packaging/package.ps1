@@ -11,7 +11,7 @@ Remove-Item -Recurse -Force $stage, "dist\$name.zip", "dist\$name.exe" -ErrorAct
 New-Item -ItemType Directory -Force $stage | Out-Null
 $exe = 'target\x86_64-pc-windows-msvc\release\poex2.exe'
 Copy-Item $exe "dist\$name.exe"
-Copy-Item $exe, LICENSE-MIT, LICENSE-APACHE, NOTICE, README.md $stage
+Copy-Item $exe, LICENSE, NOTICE, README.md $stage
 Compress-Archive -Path $stage -DestinationPath "dist\$name.zip"
 Remove-Item -Recurse -Force $stage
 Write-Output "dist\$name.exe", "dist\$name.zip"

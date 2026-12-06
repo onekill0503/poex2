@@ -674,7 +674,7 @@ fn about_section(ui: &mut egui::Ui, s: &mut Settings, shared: &update::Shared) {
             "Window tracking and the copy-item flow are modelled on Exiled Exchange 2 (MIT). No source code was copied.",
             "Inter and Cinzel typefaces, SIL Open Font License 1.1.",
             "Item and currency icons are Path of Exile 2 game art, \u{a9} Grinding Gear Games, used for identification only.",
-            "Licensed under MIT or Apache-2.0.",
+            "Licensed under MIT.",
         ] {
             ui.add(egui::Label::new(txt(line, 11.5, FAINT)).wrap());
         }

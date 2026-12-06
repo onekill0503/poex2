@@ -1,5 +1,5 @@
 PoEx2
-Copyright PoEx2 contributors. Licensed under MIT OR Apache-2.0.
+Copyright PoEx2 contributors. Licensed under MIT.
 
 The window tracking, hotkey and copy-item behaviour (clipboard save and
 restore, Ctrl+C / Ctrl+Alt+C, polling for item text, overlay focus handling)
