@@ -1,13 +1,18 @@
-Desecrated reveal data
+Desecrated reveal and item text data
 
 mods.json   Desecrated and regular item prefixes/suffixes: id, domain, affix, required level,
             group, tags, lord, text as a "#" template with the range of each number, and
             spawn weights in game order.
 bases.json  Base item name -> item tags.
+descriptions.json
+            Currency-like item name -> [description] or [description, directions]: in-game
+            text for currency, omens, fragments, splinters, essences, uncut gems, rune / soul
+            core / idol effects ("Target: effect" lines) and lineage support gems.
 
 Source: RePoE-fork Path of Exile 2 export, version 0.5.5.10
-https://repoe-fork.github.io/poe2/ (mods.min.json, base_items.min.json)
+https://repoe-fork.github.io/poe2/ (mods.min.json, base_items.min.json, augments.min.json, skill_gems.min.json)
 MIT License, Copyright (c) 2016 brather1ng. The data itself is Path of Exile 2 game data,
 (c) Grinding Gear Games.
 
 Regenerate: python3 tools/trim_mods.py <mods.min.json> <base_items.min.json> data
+            python3 tools/trim_desc.py <base_items.min.json> <augments.min.json> <skill_gems.min.json> data

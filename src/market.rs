@@ -8,6 +8,8 @@ use crate::theme::{
 };
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Shape, Stroke, pos2, vec2};
 use poex2_types::{ExchangeSnapshot, Kind, PriceEntry, PriceSnapshot};
+use std::collections::HashMap;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 pub(crate) const ROW_H: f32 = 34.0;
@@ -23,9 +25,9 @@ const VOL_W: f32 = 64.0;
 const CHANGE_W: f32 = 118.0;
 /// The change column without its sparkline.
 const CHANGE_NARROW: f32 = 64.0;
-const DIV_W: f32 = 64.0;
-const EX_W: f32 = 76.0;
-/// Below this name width the divine column, then the sparklines, give their room to the name.
+/// The price column: number and unit icon.
+const PRICE_W: f32 = 84.0;
+/// Below this name width the sparklines give their room to the name.
 const NAME_MIN: f32 = 230.0;
 /// Hairline between rows: between the plate and `LINE`.
 const ROW_RULE: Color32 = Color32::from_rgb(0x22, 0x1A, 0x14);
@@ -116,6 +118,30 @@ fn daily(e: &PriceEntry) -> Vec<Option<f64>> {
 
 pub(crate) fn exalted(snap: &PriceSnapshot, e: &PriceEntry) -> Option<f64> {
     e.value_exalted.or(snap.divine_in_exalted.map(|r| e.value_divine * r))
+}
+
+/// The price as shown: divines from 1 div up, else exalted. The Divine Orb itself reads in exalted
+/// and the Exalted Orb in divines; divines when the exalted rate is unknown.
+pub(crate) fn shown_price(snap: &PriceSnapshot, e: &PriceEntry) -> (f64, &'static str) {
+    let name = currency(&e.name).0;
+    match exalted(snap, e) {
+        Some(x) if name == "Divine Orb" || (e.value_divine < 1.0 && name != "Exalted Orb") => (x, "ex"),
+        _ => (e.value_divine, "div"),
+    }
+}
+
+/// A price right-aligned at `x`, followed by its unit icon (the short name when there is none).
+pub(crate) fn price_cell(p: &egui::Painter, x: f32, y: f32, (v, unit): (f64, &str), font: FontId, c: Color32) {
+    match icon_tex(currency(unit).0) {
+        Some(t) => {
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            p.image(t.id(), theme::icon_rect(&t, pos2(x - 8.0, y), 16.0), uv, Color32::WHITE);
+            p.text(pos2(x - 19.0, y), Align2::RIGHT_CENTER, compact(v), font, c);
+        }
+        None => {
+            p.text(pos2(x, y), Align2::RIGHT_CENTER, format!("{} {unit}", compact(v)), font, c);
+        }
+    }
 }
 
 pub(crate) fn compact(v: f64) -> String {
@@ -417,27 +443,22 @@ impl Market {
         let x_vol = head.right() - 10.0;
         let x_change = x_vol - VOL_W;
         let name_x = head.left() + 42.0;
-        // Narrow table: the divine column goes first, then the sparklines.
-        let show_div = x_change - CHANGE_W - DIV_W - EX_W - name_x >= NAME_MIN;
-        let show_spark = x_change - CHANGE_W - EX_W - name_x >= NAME_MIN;
+        // Narrow table: the sparklines give way first.
+        let show_spark = x_change - CHANGE_W - PRICE_W - name_x >= NAME_MIN;
         let change_w = if show_spark { CHANGE_W } else { CHANGE_NARROW };
-        let x_div = x_change - change_w;
-        let x_ex = if show_div { x_div - DIV_W } else { x_div };
-        let name_w = x_ex - EX_W - name_x;
+        let x_price = x_change - change_w;
+        let name_w = x_price - PRICE_W - name_x;
         let unique = self.tab == Kind::Unique;
         let mut sort = None;
-        // (column, label or currency icon, anchor x, hit width); value columns show their unit as an icon.
-        let mut cols: Vec<(Col, &str, f32, f32)> = vec![(Col::Name, "Name", name_x, name_w), (Col::Value, "Exalted Orb", x_ex, EX_W)];
-        if show_div {
-            cols.push((Col::Value, "Divine Orb", x_div, DIV_W));
-        }
-        cols.push((Col::Change, "7 days", x_change, change_w));
-        cols.push((Col::Volume, if unique { "Listed" } else { "Volume" }, x_vol, VOL_W));
+        let cols: [(Col, &str, f32, f32); 4] = [
+            (Col::Name, "Name", name_x, name_w),
+            (Col::Value, "Price", x_price, PRICE_W),
+            (Col::Change, "7 days", x_change, change_w),
+            (Col::Volume, if unique { "Listed" } else { "Volume" }, x_vol, VOL_W),
+        ];
         for (k, (col, label, x, width)) in cols.into_iter().enumerate() {
             let on = self.sort == col;
-            // One caret per sort: the exalted column carries it for value.
-            let caret = (on && !(col == Col::Value && label == "Divine Orb")).then_some(self.desc);
-            if sort_head(ui, head, Id::unique(("market_sort", k)), (label, x, width, col == Col::Name), on, caret) {
+            if sort_head(ui, head, Id::unique(("market_sort", k)), (label, x, width, col == Col::Name), on, on.then_some(self.desc)) {
                 sort = Some(col);
             }
         }
@@ -500,12 +521,7 @@ impl Market {
                     let name = ui.fonts_mut(|f| f.layout_job(job));
                     let truncated = name.rows.first().is_some_and(|r| r.ends_with_newline) || name.size().x >= name_w - 11.0;
                     p.galley(pos2(name_x, y - name.size().y / 2.0), name, TEXT);
-                    if let Some(x) = exalted(snap, e) {
-                        p.text(pos2(x_ex, y), Align2::RIGHT_CENTER, compact(x), semi(13.0), TEXT);
-                    }
-                    if show_div {
-                        p.text(pos2(x_div, y), Align2::RIGHT_CENTER, compact(e.value_divine), FontId::proportional(12.0), MUTED);
-                    }
+                    price_cell(p, x_price, y, shown_price(snap, e), semi(13.0), TEXT);
                     if let Some(c) = change(e) {
                         let col = change_color(c);
                         p.text(pos2(x_change, y), Align2::RIGHT_CENTER, pct(c), FontId::proportional(12.0), col);
@@ -676,10 +692,8 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     theme::ornament_rule(ui.painter(), r.x_range(), r.top() + 4.0, theme::BRONZE.gamma_multiply(0.8));
     ui.add_space(SP_L + 6.0);
 
-    let ex = exalted(snap, e);
-    let is_div = currency(&e.name).0 == "Divine Orb";
-    let in_div = ex.is_none() || (e.value_divine >= 1.0 && !is_div) || currency(&e.name).0 == "Exalted Orb";
-    let (hero, unit, other) = if in_div { (e.value_divine, "div", ex.map(|x| (x, "ex"))) } else { (ex.unwrap_or_default(), "ex", (!is_div).then_some((e.value_divine, "div"))) };
+    let (hero, unit) = shown_price(snap, e);
+    let other = if unit == "div" { exalted(snap, e).map(|x| (x, "ex")) } else { (currency(&e.name).0 != "Divine Orb").then_some((e.value_divine, "div")) };
     let c = change(e);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -743,6 +757,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
             }
         }
     });
+    item_text(ui, e);
     ui.add_space(16.0);
     let source = snap.source.split(" (").next().unwrap_or(&snap.source);
     ui.label(txt(format!("Source: {source}"), 11.5, FAINT)).on_hover_text(&snap.source);
@@ -750,6 +765,52 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
         ui.add_space(10.0);
         crate::theme::status(ui, AMBER, "Prices may be out of date.");
     }
+}
+
+/// In-game text for a currency-like item by name: `[description]` or `[description, directions]`,
+/// description lines separated by "\n". From data/descriptions.json, parsed on first use.
+pub(crate) fn describe(name: &str) -> Option<&'static [String]> {
+    static DB: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
+    let db = DB.get_or_init(|| {
+        let raw = crate::data_file("descriptions.json", include_bytes!("../data/descriptions.json"));
+        serde_json::from_slice(&raw).inspect_err(|e| eprintln!("descriptions.json: {e}")).unwrap_or_default()
+    });
+    db.get(name).map(Vec::as_slice)
+}
+
+/// The item's own text under the stats, as the game's tooltip shows it: modifiers or description
+/// in the magic blue, flavour text in italic amber, directions in grey. Nothing when there is none.
+fn item_text(ui: &mut egui::Ui, e: &PriceEntry) {
+    let desc = if e.kind == Kind::Currency { describe(&e.name).unwrap_or_default() } else { &[] };
+    let text = desc.first().map_or("", String::as_str);
+    let directions = desc.get(1).map_or("", String::as_str);
+    let blocks: [(Vec<&str>, Color32, bool); 4] = [
+        (e.implicits.iter().map(String::as_str).collect(), panel::POE_BLUE, false),
+        (e.mods.iter().map(String::as_str).chain(Some(text)).filter(|t| !t.is_empty()).collect(), panel::POE_BLUE, false),
+        (e.flavour.as_deref().into_iter().collect(), panel::POE_UNIQUE, true),
+        (Some(directions).filter(|d| !d.is_empty()).into_iter().collect(), panel::POE_GREY, false),
+    ];
+    if blocks.iter().all(|b| b.0.is_empty()) {
+        return;
+    }
+    ui.add_space(SP_L + 4.0);
+    egui::Frame::new().fill(Color32::from_rgb(9, 7, 6)).stroke(Stroke::new(1.0, LINE)).inner_margin(Margin::symmetric(0, 10)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        for (k, (lines, c, italics)) in blocks.iter().filter(|b| !b.0.is_empty()).enumerate() {
+            if k > 0 {
+                panel::poe_rule(ui);
+            }
+            for l in lines {
+                let w = ui.available_width();
+                let mut job = egui::text::LayoutJob { halign: Align::Center, ..Default::default() };
+                job.wrap.max_width = w - 28.0;
+                job.append(l, 0.0, egui::TextFormat { font_id: FontId::proportional(12.5), color: *c, italics: *italics, ..Default::default() });
+                let g = ui.painter().layout_job(job);
+                let (r, _) = ui.allocate_exact_size(vec2(w, g.size().y + 3.0), Sense::hover());
+                ui.painter().galley(pos2(r.center().x, r.top()), g, *c);
+            }
+        }
+    });
 }
 
 /// Implied value over the last 7 days, value axis on the right, daily change bars underneath and
@@ -842,6 +903,9 @@ mod tests {
             listings: None,
             sparkline: vec![Some(10.0), None, Some(-50.0)],
             icon: None,
+            implicits: vec![],
+            mods: vec![],
+            flavour: None,
         };
         // Cumulative: +10% vs a week ago, a gap, then -50% vs a week ago.
         let h = history(&e, 2.0);
@@ -873,6 +937,32 @@ mod tests {
         let named = m.rows(&snap);
         assert_eq!(named.len(), runes.len());
         assert!(named.windows(2).all(|w| snap.entries[w[0]].name.to_lowercase() <= snap.entries[w[1]].name.to_lowercase()));
+    }
+
+    #[test]
+    fn price_unit() {
+        let snap = crate::mock::snapshot(false);
+        let unit = |name: &str| shown_price(&snap, snap.entries.iter().find(|e| e.name == name).unwrap());
+        assert_eq!(unit("Mirror of Kalandra"), (2350.0, "div"));
+        assert_eq!(unit("Omen of Whittling"), (1.6, "div"));
+        let (v, u) = unit("Orb of Annulment");
+        assert!(u == "ex" && (v - 0.11 * 160.0).abs() < 1e-9);
+        assert_eq!(unit("Divine Orb"), (160.0, "ex"));
+        assert_eq!(unit("Exalted Orb").1, "div");
+        let mut e = snap.entries[3].clone();
+        e.value_exalted = None;
+        let no_rate = PriceSnapshot { divine_in_exalted: None, entries: vec![], ..snap.clone() };
+        e.value_divine = 0.5;
+        assert_eq!(shown_price(&no_rate, &e), (0.5, "div"));
+    }
+
+    #[test]
+    fn descriptions() {
+        let chaos = describe("Chaos Orb").unwrap();
+        assert!(chaos[0].contains("Rare item") && chaos[1].starts_with("Right click"));
+        assert!(describe("Greater Iron Rune").unwrap()[0].lines().count() >= 2);
+        assert!(!describe("Rakiata's Flow").unwrap()[0].is_empty());
+        assert!(describe("Headhunter").is_none());
     }
 
     #[test]

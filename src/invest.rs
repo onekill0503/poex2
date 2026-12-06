@@ -1,6 +1,6 @@
 //! Invest page: which items held or gained value over the last 7 days, to park currency in
 //! against inflation. Everything comes from the price snapshot's daily sparkline.
-use crate::market::{DETAIL_MIN, DETAIL_W, FOOT_H, GAP, HEAD_H, PAD, ROW_H, caption, category_label, change_color, chart, compact, cumulative, empty, exalted, grouped, icon, pct, row_bg, sort_head};
+use crate::market::{DETAIL_MIN, DETAIL_W, FOOT_H, GAP, HEAD_H, PAD, ROW_H, caption, category_label, change_color, chart, compact, cumulative, empty, exalted, grouped, icon, pct, price_cell, row_bg, shown_price, sort_head};
 use crate::theme::{self, ACCENT, AMBER, Btn, ENGRAVE, FAINT, LINE_HI, MUTED, SP_L, SP_M, TEXT, amount, bold, caps_galley, cinzel_b, row_hover, semi, spark, txt, value_chip};
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 use poex2_types::{Kind, PriceEntry, PriceSnapshot};
@@ -316,7 +316,8 @@ impl Invest {
             let name = name_galley(ui, &e.name, semi(13.0), name_c, r.right() - x - 14.0);
             p.galley(pos2(x, r.top() + 34.0 - name.size().y / 2.0), name, name_c);
             let y = r.top() + 56.0;
-            let end = p.text(pos2(x, y), Align2::LEFT_CENTER, format!("{} {}", compact(price(snap, e, self.measure)), self.measure.unit()), FontId::proportional(12.0), MUTED);
+            let (v, unit) = shown_price(snap, e);
+            let end = p.text(pos2(x, y), Align2::LEFT_CENTER, format!("{} {unit}", compact(v)), FontId::proportional(12.0), MUTED);
             let c = change_color(row.s.ret);
             p.text(pos2(end.right() + 10.0, y), Align2::LEFT_CENTER, pct(row.s.ret), semi(12.0), c);
             spark(&p, Rect::from_min_size(pos2(r.right() - 14.0 - 56.0, y - 8.0), vec2(56.0, 16.0)), &row.levels, c.gamma_multiply(0.8));
@@ -335,7 +336,7 @@ impl Invest {
         let (head, _) = ui.allocate_exact_size(vec2(w, HEAD_H), Sense::hover());
         let name_x = head.left() + 42.0;
         // Display order; narrow tables drop the first of these until the name has room.
-        let mut cols: Vec<(Col, f32)> = vec![(Col::Price, 72.0), (Col::Ret, 64.0), (Col::Drawdown, 76.0), (Col::Up, 68.0), (Col::Liquidity, 76.0), (Col::Score, 58.0), (Col::Spark, 58.0)];
+        let mut cols: Vec<(Col, f32)> = vec![(Col::Price, 84.0), (Col::Ret, 64.0), (Col::Drawdown, 76.0), (Col::Up, 68.0), (Col::Liquidity, 76.0), (Col::Score, 58.0), (Col::Spark, 58.0)];
         for drop in [Col::Spark, Col::Up, Col::Liquidity, Col::Drawdown] {
             if head.right() - 10.0 - cols.iter().map(|c| c.1).sum::<f32>() - name_x >= NAME_MIN {
                 break;
@@ -356,11 +357,10 @@ impl Invest {
             Some(Kind::Currency) => "Volume",
             None => "Liquidity",
         };
-        let price_label = if self.measure == Measure::Exalted { "Exalted Orb" } else { "Divine Orb" };
         let mut sort = None;
         let heads = std::iter::once((Col::Name, "Item", name_x, name_w)).chain(at.iter().filter(|a| a.0 != Col::Spark).map(|&(col, x, cw)| {
             let label = match col {
-                Col::Price => price_label,
+                Col::Price => "Price",
                 Col::Ret => "7 days",
                 Col::Drawdown => "Max drop",
                 Col::Up => "Up days",
@@ -434,7 +434,9 @@ impl Invest {
                             p.text(pos2(x, y), Align2::RIGHT_CENTER, s, font, c);
                         }
                     };
-                    right(Col::Price, compact(price(snap, e, self.measure)), semi(13.0), TEXT);
+                    if let Some(x) = place(Col::Price) {
+                        price_cell(&p, x, y, shown_price(snap, e), semi(13.0), TEXT);
+                    }
                     right(Col::Ret, pct(row.s.ret), small.clone(), change_color(row.s.ret));
                     right(Col::Drawdown, drop_text(row.s.drawdown), small.clone(), if row.s.drawdown > 5.0 { AMBER } else { MUTED });
                     right(Col::Up, format!("{} of {}", row.s.up, row.s.days), small.clone(), MUTED);

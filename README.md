@@ -157,7 +157,7 @@ the MSVC build links the C runtime statically (`.cargo/config.toml`).
   `target/x86_64-pc-windows-gnu/release/poex2.exe`. The icon and version info are embedded by
   `build.rs` through `windres`; set `WINDRES=<path to x86_64-w64-mingw32-windres>` if it is not on `PATH`.
 - After a game patch, files placed in `data/` next to the exe (`items.ndjson`, `stats.ndjson`,
-  `mods.json`, `bases.json`) override the embedded copies, file by file; missing ones fall back to
+  `mods.json`, `bases.json`, `descriptions.json`) override the embedded copies, file by file; missing ones fall back to
   the embedded data.
 
 `packaging\package.ps1` (or `packaging/package.sh` when cross-building) writes

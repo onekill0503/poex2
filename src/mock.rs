@@ -172,6 +172,9 @@ fn entry(kind: Kind, category: &str, name: &str, div: f64, volume: f64, drift: f
         listings: (kind == Kind::Unique).then_some(volume as u32),
         sparkline: week(name, drift),
         icon: None,
+        implicits: vec![],
+        mods: vec![],
+        flavour: None,
     }
 }
 
@@ -244,6 +247,14 @@ pub fn snapshot(stale: bool) -> PriceSnapshot {
         e.base_type = base.map(String::from);
         e.icon = art(file);
         entries.push(e);
+    }
+    let text = |m: &[&str], f: &str| (m.iter().map(|s| s.to_string()).collect::<Vec<_>>(), Some(f.to_string()));
+    for e in &mut entries {
+        (e.mods, e.flavour) = match e.name.as_str() {
+            "Redbeak" => text(&["Adds (4-6) to (7-10) Physical Damage", "10% increased Attack Speed", "Gain 3 Life per enemy killed", "100% increased Attack Damage while on Low Life"], "As battle calms, blood turns to rust."),
+            "The Eternal Spark" => text(&["(50-70)% increased Energy Shield", "40% increased Mana Regeneration Rate while stationary", "+(20-30)% to Lightning Resistance", "+5% to Maximum Lightning Resistance", "40% increased Mana Regeneration Rate"], "A flash of blue, a stormcloud's kiss,\nher motionless dance the pulse of bliss"),
+            _ => continue,
+        };
     }
     PriceSnapshot {
         league: "Mock League".into(),

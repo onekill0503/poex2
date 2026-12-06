@@ -898,10 +898,11 @@ fn shape(text: &str) -> String {
 }
 
 // The hover card follows the in-game tooltip's colour language (drawn with plain primitives).
-const POE_GREY: Color32 = Color32::from_rgb(0x7F, 0x7F, 0x7F);
-const POE_BLUE: Color32 = Color32::from_rgb(0x88, 0x88, 0xFF);
+pub(crate) const POE_GREY: Color32 = Color32::from_rgb(0x7F, 0x7F, 0x7F);
+pub(crate) const POE_BLUE: Color32 = Color32::from_rgb(0x88, 0x88, 0xFF);
 const POE_RED: Color32 = Color32::from_rgb(0xD2, 0x00, 0x00);
 const POE_RULE: Color32 = Color32::from_rgb(0x9C, 0x84, 0x52);
+pub(crate) const POE_UNIQUE: Color32 = Color32::from_rgb(0xAF, 0x60, 0x25);
 const PREFIX: Color32 = Color32::from_rgb(0xE0, 0x6C, 0x60);
 const SUFFIX: Color32 = Color32::from_rgb(0x6F, 0xA8, 0xDC);
 const CARD_W: f32 = 320.0;
@@ -911,7 +912,7 @@ fn poe_rarity(r: Rarity) -> Color32 {
         Rarity::Normal => Color32::from_rgb(0xC8, 0xC8, 0xC8),
         Rarity::Magic => POE_BLUE,
         Rarity::Rare => Color32::from_rgb(0xFF, 0xFF, 0x77),
-        Rarity::Unique => Color32::from_rgb(0xAF, 0x60, 0x25),
+        Rarity::Unique => POE_UNIQUE,
         Rarity::Currency => Color32::from_rgb(0xAA, 0x9E, 0x82),
         Rarity::Gem => Color32::from_rgb(0x1B, 0xA2, 0x9B),
     }
@@ -984,7 +985,7 @@ fn poe_line(ui: &mut egui::Ui, parts: &[(&str, Color32)], font: FontId, tier: Op
     }
 }
 
-fn poe_rule(ui: &mut egui::Ui) {
+pub(crate) fn poe_rule(ui: &mut egui::Ui) {
     ui.add_space(5.0);
     let r = ui.available_rect_before_wrap();
     glow_rule(ui, r.left() + 24.0, r.right() - 24.0, r.top(), POE_RULE);
