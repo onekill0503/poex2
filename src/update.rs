@@ -18,6 +18,9 @@ pub enum Phase {
     #[default]
     Idle,
     Downloading(f32),
+    /// The new exe is running; this process must close through the normal quit path.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Restarting,
     Failed(String),
 }
 
@@ -96,11 +99,27 @@ pub fn apply(shared: &Shared, ctx: egui::Context, ua: String) {
         })
         .and_then(|bytes| replace(&bytes));
         match r {
-            Ok(()) => std::process::exit(0),
+            Ok(()) => {
+                lock(&shared).phase = Phase::Restarting;
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                // exit() from this thread can hang on Windows while the UI thread still owns the
+                // window, GL context and tray, so the UI closes itself; this is only a fallback.
+                std::thread::sleep(Duration::from_secs(10));
+                hard_exit();
+            }
             Err(e) => lock(&shared).phase = Phase::Failed(e),
         }
         repaint();
     });
+}
+
+#[cfg(windows)]
+fn hard_exit() -> ! {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
+    std::process::abort()
 }
 
 fn sibling(exe: &std::path::Path, ext: &str) -> std::path::PathBuf {

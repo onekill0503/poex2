@@ -181,9 +181,10 @@ impl MainUi {
         let (color, text) = match &u.phase {
             Phase::Idle => (ACCENT, format!("PoEx2 v{} is available", rel.version)),
             Phase::Downloading(p) => (ACCENT, format!("Downloading PoEx2 v{}\u{2026} {:.0}%", rel.version, p * 100.0)),
+            Phase::Restarting => (ACCENT, format!("Restarting into PoEx2 v{}\u{2026}", rel.version)),
             Phase::Failed(e) => (RED, format!("Update failed: {e}. Nothing was changed.")),
         };
-        let busy = matches!(u.phase, Phase::Downloading(_));
+        let busy = matches!(u.phase, Phase::Downloading(_) | Phase::Restarting);
         drop(u);
         let (mut skip, mut notes, mut apply) = (false, false, false);
         egui::Frame::new().fill(color.gamma_multiply(0.08)).stroke(Stroke::new(1.0, color.gamma_multiply(0.25))).corner_radius(2).inner_margin(Margin::symmetric(10, 3)).show(ui, |ui| {

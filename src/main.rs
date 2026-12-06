@@ -220,6 +220,10 @@ impl eframe::App for App {
             self.close();
             show_main(ctx, &self.main, Some(main_ui::Page::Regex));
         }
+        let update = lock(&self.main).update.clone();
+        if matches!(update::lock(&update).phase, update::Phase::Restarting) {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+        }
         #[cfg(windows)]
         if let Some(a) = tray::take() {
             match a {
