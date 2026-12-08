@@ -2,6 +2,12 @@
 
 # PoEx2
 
+<p align="center">
+  <a href="https://github.com/onekill0503/poex2/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/onekill0503/poex2?label=latest&color=b08d57"></a>
+  <a href="https://github.com/onekill0503/poex2/releases/latest"><img alt="VirusTotal scan in the release notes" src="https://img.shields.io/badge/VirusTotal-scanned-3a5bd9?logo=virustotal&logoColor=white"></a>
+  <a href="https://github.com/onekill0503/poex2/releases/latest"><img alt="Downloads" src="https://img.shields.io/github/downloads/onekill0503/poex2/total?color=555"></a>
+</p>
+
 A small, fast price-check overlay for **Path of Exile 2** on Windows.
 
 Hover an item, press a key, and see what it's worth without leaving the game. PoEx2 is a
@@ -18,6 +24,7 @@ This product isn't affiliated with or endorsed by Grinding Gear Games in any way
 
 1. Download the latest version from [Releases](https://github.com/onekill0503/poex2/releases):
    `poex2-<version>-setup.exe` installs it (no admin needed), or take the single `poex2-<version>-windows-x64.exe` and run it from anywhere.
+   Every release is scanned on VirusTotal; the report links are at the bottom of its release notes.
 2. In Path of Exile 2, set the display mode to **Windowed Fullscreen** (or Windowed).
    In exclusive Fullscreen, Windows minimizes the game when an overlay is clicked.
 3. Start PoEx2, pick your league in **Settings**, and play. Close the window and it keeps
