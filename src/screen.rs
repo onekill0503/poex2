@@ -243,7 +243,7 @@ pub fn chip_anchor(line: Rect) -> Pos2 {
 /// Returns the rects that take the mouse (chips and pill); a click elsewhere closes the overlay.
 pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, scale: f32) -> Vec<Rect> {
     if let Some(r) = &mut view.reveal {
-        return vec![reveal::draw(ctx, r, screen, origin, scale)];
+        return reveal::draw(ctx, r, screen, origin, scale);
     }
     let mut hot = Vec::new();
     for (i, h) in view.hits.iter().enumerate() {

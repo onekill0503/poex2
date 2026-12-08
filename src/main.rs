@@ -324,25 +324,30 @@ impl eframe::App for App {
         if let Some(snap) = self.prices.snapshot() {
             icons::sync(&snap);
         }
-        let mut want = self.panel.is_none() && self.screen.is_none() && self.waystone.is_none();
+        let open = self.panel.is_some() || self.screen.is_some() || self.waystone.is_some();
+        let mut want = !open;
         let ppp = ctx.pixels_per_point();
-        if !want && let Some((x, y)) = win::cursor_in_game() {
-            // Click-through everywhere but the overlay's own boxes, so a click outside them reaches
-            // the game straight away (and closes the overlay) instead of being eaten by it.
+        self.hot = if open { shown_rects(ctx) } else { Vec::new() };
+        if open && let Some((x, y)) = win::cursor_in_game() {
+            // A click outside the overlay's own boxes reaches the game straight away and closes
+            // the overlay, instead of being eaten by it.
             let over = self.hot.iter().any(|r| r.contains(egui::pos2(x as f32 / ppp, y as f32 / ppp)));
             let down = win::mouse_down();
             if down && !self.mouse_was && !over && !self.hot.is_empty() {
                 self.close();
+                want = true;
+            } else if !cfg!(windows) {
+                // Windows does this with a window region instead (`win::set_region`).
+                want = !over;
             }
             self.mouse_was = down;
-            want = !over;
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
-        // Checked every pass on Windows (cheap): winit may restore its own styles at any time.
-        if want != self.passthrough || cfg!(windows) {
+        if want != self.passthrough {
             self.passthrough = want;
-            win::set_passthrough(ctx, want);
+            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want));
         }
+        win::set_region(if want { &[] } else { &self.hot }, ppp);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -392,8 +397,7 @@ impl eframe::App for App {
         let ppp = ctx.pixels_per_point();
         if let Some(v) = &mut self.screen {
             // The overlay covers the game's client area, so capture pixel (0, 0) is point (0, 0).
-            self.hot = screen::draw(&ctx, v, ctx.content_rect(), egui::Pos2::ZERO, 1.0 / ppp);
-            let hot = &self.hot;
+            let hot = screen::draw(&ctx, v, ctx.content_rect(), egui::Pos2::ZERO, 1.0 / ppp);
             let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !hot.iter().any(|r| r.contains(p))));
             if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.close();
@@ -404,7 +408,6 @@ impl eframe::App for App {
         if let Some((card, cursor)) = &self.waystone {
             let pos = anchor(&ctx, cursor.0 as f32 / ppp, 368.0);
             let rect = waystone::overlay(&ctx, pos, card);
-            self.hot = vec![rect];
             let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
             if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.close();
@@ -418,7 +421,6 @@ impl eframe::App for App {
         let snap = self.prices.snapshot();
         let ex = self.exchange.snapshot();
         let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), ex.as_deref(), &league, panel.advanced);
-        self.hot = vec![rect];
         if search {
             match self.data.as_ref().map_err(Clone::clone).and_then(|d| Ok((panel.state.trade_query(d)?, d))) {
                 Err(e) => panel.state.search = panel::Search::Failed(e),
@@ -520,6 +522,16 @@ fn set_chat_active(m: &win::Hotkeys, c: &mut ChatLive, on: bool) {
             eprintln!("poex2: cannot register chat hotkey: {e}");
         }
     }
+}
+
+/// Room around each box for its drop shadow, which the window region would otherwise cut off.
+const SHADOW: f32 = 16.0;
+
+/// Every overlay box drawn last frame (cards, chips, tooltips, popups): where the overlay takes
+/// the mouse. Anything covering most of the screen is the background, not a box.
+fn shown_rects(ctx: &egui::Context) -> Vec<egui::Rect> {
+    let screen = ctx.content_rect().area();
+    ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter_map(|l| m.area_rect(l.id)).filter(|r| r.area() < screen * 0.9).map(|r| r.expand(SHADOW)).collect())
 }
 
 /// The "open PoEx2" hotkey, if set and valid.

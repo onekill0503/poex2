@@ -291,22 +291,39 @@ mod imp {
         Some((p.x - x, p.y - y))
     }
 
-    /// Click-through on or off by WS_EX_TRANSPARENT alone. winit's own toggle re-shows the window
-    /// with SW_SHOW, which activates it; with the toggle following the cursor that would keep
-    /// taking focus from the game. Every other style stays as winit set it at creation.
-    pub fn set_passthrough(_ctx: &eframe::egui::Context, on: bool) {
+    static REGION: Mutex<Vec<[i32; 4]>> = Mutex::new(Vec::new());
+
+    /// Limits the overlay window to `rects` (points; empty = the whole window): outside them the
+    /// window isn't there, so clicks go to the game below. Click-through itself stays with winit:
+    /// changing the window's styles directly kept it from showing.
+    pub fn set_region(rects: &[eframe::egui::Rect], ppp: f32) {
+        let px: Vec<[i32; 4]> = rects
+            .iter()
+            .filter(|r| r.is_positive())
+            .map(|r| [(r.left() * ppp).floor() as i32, (r.top() * ppp).floor() as i32, (r.right() * ppp).ceil() as i32, (r.bottom() * ppp).ceil() as i32])
+            .collect();
+        let mut last = REGION.lock().unwrap_or_else(|e| e.into_inner());
         let ov = overlay();
-        if ov.0.is_null() {
+        if *last == px || ov.0.is_null() {
             return;
         }
+        use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_OR, SetWindowRgn};
         unsafe {
-            let s = GetWindowLongPtrW(ov, GWL_EXSTYLE);
-            let t = WS_EX_TRANSPARENT.0 as isize;
-            let n = if on { s | t } else { s & !t };
-            if n != s {
-                SetWindowLongPtrW(ov, GWL_EXSTYLE, n);
-            }
+            let rgn = px.iter().fold(None::<HRGN>, |acc, [l, t, r, b]| {
+                let one = CreateRectRgn(*l, *t, *r, *b);
+                match acc {
+                    None => Some(one),
+                    Some(all) => {
+                        CombineRgn(Some(all), Some(all), Some(one), RGN_OR);
+                        let _ = DeleteObject(one.into());
+                        Some(all)
+                    }
+                }
+            });
+            // The system owns the region once set.
+            SetWindowRgn(ov, rgn, true);
         }
+        *last = px;
     }
 
     /// Left or right mouse button held.
@@ -422,9 +439,7 @@ mod imp {
     pub fn mouse_down() -> bool {
         false
     }
-    pub fn set_passthrough(ctx: &eframe::egui::Context, on: bool) {
-        ctx.send_viewport_cmd(eframe::egui::ViewportCommand::MousePassthrough(on));
-    }
+    pub fn set_region(_rects: &[eframe::egui::Rect], _ppp: f32) {}
     pub fn clipboard_seq() -> u32 {
         0
     }

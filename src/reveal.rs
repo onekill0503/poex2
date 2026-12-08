@@ -416,15 +416,17 @@ pub fn column(lines: &[Rect], screen: Rect) -> (f32, Align2) {
 
 /// Cards beside the matched lines (one column, right of the widest line) and the status pill
 /// with omen toggles. Returns the pill's rect: clicks there don't close the overlay.
-pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, scale: f32) -> Rect {
-    let Ok(db) = db() else { return Rect::NOTHING };
+/// Returns the rects that take the mouse (cards and pill).
+pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, scale: f32) -> Vec<Rect> {
+    let Ok(db) = db() else { return Vec::new() };
+    let mut hot = Vec::new();
     let rects: Vec<Rect> = r.cards.iter().map(|c| screen::to_points(c.rect, origin, scale)).collect();
     let (x, pivot) = column(&rects, screen);
     let mut floor = f32::MIN;
     for (i, (c, rect)) in r.cards.iter().zip(&rects).enumerate() {
         let y = rect.center().y.max(floor + CARD_H + 6.0);
         floor = y;
-        egui::Area::new(Id::unique(("reveal_card", i)))
+        let shown = egui::Area::new(Id::unique(("reveal_card", i)))
             .order(egui::Order::Tooltip)
             .fixed_pos(pos2(x, y))
             .pivot(pivot)
@@ -438,6 +440,7 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
                 });
                 ui.painter().set(shadow, egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(r.response.rect, 2));
             });
+        hot.push(shown.response.rect);
     }
     let mut omens = r.omens;
     let pill = egui::Area::new(Id::unique("reveal_status"))
@@ -473,7 +476,8 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
         r.omens = omens;
         r.recompute(db);
     }
-    pill.response.rect
+    hot.push(pill.response.rect);
+    hot
 }
 
 fn toggle(ui: &mut egui::Ui, label: &str, on: &mut bool, color: Color32, tip: &str) {
