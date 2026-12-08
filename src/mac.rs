@@ -200,8 +200,9 @@ pub fn return_focus_to_game() {
     });
 }
 
-/// Click-through follows the cursor on macOS instead (see `App::logic`).
-pub fn set_region(_rects: &[egui::Rect], _ppp: f32) {}
+pub fn set_passthrough(ctx: &egui::Context, on: bool) {
+    ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(on));
+}
 
 pub fn mouse_down() -> bool {
     let s = CGEventSourceStateID::CombinedSessionState;

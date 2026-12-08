@@ -322,40 +322,29 @@ mod imp {
         Some((p.x - x, p.y - y))
     }
 
-    static REGION: Mutex<Vec<[i32; 4]>> = Mutex::new(Vec::new());
-
-    /// Limits the overlay window to `rects` (points; empty = the whole window): outside them the
-    /// window isn't there, so clicks go to the game below. Click-through itself stays with winit:
-    /// changing the window's styles directly kept it from showing.
-    pub fn set_region(rects: &[eframe::egui::Rect], ppp: f32) {
-        let px: Vec<[i32; 4]> = rects
-            .iter()
-            .filter(|r| r.is_positive())
-            .map(|r| [(r.left() * ppp).floor() as i32, (r.top() * ppp).floor() as i32, (r.right() * ppp).ceil() as i32, (r.bottom() * ppp).ceil() as i32])
-            .collect();
-        let mut last = REGION.lock().unwrap_or_else(|e| e.into_inner());
+    /// Click-through on or off, the way Electron (Exiled Exchange) does it: the window stays
+    /// layered and only WS_EX_TRANSPARENT changes. winit's own switch drops WS_EX_LAYERED with it,
+    /// which re-renders the window: the game flickered, and the overlay went black wherever it is
+    /// see-through. A layered window shows nothing until its attributes are set, so they are.
+    pub fn set_passthrough(_ctx: &eframe::egui::Context, on: bool) {
         let ov = overlay();
-        if *last == px || ov.0.is_null() {
+        if ov.0.is_null() {
             return;
         }
-        use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_OR, SetWindowRgn};
+        let (layered, transparent) = (WS_EX_LAYERED.0 as isize, WS_EX_TRANSPARENT.0 as isize);
         unsafe {
-            let rgn = px.iter().fold(None::<HRGN>, |acc, [l, t, r, b]| {
-                let one = CreateRectRgn(*l, *t, *r, *b);
-                match acc {
-                    None => Some(one),
-                    Some(all) => {
-                        CombineRgn(Some(all), Some(all), Some(one), RGN_OR);
-                        let _ = DeleteObject(one.into());
-                        Some(all)
-                    }
-                }
-            });
-            // The system owns the region once set.
-            SetWindowRgn(ov, rgn, true);
+            let ex = GetWindowLongPtrW(ov, GWL_EXSTYLE);
+            let want = (ex | layered) & !transparent | if on { transparent } else { 0 };
+            if want != ex {
+                SetWindowLongPtrW(ov, GWL_EXSTYLE, want);
+            }
+            if ex & layered == 0 || !LAYERED_SET.swap(true, Relaxed) {
+                let _ = SetLayeredWindowAttributes(ov, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+            }
         }
-        *last = px;
     }
+
+    static LAYERED_SET: AtomicBool = AtomicBool::new(false);
 
     /// Left or right mouse button held.
     pub fn mouse_down() -> bool {
@@ -494,7 +483,9 @@ mod imp {
     pub fn mouse_down() -> bool {
         false
     }
-    pub fn set_region(_rects: &[eframe::egui::Rect], _ppp: f32) {}
+    pub fn set_passthrough(ctx: &eframe::egui::Context, on: bool) {
+        ctx.send_viewport_cmd(eframe::egui::ViewportCommand::MousePassthrough(on));
+    }
     pub fn clipboard_seq() -> u32 {
         0
     }

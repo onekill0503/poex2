@@ -356,18 +356,17 @@ impl eframe::App for App {
             if down && !self.mouse_was && !over && !self.hot.is_empty() {
                 self.close();
                 want = true;
-            } else if !cfg!(windows) {
-                // Windows does this with a window region instead (`win::set_region`).
+            } else {
                 want = !over;
             }
             self.mouse_was = down;
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
-        if want != self.passthrough {
+        // Checked every pass on Windows (cheap): winit may restore its own styles at any time.
+        if want != self.passthrough || cfg!(windows) {
             self.passthrough = want;
-            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want));
+            win::set_passthrough(ctx, want);
         }
-        win::set_region(if want { &[] } else { &self.hot }, ppp);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
