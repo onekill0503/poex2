@@ -27,6 +27,15 @@ static GAME_RECT: Mutex<Option<[f64; 4]>> = Mutex::new(None);
 /// Backing scale of the overlay's screen, times 100.
 static SCALE: AtomicU32 = AtomicU32::new(200);
 static CTX: OnceLock<egui::Context> = OnceLock::new();
+/// The overlay shows the main pages and needs the keyboard.
+static TAKES_FOCUS: AtomicBool = AtomicBool::new(false);
+
+pub fn take_focus(on: bool) {
+    TAKES_FOCUS.store(on, Relaxed);
+    if !on {
+        return_focus_to_game();
+    }
+}
 
 type FocusFn = Option<Box<dyn Fn(bool)>>;
 thread_local! {
@@ -140,7 +149,13 @@ pub fn pump() {
             SET_UP.with(|c| c.set(true));
         }
         SCALE.store((w.backingScaleFactor() * 100.0) as u32, Relaxed);
-        if app.isActive() && app.keyWindow().is_some_and(|k| k == *w) {
+        if TAKES_FOCUS.load(Relaxed) {
+            if !w.isKeyWindow() {
+                #[allow(deprecated)]
+                app.activateIgnoringOtherApps(true);
+                w.makeKeyAndOrderFront(None);
+            }
+        } else if app.isActive() && app.keyWindow().is_some_and(|k| k == *w) {
             return_focus_to_game();
         }
     }

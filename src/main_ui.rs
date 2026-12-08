@@ -50,8 +50,8 @@ pub struct MainUi {
     /// Set by the UI; the owner of the viewport hides the window / quits the app and clears it.
     pub hide: bool,
     pub quit: bool,
-    /// Opened with the "open PoEx2" key: floats over the game and goes away with Esc, that key,
-    /// or a click elsewhere. The owner of the viewport clears it when hiding.
+    /// Opened with the "open PoEx2" key: drawn inside the overlay over the game, and gone with
+    /// Esc, that key, or a click on the game. The overlay's owner clears it when hiding.
     pub over_game: bool,
     had_focus: bool,
     /// The one-time "keeps running in the tray" note is open.
@@ -155,6 +155,7 @@ impl MainUi {
                 self.hide = true;
             }
         }
+        let frame = ui.max_rect();
         egui::Panel::top("titlebar")
             .exact_size(TITLE_H)
             .resizable(false)
@@ -180,12 +181,11 @@ impl MainUi {
             self.tray_hint(ui.ctx());
         }
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-        if !maximized {
+        if self.over_game || !maximized {
             if !self.over_game {
                 resize_edges(ui);
             }
-            let r = ui.ctx().content_rect();
-            ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("window_edge"))).rect_stroke(r, 0, Stroke::new(1.0, FRAME), egui::StrokeKind::Inside);
+            ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("window_edge"))).rect_stroke(frame, 0, Stroke::new(1.0, FRAME), egui::StrokeKind::Inside);
         }
     }
 
@@ -266,7 +266,8 @@ impl MainUi {
         let r = ui.max_rect();
         let ctx = ui.ctx().clone();
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-        let bar = ui.interact(r, Id::unique("titlebar_drag"), Sense::click_and_drag());
+        // Over the game it is part of the overlay: nothing to move, maximize or minimize.
+        let bar = ui.interact(r, Id::unique("titlebar_drag"), if self.over_game { Sense::hover() } else { Sense::click_and_drag() });
         if bar.double_clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
         } else if bar.drag_started_by(egui::PointerButton::Primary) {
@@ -302,7 +303,8 @@ impl MainUi {
             (if maximized { "Restore" } else { "Maximize" }, ViewportCommand::Maximized(!maximized)),
             ("Minimize", ViewportCommand::Minimized(true)),
         ];
-        for (k, (tip, cmd)) in buttons.into_iter().enumerate() {
+        let shown = if self.over_game { 1 } else { buttons.len() };
+        for (k, (tip, cmd)) in buttons.into_iter().take(shown).enumerate() {
             let right = r.right() - BUTTON_W * k as f32;
             let br = Rect::from_min_max(pos2(right - BUTTON_W, r.top()), pos2(right, r.bottom() - 1.0));
             let resp = ui.interact(br, Id::unique(("titlebar_button", k)), Sense::click());
@@ -339,8 +341,13 @@ impl MainUi {
                     p.hline(c.x - 5.0..=c.x + 5.0, c.y, s);
                 }
             }
-            if resp.on_hover_text(tip).clicked() {
-                ctx.send_viewport_cmd(cmd);
+            if resp.on_hover_text(if self.over_game { "Back to the game (Esc)" } else { tip }).clicked() {
+                if self.over_game {
+                    self.hide = true;
+                    crate::win::focus_game();
+                } else {
+                    ctx.send_viewport_cmd(cmd);
+                }
             }
         }
     }

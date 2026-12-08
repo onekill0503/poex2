@@ -58,11 +58,42 @@ mod imp {
     }
 
     static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
+    /// The overlay shows the main pages and needs the keyboard: it may be activated then.
+    static TAKES_FOCUS: AtomicBool = AtomicBool::new(false);
+
+    /// Gives the overlay the keyboard (`on`) or hands it back to the game. The game stays drawn
+    /// behind it in windowed fullscreen.
+    pub fn take_focus(on: bool) {
+        TAKES_FOCUS.store(on, Relaxed);
+        let (ov, poe) = (overlay(), h(&POE));
+        if ov.0.is_null() {
+            return;
+        }
+        let to = if on { ov } else { poe };
+        if to.0.is_null() {
+            return;
+        }
+        unsafe {
+            // Windows lets only the foreground's own thread pass the focus on; joining its input
+            // queue for the call counts as that.
+            let fg = GetWindowThreadProcessId(GetForegroundWindow(), None);
+            use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+            let me = GetCurrentThreadId();
+            let joined = fg != me && AttachThreadInput(fg, me, true).as_bool();
+            let _ = SetForegroundWindow(to);
+            if on {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(ov));
+            }
+            if joined {
+                let _ = AttachThreadInput(fg, me, false);
+            }
+        }
+    }
 
     /// Clicks on the overlay never activate it: activating another window minimizes a
     /// fullscreen game, and the game must keep keyboard focus anyway.
     unsafe extern "system" fn no_activate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-        if msg == WM_MOUSEACTIVATE {
+        if msg == WM_MOUSEACTIVATE && !TAKES_FOCUS.load(Relaxed) {
             return LRESULT(MA_NOACTIVATE as isize);
         }
         let old: WNDPROC = unsafe { std::mem::transmute(OLD_PROC.load(Relaxed)) };
@@ -93,7 +124,7 @@ mod imp {
             poe = h(&POE);
         }
         let ov = overlay();
-        if !ov.0.is_null() && fg == ov && !poe.0.is_null() {
+        if !ov.0.is_null() && fg == ov && !poe.0.is_null() && !TAKES_FOCUS.load(Relaxed) {
             // winit re-shows the overlay with SW_SHOW whenever click-through changes, which
             // activates it. The overlay never needs focus (Esc comes from the keyboard hook),
             // so it goes straight back to the game, which then keeps reading keys and clicks.
@@ -459,6 +490,7 @@ mod imp {
     pub fn return_focus_to_game() {}
     pub fn focus_game() {}
     pub fn plain_frame(_title: &str) {}
+    pub fn take_focus(_on: bool) {}
     pub fn mouse_down() -> bool {
         false
     }

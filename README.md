@@ -118,7 +118,7 @@ checks it isn't corrupted, and restarts into the new version.
 | Ctrl+Alt+D | Price check with the advanced item text |
 | Ctrl+Shift+D | Screen check (Runeshape panel, desecrated reveal) |
 | Ctrl+Alt+W | Waystone check |
-| Shift+Space | Open PoEx2 floating over the game; Shift+Space again, Esc or a click on the game closes it |
+| Shift+Space | Open PoEx2 inside the overlay, over the game (Windowed Fullscreen); Shift+Space again, Esc or a click on the game closes it |
 | Ctrl+Shift+R | Open the Regex page |
 | F5 | `/hideout` |
 | Esc or click elsewhere | Close the card |

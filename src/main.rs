@@ -88,35 +88,12 @@ fn show_main(ctx: &egui::Context, main: &Mutex<main_ui::MainUi>, page: Option<ma
         if let Some(p) = page {
             m.page = p;
         }
-        m.over_game = false;
+        if std::mem::take(&mut m.over_game) {
+            win::take_focus(false);
+        }
     }
     let id = main_viewport();
-    for cmd in [
-        egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal),
-        egui::ViewportCommand::Visible(true),
-        egui::ViewportCommand::Minimized(false),
-        egui::ViewportCommand::Focus,
-    ] {
-        ctx.send_viewport_cmd_to(id, cmd);
-    }
-    ctx.request_repaint_of(id);
-}
-
-/// The main window floating in the middle of the game (`game`: the overlay's rect, which covers
-/// the game), on top of it, until Esc, the hotkey again or a click elsewhere.
-fn show_over_game(ctx: &egui::Context, main: &Mutex<main_ui::MainUi>, game: egui::Rect) {
-    lock(main).open_over_game();
-    let size = egui::vec2(1200.0, 760.0).min(game.size() * 0.9);
-    let id = main_viewport();
-    for cmd in [
-        egui::ViewportCommand::Maximized(false),
-        egui::ViewportCommand::InnerSize(size),
-        egui::ViewportCommand::OuterPosition(game.center() - size / 2.0),
-        egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop),
-        egui::ViewportCommand::Visible(true),
-        egui::ViewportCommand::Minimized(false),
-        egui::ViewportCommand::Focus,
-    ] {
+    for cmd in [egui::ViewportCommand::Visible(true), egui::ViewportCommand::Minimized(false), egui::ViewportCommand::Focus] {
         ctx.send_viewport_cmd_to(id, cmd);
     }
     ctx.request_repaint_of(id);
@@ -134,6 +111,8 @@ struct App {
     passthrough: bool,
     /// Where the open overlay takes the mouse, from the last frame; elsewhere clicks reach the game.
     hot: Vec<egui::Rect>,
+    /// Where the main pages were drawn over the game, last frame.
+    app_rect: Option<egui::Rect>,
     /// Mouse button state at the last frame, to see a new press.
     mouse_was: bool,
     rx: Receiver<copy::Copied>,
@@ -173,6 +152,9 @@ struct App {
 impl App {
     fn close(&mut self) {
         self.hot.clear();
+        if std::mem::take(&mut lock(&self.main).over_game) {
+            win::take_focus(false);
+        }
         if self.panel.take().is_some() | self.screen.take().is_some() | self.waystone.take().is_some() {
             let _ = self.hotkeys.unregister(self.esc);
             win::return_focus_to_game();
@@ -262,10 +244,10 @@ impl eframe::App for App {
         }
         if APP_OPEN.swap(false, Relaxed) {
             self.close();
-            match ctx.input(|i| i.viewport().outer_rect) {
-                Some(game) => show_over_game(ctx, &self.main, game),
-                None => show_main(ctx, &self.main, None),
-            }
+            // Drawn inside the overlay (see `ui`), which takes the keyboard for its text fields.
+            lock(&self.main).open_over_game();
+            ctx.send_viewport_cmd_to(main_viewport(), egui::ViewportCommand::Visible(false));
+            win::take_focus(true);
         }
         if REGEX_OPEN.swap(false, Relaxed) {
             self.close();
@@ -358,10 +340,14 @@ impl eframe::App for App {
         if let Some(snap) = self.prices.snapshot() {
             icons::sync(&snap);
         }
-        let open = self.panel.is_some() || self.screen.is_some() || self.waystone.is_some();
+        let over_game = lock(&self.main).over_game;
+        let open = self.panel.is_some() || self.screen.is_some() || self.waystone.is_some() || over_game;
         let mut want = !open;
         let ppp = ctx.pixels_per_point();
         self.hot = if open { shown_rects(ctx) } else { Vec::new() };
+        if over_game {
+            self.hot.extend(self.app_rect);
+        }
         if open && let Some((x, y)) = win::cursor_in_game() {
             // A click outside the overlay's own boxes reaches the game straight away and closes
             // the overlay, instead of being eaten by it.
@@ -389,12 +375,13 @@ impl eframe::App for App {
         let main = self.main.clone();
         let prices = self.prices.clone();
         let exchange = self.exchange.clone();
-        // Floating over the game it can't be resized: an undecorated resizable window gets a
-        // white frame from Windows for a moment when it loses focus.
-        let over_game = lock(&self.main).over_game;
-        ctx.show_viewport_deferred(main_viewport(), main_window("PoEx2").with_resizable(!over_game), move |ui, _| {
+        ctx.show_viewport_deferred(main_viewport(), main_window("PoEx2"), move |ui, _| {
             win::plain_frame("PoEx2");
             let mut m = lock(&main);
+            // Drawn inside the overlay meanwhile (see below).
+            if m.over_game {
+                return;
+            }
             // With a tray icon, closing hides the window (the overlay and hotkeys keep running);
             // without one, it quits.
             if ui.input(|i| i.viewport().close_requested()) {
@@ -405,37 +392,37 @@ impl eframe::App for App {
                     m.quit = true;
                 }
             }
-            m.snapshot = prices.snapshot();
-            m.exchange = exchange.snapshot();
-            let other = panel::other_league(m.snapshot.as_deref(), &m.config.league);
-            // Parser trouble (red) outranks the price service's state.
-            if m.status.0 != theme::RED {
-                let st = prices.status();
-                m.status = match (st.error, st.warming) {
-                    (e, _) if other.is_some() => {
-                        let detail = e.map_or("The new league's prices are on their way.".into(), |e| format!("{e}. Keeping the previous league's prices."));
-                        (theme::AMBER, other.clone().unwrap_or_default(), detail)
-                    }
-                    (Some(e), _) => (theme::AMBER, "Price service offline".into(), format!("{e}. Showing the last saved prices.")),
-                    (None, Some(l)) => (theme::AMBER, format!("Preparing prices for {l}\u{2026}"), "The price service is fetching this league; prices appear shortly.".into()),
-                    (None, None) => match &m.notice {
-                        Some(n) => (theme::AMBER, "League changed".into(), n.clone()),
-                        None => ready(&m.config),
-                    },
-                };
-            }
+            refresh_main(&mut m, &prices, &exchange);
             m.show(ui, None);
             if std::mem::take(&mut m.hide) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                if std::mem::take(&mut m.over_game) {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
-                }
             }
             if std::mem::take(&mut m.quit) {
                 ui.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
             }
         });
         let ppp = ctx.pixels_per_point();
+        if lock(&self.main).over_game {
+            // The main window's pages in the middle of the game, inside the overlay itself: one
+            // window over the game, not a second one stacked on it.
+            let game = ctx.content_rect();
+            let rect = egui::Rect::from_center_size(game.center(), egui::vec2(1200.0, 760.0).min(game.size() * 0.9));
+            let mut m = lock(&self.main);
+            refresh_main(&mut m, &self.prices, &self.exchange);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                ui.set_clip_rect(rect);
+                m.show(ui, None);
+            });
+            self.app_rect = Some(rect);
+            if std::mem::take(&mut m.hide) {
+                m.over_game = false;
+                win::take_focus(false);
+            }
+            if std::mem::take(&mut m.quit) {
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+            }
+            return;
+        }
         if let Some(v) = &mut self.screen {
             // The overlay covers the game's client area, so capture pixel (0, 0) is point (0, 0).
             let hot = screen::draw(&ctx, v, ctx.content_rect(), egui::Pos2::ZERO, 1.0 / ppp);
@@ -567,6 +554,29 @@ fn set_chat_active(m: &win::Hotkeys, c: &mut ChatLive, on: bool) {
 
 /// Room around each box for its drop shadow, which the window region would otherwise cut off.
 const SHADOW: f32 = 16.0;
+
+/// The main pages' price snapshots and status line, before they are drawn.
+fn refresh_main(m: &mut main_ui::MainUi, prices: &Prices, exchange: &Exchange) {
+    m.snapshot = prices.snapshot();
+    m.exchange = exchange.snapshot();
+    let other = panel::other_league(m.snapshot.as_deref(), &m.config.league);
+    // Parser trouble (red) outranks the price service's state.
+    if m.status.0 != theme::RED {
+        let st = prices.status();
+        m.status = match (st.error, st.warming) {
+            (e, _) if other.is_some() => {
+                let detail = e.map_or("The new league's prices are on their way.".into(), |e| format!("{e}. Keeping the previous league's prices."));
+                (theme::AMBER, other.clone().unwrap_or_default(), detail)
+            }
+            (Some(e), _) => (theme::AMBER, "Price service offline".into(), format!("{e}. Showing the last saved prices.")),
+            (None, Some(l)) => (theme::AMBER, format!("Preparing prices for {l}\u{2026}"), "The price service is fetching this league; prices appear shortly.".into()),
+            (None, None) => match &m.notice {
+                Some(n) => (theme::AMBER, "League changed".into(), n.clone()),
+                None => ready(&m.config),
+            },
+        };
+    }
+}
 
 /// Every overlay box drawn last frame (cards, chips, tooltips, popups): where the overlay takes
 /// the mouse. Anything covering most of the screen is the background, not a box.
@@ -745,6 +755,7 @@ fn main() -> eframe::Result {
             main: main.clone(),
             passthrough: true,
             hot: Vec::new(),
+            app_rect: None,
             mouse_was: false,
             rx,
             screen: None,
