@@ -70,6 +70,10 @@ For lists you can't copy with Ctrl+C, such as the **Runeshape Combinations** pan
 press reads the screen once and puts a price next to every item it recognises. With the
 Runeshape panel open, only the panel is read, so loot on the ground is ignored.
 
+With the **Ritual Favours** window open, the same key prices the rewards by their pictures:
+currency, omens, essences, runes, splinters, uniques and the like. Rare and magic gear has no
+telling picture, so hover it and press Ctrl+D as usual.
+
 Prices marked **~** in amber come from a thin market with few trades: treat them as a rough
 guide.
 
@@ -115,9 +119,9 @@ checks it isn't corrupted, and restarts into the new version.
 | --- | --- |
 | Ctrl+D | Price check the item under the cursor |
 | Ctrl+Alt+D | Price check with the advanced item text |
-| Ctrl+Shift+D | Screen check (Runeshape panel, desecrated reveal) |
+| Ctrl+Shift+D | Screen check (Runeshape panel, Ritual Favours, desecrated reveal) |
 | Ctrl+Alt+W | Waystone check |
-| Shift+Space | Open PoEx2 over the game; press again in PoEx2 to go back to the game |
+| Shift+Space | Open PoEx2 floating over the game; Shift+Space again, Esc or a click on the game closes it |
 | Ctrl+Shift+R | Open the Regex page |
 | F5 | `/hideout` |
 | Esc or click elsewhere | Close the card |

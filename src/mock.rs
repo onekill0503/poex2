@@ -779,7 +779,7 @@ impl eframe::App for MockApp {
             } else {
                 (ocr_lines(), OCR_SIZE, None)
             };
-            self.screen = Some((screen::View::new(Ok(lines), self.main.snapshot.as_deref(), item), bg, size));
+            self.screen = Some((screen::View::new(Ok(screen::Found::Lines(lines)), self.main.snapshot.as_deref(), item), bg, size));
         }
         if let Some((view, bg, size)) = &mut self.screen {
             let hot = show_screen(&ctx, view, bg.as_ref(), *size);

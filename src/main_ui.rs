@@ -50,6 +50,10 @@ pub struct MainUi {
     /// Set by the UI; the owner of the viewport hides the window / quits the app and clears it.
     pub hide: bool,
     pub quit: bool,
+    /// Opened with the "open PoEx2" key: floats over the game and goes away with Esc, that key,
+    /// or a click elsewhere. The owner of the viewport clears it when hiding.
+    pub over_game: bool,
+    had_focus: bool,
     /// The one-time "keeps running in the tray" note is open.
     pub hint: bool,
     /// Screenshots: draw this window button (0 close, 1 maximize, 2 minimize) as hovered.
@@ -109,6 +113,8 @@ impl MainUi {
             notice: None,
             tray: false,
             hide: false,
+            over_game: false,
+            had_focus: false,
             quit: false,
             hint: false,
             hover_button: None,
@@ -128,15 +134,26 @@ impl MainUi {
     }
 
     /// Draws the whole window. `dev` adds a section at the foot of the sidebar.
+    pub fn open_over_game(&mut self) {
+        (self.over_game, self.had_focus) = (true, false);
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, dev: Option<&mut dyn FnMut(&mut egui::Ui)>) {
-        // The "open PoEx2" key, pressed here, hides the window and hands the keyboard back to the
-        // game (outside text fields and hotkey capture, where it is ordinary input).
-        if self.settings.capturing.is_none()
-            && !ui.ctx().egui_wants_keyboard_input()
-            && captured(ui).is_some_and(|k| !self.config.app_hotkey.is_empty() && k == self.config.app_hotkey.to_lowercase())
-        {
-            self.hide = true;
-            crate::win::focus_game();
+        if self.over_game {
+            // Esc or the "open PoEx2" key hand the keyboard back to the game (outside text fields
+            // and hotkey capture, where they are ordinary input); a click elsewhere just hides.
+            let typing = self.settings.capturing.is_some() || ui.ctx().egui_wants_keyboard_input();
+            let key = !typing
+                && (ui.input(|i| i.key_pressed(Key::Escape))
+                    || captured(ui).is_some_and(|k| !self.config.app_hotkey.is_empty() && k == self.config.app_hotkey.to_lowercase()));
+            let focused = ui.input(|i| i.viewport().focused);
+            self.had_focus |= focused == Some(true);
+            if key {
+                self.hide = true;
+                crate::win::focus_game();
+            } else if self.had_focus && focused == Some(false) {
+                self.hide = true;
+            }
         }
         egui::Panel::top("titlebar")
             .exact_size(TITLE_H)
@@ -600,7 +617,7 @@ const ROWS: [(&str, &str); 6] = [
     ("Open regex", "Brings this window forward on the Regex page."),
     ("Screen price check", "Reads the game screen once and prices each listed item."),
     ("Waystone check", "Copies the waystone under the cursor and rates its mods."),
-    ("Open PoEx2", "Brings this window up over the game; press it again here to go back. Only active while the game is in front."),
+    ("Open PoEx2", "Brings this window up floating over the game; this key again, Esc or a click on the game closes it. Only active while the game is in front."),
 ];
 
 const MAX_CHAT: usize = 12;

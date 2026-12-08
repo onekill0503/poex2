@@ -11,6 +11,7 @@ mod mock;
 mod panel;
 mod regex_ui;
 mod reveal;
+mod ritual;
 mod screen;
 mod theme;
 #[cfg(any(windows, target_os = "macos"))]
@@ -82,11 +83,40 @@ pub fn main_window(title: &str) -> egui::ViewportBuilder {
 }
 
 fn show_main(ctx: &egui::Context, main: &Mutex<main_ui::MainUi>, page: Option<main_ui::Page>) {
-    if let Some(p) = page {
-        lock(main).page = p;
+    {
+        let mut m = lock(main);
+        if let Some(p) = page {
+            m.page = p;
+        }
+        m.over_game = false;
     }
     let id = main_viewport();
-    for cmd in [egui::ViewportCommand::Visible(true), egui::ViewportCommand::Minimized(false), egui::ViewportCommand::Focus] {
+    for cmd in [
+        egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal),
+        egui::ViewportCommand::Visible(true),
+        egui::ViewportCommand::Minimized(false),
+        egui::ViewportCommand::Focus,
+    ] {
+        ctx.send_viewport_cmd_to(id, cmd);
+    }
+    ctx.request_repaint_of(id);
+}
+
+/// The main window floating in the middle of the game (`game`: the overlay's rect, which covers
+/// the game), on top of it, until Esc, the hotkey again or a click elsewhere.
+fn show_over_game(ctx: &egui::Context, main: &Mutex<main_ui::MainUi>, game: egui::Rect) {
+    lock(main).open_over_game();
+    let size = egui::vec2(1200.0, 760.0).min(game.size() * 0.9);
+    let id = main_viewport();
+    for cmd in [
+        egui::ViewportCommand::Maximized(false),
+        egui::ViewportCommand::InnerSize(size),
+        egui::ViewportCommand::OuterPosition(game.center() - size / 2.0),
+        egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop),
+        egui::ViewportCommand::Visible(true),
+        egui::ViewportCommand::Minimized(false),
+        egui::ViewportCommand::Focus,
+    ] {
         ctx.send_viewport_cmd_to(id, cmd);
     }
     ctx.request_repaint_of(id);
@@ -225,13 +255,17 @@ impl App {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         panel::set_upstream(&self.prices.status());
+        screen::set_prices(self.prices.snapshot());
         win::pump();
         if win::CLOSE_PANEL.swap(false, Relaxed) || ESC_PRESSED.swap(false, Relaxed) {
             self.close();
         }
         if APP_OPEN.swap(false, Relaxed) {
             self.close();
-            show_main(ctx, &self.main, None);
+            match ctx.input(|i| i.viewport().outer_rect) {
+                Some(game) => show_over_game(ctx, &self.main, game),
+                None => show_main(ctx, &self.main, None),
+            }
         }
         if REGEX_OPEN.swap(false, Relaxed) {
             self.close();
@@ -389,6 +423,9 @@ impl eframe::App for App {
             m.show(ui, None);
             if std::mem::take(&mut m.hide) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                if std::mem::take(&mut m.over_game) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+                }
             }
             if std::mem::take(&mut m.quit) {
                 ui.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);

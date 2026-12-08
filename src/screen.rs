@@ -15,8 +15,15 @@ pub struct OcrLine {
     pub rect: Rect,
 }
 
-/// What one key press produced: the OCR lines, or why there are none.
-pub type Outcome = Result<Vec<OcrLine>, String>;
+/// What one key press produced, or why nothing.
+pub type Outcome = Result<Found, String>;
+
+pub enum Found {
+    /// OCR lines, priced by name on the UI thread.
+    Lines(Vec<OcrLine>),
+    /// The Ritual Favours grid, priced by picture on the worker.
+    Ritual(Vec<Hit>),
+}
 
 /// A line that named a priced item. `value` is in `cur` ("ex" or "div") for the whole quantity.
 pub struct Hit {
@@ -27,6 +34,8 @@ pub struct Hit {
     pub cur: &'static str,
     /// Priced from the fallback source: shown as approximate.
     pub fallback: bool,
+    /// `rect` is the item itself (a grid spot), so the chip goes on it rather than beside it.
+    pub on_item: bool,
 }
 
 pub const FALLBACK_TIP: &str = "poe.ninja has no price for this item; this one is from poe2scout and rests on few trades, so it may be far off.";
@@ -41,6 +50,17 @@ pub struct View {
 impl View {
     /// `item` is the last price-checked item, for reveal chances.
     pub fn new(outcome: Outcome, snap: Option<&PriceSnapshot>, item: Option<reveal::Item>) -> Self {
+        if let Ok(Found::Ritual(hits)) = outcome {
+            let status = match hits.len() {
+                0 => (AMBER, "Ritual: nothing recognised; hover gear and press the price check key".into()),
+                n => (ACCENT, format!("Ritual: {n} priced \u{b7} hover gear and press the price check key")),
+            };
+            return Self { hits, status, reveal: None };
+        }
+        let outcome = outcome.map(|f| match f {
+            Found::Lines(l) => l,
+            Found::Ritual(_) => unreachable!(),
+        });
         if let Ok(lines) = &outcome
             && let Ok(db) = reveal::db()
             && let Some(cards) = reveal::detect(db, lines, item.as_ref(), &reveal::Omens::default())
@@ -217,16 +237,21 @@ pub fn price_lines(lines: &[OcrLine], snap: &PriceSnapshot) -> Vec<Hit> {
         .filter_map(|l| {
             let (qty, name) = parse_line(&l.text);
             let e = *best_match(name, &names)?;
-            let n = qty as f64;
-            let rate = snap.divine_in_exalted;
-            let (value, cur) = match e.value_exalted.or(rate.map(|r| e.value_divine * r)) {
-                Some(x) if rate.is_some_and(|r| x * n >= r) => (e.value_divine * n, "div"),
-                Some(x) => (x * n, "ex"),
-                None => (e.value_divine * n, "div"),
-            };
-            Some(Hit { rect: l.rect, name: e.name.clone(), qty, value, cur, fallback: e.fallback })
+            let (value, cur) = priced(e, qty, snap);
+            Some(Hit { rect: l.rect, name: e.name.clone(), qty, value, cur, fallback: e.fallback, on_item: false })
         })
         .collect()
+}
+
+/// `qty` of `e`, in divines from one divine up, else in exalts.
+pub fn priced(e: &PriceEntry, qty: u32, snap: &PriceSnapshot) -> (f64, &'static str) {
+    let n = qty as f64;
+    let rate = snap.divine_in_exalted;
+    match e.value_exalted.or(rate.map(|r| e.value_divine * r)) {
+        Some(x) if rate.is_some_and(|r| x * n >= r) => (e.value_divine * n, "div"),
+        Some(x) => (x * n, "ex"),
+        None => (e.value_divine * n, "div"),
+    }
 }
 
 /// Capture pixels to screen points: pixel (0, 0) lands on `origin`, one pixel is `scale` points.
@@ -247,11 +272,12 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
     }
     let mut hot = Vec::new();
     for (i, h) in view.hits.iter().enumerate() {
-        let at = chip_anchor(to_points(h.rect, origin, scale));
+        let r = to_points(h.rect, origin, scale);
+        let (at, pivot) = if h.on_item { (r.center_bottom() - vec2(0.0, 3.0), Align2::CENTER_BOTTOM) } else { (chip_anchor(r), Align2::LEFT_CENTER) };
         let chip = egui::Area::new(Id::unique(("screen_chip", i)))
             .order(egui::Order::Tooltip)
             .fixed_pos(at)
-            .pivot(Align2::LEFT_CENTER)
+            .pivot(pivot)
             .constrain_to(screen)
             .fade_in(false)
             .show(ctx, |ui| {
@@ -312,20 +338,34 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 
 /// Called per hotkey press: one capture and one OCR pass on a worker thread. Nothing is sent to
 /// the game. Ignored unless the game is in front, and while a previous press is still running.
+/// The current prices, for the worker (the hotkey handler outlives a restarted price feed).
+static PRICES: std::sync::Mutex<Option<std::sync::Arc<PriceSnapshot>>> = std::sync::Mutex::new(None);
+
+pub fn set_prices(snap: Option<std::sync::Arc<PriceSnapshot>>) {
+    *PRICES.lock().unwrap_or_else(|e| e.into_inner()) = snap;
+}
+
 pub fn on_hotkey(tx: Sender<Outcome>, ctx: egui::Context) {
     if !crate::win::game_foreground() || BUSY.swap(true, SeqCst) {
         return;
     }
+    let snap = PRICES.lock().unwrap_or_else(|e| e.into_inner()).clone();
     std::thread::spawn(move || {
         let _busy = crate::copy::Busy(&BUSY);
-        let _ = tx.send(ocr::read());
+        let found = ocr::read().and_then(|(lines, shot)| match crate::ritual::check(&lines, &shot, snap.as_ref()) {
+            Some(r) => r.map(Found::Ritual),
+            None => Ok(Found::Lines(lines)),
+        });
+        // The capture is dropped here: it is never kept or sent anywhere.
+        let _ = tx.send(found);
         ctx.request_repaint_of(egui::ViewportId::ROOT);
     });
 }
 
 #[cfg(windows)]
 mod ocr {
-    use super::{OcrLine, Outcome};
+    use super::OcrLine;
+    use crate::ritual::Shot;
     use eframe::egui::{Rect, pos2};
     use windows::Globalization::Language;
     use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
@@ -419,7 +459,7 @@ mod ocr {
         Ok(out)
     }
 
-    pub fn read() -> Outcome {
+    pub fn read() -> Result<(Vec<OcrLine>, Shot), String> {
         let engine = engine().ok_or(NO_OCR)?;
         let hwnd = crate::win::game_window().ok_or("The game window was not found.")?;
         let (w, h, px) = capture(hwnd).ok_or("Could not capture the game window.")?;
@@ -427,13 +467,14 @@ mod ocr {
         if w > max || h > max {
             return Err(format!("The game window is larger than Windows OCR accepts ({max} px)."));
         }
-        recognise(&engine, w, h, &px).map_err(|e| format!("Text recognition failed: {}", e.message()))
+        let lines = recognise(&engine, w, h, &px).map_err(|e| format!("Text recognition failed: {}", e.message()))?;
+        Ok((lines, Shot { w: w as usize, h: h as usize, bgra: px }))
     }
 }
 
 #[cfg(not(windows))]
 mod ocr {
-    pub fn read() -> super::Outcome {
+    pub fn read() -> Result<(Vec<super::OcrLine>, crate::ritual::Shot), String> {
         Err("Screen check needs Windows text recognition.".into())
     }
 }
