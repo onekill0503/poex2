@@ -10,6 +10,16 @@ const LIMIT: Duration = Duration::from_millis(500);
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 
+/// Clears a busy flag when the worker ends, also by a panic: a flag left set would ignore that
+/// hotkey for the rest of the session.
+pub struct Busy(pub &'static AtomicBool);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.store(false, SeqCst);
+    }
+}
+
 pub struct Copied {
     pub text: String,
     /// Cursor position in game client pixels at the time of the key press.
@@ -30,11 +40,11 @@ pub fn on_hotkey(advanced: bool, waystone: bool, tx: Sender<Copied>, ctx: eframe
     }
     let cursor = win::cursor_in_game().unwrap_or((0, 0));
     std::thread::spawn(move || {
+        let _busy = Busy(&BUSY);
         if let Some(text) = run(advanced) {
             let _ = tx.send(Copied { text, cursor, advanced, waystone });
             ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
         }
-        BUSY.store(false, SeqCst);
     });
 }
 
@@ -45,8 +55,8 @@ pub fn on_chat(text: String, send: bool) {
         return;
     }
     std::thread::spawn(move || {
+        let _busy = Busy(&BUSY);
         chat(&text, send);
-        BUSY.store(false, SeqCst);
     });
 }
 

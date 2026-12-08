@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 static ESC_PRESSED: AtomicBool = AtomicBool::new(false);
 static REGEX_OPEN: AtomicBool = AtomicBool::new(false);
+static APP_OPEN: AtomicBool = AtomicBool::new(false);
 
 struct Panel {
     state: panel::PanelState,
@@ -122,6 +123,9 @@ struct App {
     key_ids: Arc<[AtomicU32; 5]>,
     /// Chat commands as registered now, and what the event handler sends per hotkey id.
     chat: Vec<config::ChatCommand>,
+    /// The "open PoEx2" hotkey as registered now; like the chat keys, live only while the game is in front.
+    app_key: String,
+    app_id: Arc<AtomicU32>,
     chat_keys: ChatKeys,
     chat_ids: ChatIds,
     /// Price service address and contact the clients were started with.
@@ -173,19 +177,21 @@ impl App {
         Ok(())
     }
 
-    /// Like `rebind`, for the chat command hotkeys.
-    fn rebind_chat(&mut self, want: &[config::ChatCommand]) -> Result<(), String> {
+    /// Like `rebind`, for the game-only hotkeys: chat commands and "open PoEx2".
+    fn rebind_chat(&mut self, want: &[config::ChatCommand], app: &str) -> Result<(), String> {
         let new = chat_keys(want);
+        let app_key = app_key(app);
         let mut live = self.chat_keys.borrow_mut();
         if live.active {
             for k in &live.keys {
                 let _ = self.hotkeys.unregister(*k);
             }
         }
+        let keys: Vec<(HotKey, &str)> = new.iter().map(|(k, c)| (*k, c.hotkey.as_str())).chain(app_key.map(|k| (k, app))).collect();
         // Registered even while the game is in the background, to report refused keys on Save.
-        for (i, (k, c)) in new.iter().enumerate() {
+        for (i, (k, name)) in keys.iter().enumerate() {
             if let Err(e) = self.hotkeys.register(*k) {
-                for (k, _) in &new[..i] {
+                for (k, _) in &keys[..i] {
                     let _ = self.hotkeys.unregister(*k);
                 }
                 if live.active {
@@ -193,15 +199,16 @@ impl App {
                         let _ = self.hotkeys.register(*k);
                     }
                 }
-                return Err(format!("{} can't be used as a hotkey ({e}); keeping the previous chat commands.", main_ui::pretty(&c.hotkey)));
+                return Err(format!("{} can't be used as a hotkey ({e}); keeping the previous keys.", main_ui::pretty(name)));
             }
         }
         if !live.active {
-            for (k, _) in &new {
+            for (k, _) in &keys {
                 let _ = self.hotkeys.unregister(*k);
             }
         }
-        live.keys = new.iter().map(|(k, _)| *k).collect();
+        live.keys = keys.iter().map(|(k, _)| *k).collect();
+        self.app_id.store(app_key.map_or(0, |k| k.id()), Relaxed);
         drop(live);
         *self.chat_ids.lock().unwrap_or_else(|e| e.into_inner()) = new.into_iter().map(|(k, c)| (k.id(), c.text.clone(), c.send)).collect();
         Ok(())
@@ -221,6 +228,10 @@ impl eframe::App for App {
         win::pump();
         if win::CLOSE_PANEL.swap(false, Relaxed) || ESC_PRESSED.swap(false, Relaxed) {
             self.close();
+        }
+        if APP_OPEN.swap(false, Relaxed) {
+            self.close();
+            show_main(ctx, &self.main, None);
         }
         if REGEX_OPEN.swap(false, Relaxed) {
             self.close();
@@ -277,22 +288,22 @@ impl eframe::App for App {
         {
             p.state.search = s;
         }
-        let (league, hk, chat, service) = {
+        let (league, hk, chat, app, service) = {
             let m = lock(&self.main);
             let c = &m.config;
             let hk = [c.price_check_hotkey.clone(), c.advanced_hotkey.clone(), c.regex_hotkey.clone(), c.screen_check_hotkey.clone(), c.waystone_hotkey.clone()];
-            (c.league.clone(), hk, c.chat_commands.clone(), (c.price_service_url.clone(), c.contact.clone()))
+            (c.league.clone(), hk, c.chat_commands.clone(), c.app_hotkey.clone(), (c.price_service_url.clone(), c.contact.clone()))
         };
         if hk != self.bound {
             match self.rebind(&hk) {
                 Ok(()) => self.bound = hk,
-                Err(e) => lock(&self.main).hotkeys_rejected(&self.bound, &self.chat, e),
+                Err(e) => lock(&self.main).hotkeys_rejected(&self.bound, &self.chat, &self.app_key, e),
             }
         }
-        if chat != self.chat {
-            match self.rebind_chat(&chat) {
-                Ok(()) => self.chat = chat,
-                Err(e) => lock(&self.main).hotkeys_rejected(&self.bound, &self.chat, e),
+        if chat != self.chat || app != self.app_key {
+            match self.rebind_chat(&chat, &app) {
+                Ok(()) => (self.chat, self.app_key) = (chat, app),
+                Err(e) => lock(&self.main).hotkeys_rejected(&self.bound, &self.chat, &self.app_key, e),
             }
         }
         if service != self.service {
@@ -511,6 +522,11 @@ fn set_chat_active(m: &win::Hotkeys, c: &mut ChatLive, on: bool) {
     }
 }
 
+/// The "open PoEx2" hotkey, if set and valid.
+fn app_key(combo: &str) -> Option<HotKey> {
+    combo.parse().ok().filter(|_| !combo.trim().is_empty())
+}
+
 /// Chat commands that have both a valid hotkey and text.
 fn chat_keys(cmds: &[config::ChatCommand]) -> Vec<(HotKey, &config::ChatCommand)> {
     cmds.iter().filter(|c| !c.text.trim().is_empty()).filter_map(|c| Some((c.hotkey.parse().ok()?, c))).collect()
@@ -596,9 +612,12 @@ fn main() -> eframe::Result {
             }
         }
         let chat = cfg.chat_commands.clone();
+        let cfg_app = cfg.app_hotkey.clone();
         let valid = self::chat_keys(&chat);
         let chat_ids: ChatIds = Arc::new(Mutex::new(valid.iter().map(|(k, c)| (k.id(), c.text.clone(), c.send)).collect()));
-        let chat_keys = ChatKeys::new(RefCell::new(ChatLive { keys: valid.iter().map(|(k, _)| *k).collect(), active: false }));
+        let app = app_key(&cfg.app_hotkey);
+        let app_id = Arc::new(AtomicU32::new(app.map_or(0, |k| k.id())));
+        let chat_keys = ChatKeys::new(RefCell::new(ChatLive { keys: valid.iter().map(|(k, _)| *k).chain(app).collect(), active: false }));
         let (m, live) = (hotkeys.clone(), chat_keys.clone());
         win::on_game_focus(move |fg| set_chat_active(&m, &mut live.borrow_mut(), fg));
         let esc = HotKey::new(None, Code::Escape);
@@ -606,7 +625,13 @@ fn main() -> eframe::Result {
         let ids = key_ids.clone();
         let chat_cmds = chat_ids.clone();
         let handler_ctx = ctx.clone();
+        let app_open = app_id.clone();
         let handler = Arc::new(move |id: u32| {
+            if id != 0 && id == app_open.load(Relaxed) {
+                APP_OPEN.store(true, Relaxed);
+                handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
+                return;
+            }
             if id == esc_id {
                 ESC_PRESSED.store(true, Relaxed);
                 handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
@@ -679,6 +704,8 @@ fn main() -> eframe::Result {
             keys,
             key_ids,
             chat,
+            app_key: cfg_app,
+            app_id,
             chat_keys,
             chat_ids,
             service,

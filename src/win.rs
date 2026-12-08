@@ -319,6 +319,14 @@ mod imp {
         unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
     }
 
+    /// Bring the game to the front (from this app's main window).
+    pub fn focus_game() {
+        let poe = h(&POE);
+        if !poe.0.is_null() {
+            let _ = unsafe { SetForegroundWindow(poe) };
+        }
+    }
+
     /// Give focus back to the game if the overlay holds it.
     pub fn return_focus_to_game() {
         let (ov, poe) = (overlay(), h(&POE));
@@ -410,6 +418,7 @@ mod imp {
         None
     }
     pub fn return_focus_to_game() {}
+    pub fn focus_game() {}
     pub fn mouse_down() -> bool {
         false
     }

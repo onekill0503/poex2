@@ -63,7 +63,7 @@ type Leagues = Arc<Mutex<Option<Result<Vec<String>, String>>>>;
 
 struct Settings {
     draft: Config,
-    /// Hotkey row waiting for a key press: `ROWS` index, then 5 + chat command index.
+    /// Hotkey row waiting for a key press: `ROWS` index, then `ROWS.len()` + chat command index.
     capturing: Option<usize>,
     /// Result of the last save or capture, and whether it is an error.
     note: Option<(String, bool)>,
@@ -129,6 +129,15 @@ impl MainUi {
 
     /// Draws the whole window. `dev` adds a section at the foot of the sidebar.
     pub fn show(&mut self, ui: &mut egui::Ui, dev: Option<&mut dyn FnMut(&mut egui::Ui)>) {
+        // The "open PoEx2" key, pressed here, hides the window and hands the keyboard back to the
+        // game (outside text fields and hotkey capture, where it is ordinary input).
+        if self.settings.capturing.is_none()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && captured(ui).is_some_and(|k| !self.config.app_hotkey.is_empty() && k == self.config.app_hotkey.to_lowercase())
+        {
+            self.hide = true;
+            crate::win::focus_game();
+        }
         egui::Panel::top("titlebar")
             .exact_size(TITLE_H)
             .resizable(false)
@@ -528,10 +537,11 @@ impl MainUi {
     }
 
     /// A hotkey could not be registered: the live binding stays, the config goes back to it.
-    pub fn hotkeys_rejected(&mut self, bound: &[String; 5], chat: &[ChatCommand], msg: String) {
+    pub fn hotkeys_rejected(&mut self, bound: &[String; 5], chat: &[ChatCommand], app: &str, msg: String) {
         let c = &mut self.config;
         [c.price_check_hotkey, c.advanced_hotkey, c.regex_hotkey, c.screen_check_hotkey, c.waystone_hotkey] = bound.clone();
         c.chat_commands = chat.to_vec();
+        c.app_hotkey = app.to_string();
         if let Err(e) = config::save(&self.config) {
             eprintln!("poex2: cannot save config: {e}");
         }
@@ -584,12 +594,13 @@ fn league_section(ui: &mut egui::Ui, s: &mut Settings, config: &mut Config) {
     });
 }
 
-const ROWS: [(&str, &str); 5] = [
+const ROWS: [(&str, &str); 6] = [
     ("Price check", "Copies the item under the cursor and opens the price panel."),
     ("Advanced price check", "Same, with mod tiers and roll ranges."),
     ("Open regex", "Brings this window forward on the Regex page."),
     ("Screen price check", "Reads the game screen once and prices each listed item."),
     ("Waystone check", "Copies the waystone under the cursor and rates its mods."),
+    ("Open PoEx2", "Brings this window up over the game; press it again here to go back. Only active while the game is in front."),
 ];
 
 const MAX_CHAT: usize = 12;
@@ -614,7 +625,7 @@ fn chat_section(ui: &mut egui::Ui, s: &mut Settings) {
             ui.horizontal(|ui| {
                 ui.set_min_height(40.0);
                 ui.spacing_mut().item_spacing.x = SP_S;
-                hotkey_button(ui, s, 5 + i, 120.0);
+                hotkey_button(ui, s, ROWS.len() + i, 120.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if button(ui, "\u{d7}", Btn::Ghost, true, 24.0).on_hover_text("Remove").clicked() {
                         remove = Some(i);
@@ -911,15 +922,16 @@ fn hotkey_field(c: &mut Config, k: usize) -> &mut String {
         2 => &mut c.regex_hotkey,
         3 => &mut c.screen_check_hotkey,
         4 => &mut c.waystone_hotkey,
-        _ => &mut c.chat_commands[k - 5].hotkey,
+        5 => &mut c.app_hotkey,
+        _ => &mut c.chat_commands[k - ROWS.len()].hotkey,
     }
 }
 
 /// What else, besides row `k`, already uses `combo`.
 fn clash(c: &mut Config, k: usize, combo: &str) -> Option<String> {
     let id = combo.parse::<HotKey>().ok()?.id();
-    let j = (0..5 + c.chat_commands.len()).filter(|&j| j != k).find(|&j| hotkey_field(c, j).parse::<HotKey>().is_ok_and(|h| h.id() == id))?;
-    Some(if j < 5 { ROWS[j].0.to_string() } else { format!("the chat command \u{201c}{}\u{201d}", c.chat_commands[j - 5].text) })
+    let j = (0..ROWS.len() + c.chat_commands.len()).filter(|&j| j != k).find(|&j| hotkey_field(c, j).parse::<HotKey>().is_ok_and(|h| h.id() == id))?;
+    Some(if j < ROWS.len() { ROWS[j].0.to_string() } else { format!("the chat command \u{201c}{}\u{201d}", c.chat_commands[j - ROWS.len()].text) })
 }
 
 fn captured(ui: &egui::Ui) -> Option<String> {

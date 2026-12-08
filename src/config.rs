@@ -11,6 +11,8 @@ pub struct Config {
     pub regex_hotkey: String,
     pub screen_check_hotkey: String,
     pub waystone_hotkey: String,
+    /// Brings the main window up over the game; only active while the game is in front.
+    pub app_hotkey: String,
     /// PoEx2 Price Service base URL.
     pub price_service_url: String,
     /// Contact sent in the User-Agent so server operators can reach the maintainer.
@@ -45,6 +47,7 @@ impl Default for Config {
             regex_hotkey: "ctrl+shift+r".into(),
             screen_check_hotkey: "ctrl+shift+d".into(),
             waystone_hotkey: "ctrl+alt+w".into(),
+            app_hotkey: "shift+space".into(),
             price_service_url: "https://poex-svc.alwaysbedream.dev".into(),
             contact: "https://github.com/onekill0503/poex2".into(),
             tray_hint_shown: false,

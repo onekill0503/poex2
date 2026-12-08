@@ -93,8 +93,9 @@ pub fn install(ctx: egui::Context) {
         let me = std::process::id() as i32;
         let mut last: Option<(bool, [f64; 4])> = None;
         loop {
-            let game = find_game();
-            let front = front_pid();
+            // A thread of our own has no autorelease pool: without one, every poll would leave
+            // the objects AppKit hands back alive for the rest of the session.
+            let (game, front) = objc2::rc::autoreleasepool(|_| (find_game(), front_pid()));
             let game_fg = game.is_some_and(|(pid, _)| pid == front);
             let show = game.is_some() && (game_fg || front == me);
             GAME_PID.store(game.map_or(0, |(p, _)| p), Relaxed);
@@ -165,14 +166,21 @@ pub fn cursor_in_game() -> Option<(i32, i32)> {
     Some((((p.x - x) * s) as i32, ((p.y - y) * s) as i32))
 }
 
+pub fn focus_game() {
+    return_focus_to_game();
+}
+
 pub fn return_focus_to_game() {
     let pid = GAME_PID.load(Relaxed);
-    if pid != 0
-        && let Some(a) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
-    {
-        #[allow(deprecated)]
-        a.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
+    if pid == 0 {
+        return;
     }
+    objc2::rc::autoreleasepool(|_| {
+        if let Some(a) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+            #[allow(deprecated)]
+            a.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
+        }
+    });
 }
 
 pub fn set_passthrough(ctx: &egui::Context, on: bool) {
@@ -186,7 +194,8 @@ pub fn mouse_down() -> bool {
 
 /// Changes on every clipboard write, by any program.
 pub fn clipboard_seq() -> u32 {
-    NSPasteboard::generalPasteboard().changeCount() as u32
+    // Called from the copy thread, which has no autorelease pool of its own.
+    objc2::rc::autoreleasepool(|_| NSPasteboard::generalPasteboard().changeCount() as u32)
 }
 
 const KEY_C: u16 = 8;

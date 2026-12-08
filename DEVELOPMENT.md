@@ -113,6 +113,7 @@ advanced_hotkey = "ctrl+alt+d"
 regex_hotkey = "ctrl+shift+r"
 screen_check_hotkey = "ctrl+shift+d"
 waystone_hotkey = "ctrl+alt+w"
+app_hotkey = "shift+space"   # main window over the game; only while the game is in front
 check_updates = true      # look for a new release at start and every 6 hours
 skipped_version = ""      # a release whose update banner was dismissed
 

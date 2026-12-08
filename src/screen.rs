@@ -317,9 +317,9 @@ pub fn on_hotkey(tx: Sender<Outcome>, ctx: egui::Context) {
         return;
     }
     std::thread::spawn(move || {
+        let _busy = crate::copy::Busy(&BUSY);
         let _ = tx.send(ocr::read());
         ctx.request_repaint_of(egui::ViewportId::ROOT);
-        BUSY.store(false, SeqCst);
     });
 }
 
