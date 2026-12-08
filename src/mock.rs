@@ -782,8 +782,8 @@ impl eframe::App for MockApp {
             self.screen = Some((screen::View::new(Ok(lines), self.main.snapshot.as_deref(), item), bg, size));
         }
         if let Some((view, bg, size)) = &mut self.screen {
-            let pill = show_screen(&ctx, view, bg.as_ref(), *size);
-            let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !pill.contains(p)));
+            let hot = show_screen(&ctx, view, bg.as_ref(), *size);
+            let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !hot.iter().any(|r| r.contains(p))));
             if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.screen = None;
             }
@@ -875,7 +875,7 @@ fn reveal_lines() -> Vec<OcrLine> {
 
 /// The screen check over the background image (or a dark backdrop of the capture's `size`),
 /// fitted to the window. Returns the status pill's rect.
-fn show_screen(ctx: &egui::Context, view: &mut screen::View, bg: Option<&egui::TextureHandle>, size: egui::Vec2) -> egui::Rect {
+fn show_screen(ctx: &egui::Context, view: &mut screen::View, bg: Option<&egui::TextureHandle>, size: egui::Vec2) -> Vec<egui::Rect> {
     let full = ctx.content_rect();
     let size = bg.map_or(size, |t| t.resolution_vec2());
     // The reveal panel sits mid-screen in game, with room on both sides: leave that room here.

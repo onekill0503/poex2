@@ -167,6 +167,27 @@ pub fn rune_panel(lines: Vec<OcrLine>) -> Vec<OcrLine> {
     lines.into_iter().filter(|l| area.contains(l.rect.center())).collect()
 }
 
+/// Windows OCR straightens text it thinks is tilted (`TextAngle`, degrees clockwise about the
+/// image centre) and reports boxes in that straightened image. Busy game scenes can make it see a
+/// tilt that isn't there, which moved every chip; this maps a box back onto the screen.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn unrotate(r: Rect, angle: f64, size: egui::Vec2) -> Rect {
+    if angle.abs() < 0.01 {
+        return r;
+    }
+    let c = size / 2.0;
+    let (sin, cos) = (angle.to_radians() as f32).sin_cos();
+    let turn = |p: Pos2| {
+        let d = p.to_vec2() - c;
+        pos2(c.x + d.x * cos - d.y * sin, c.y + d.x * sin + d.y * cos)
+    };
+    let mut out = Rect::NOTHING;
+    for p in [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()] {
+        out.extend_with(turn(p));
+    }
+    out
+}
+
 /// One OCR line as separate lines wherever the words are far apart: Windows OCR joins text that
 /// shares a row across columns (two stacks side by side), which would match neither name and put
 /// the chip after the far column.
@@ -219,14 +240,15 @@ pub fn chip_anchor(line: Rect) -> Pos2 {
 }
 
 /// Chips beside each hit (or the reveal cards) and the status pill at the top of `screen`.
-/// Returns the pill's rect: a click there doesn't close the overlay.
-pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, scale: f32) -> Rect {
+/// Returns the rects that take the mouse (chips and pill); a click elsewhere closes the overlay.
+pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, scale: f32) -> Vec<Rect> {
     if let Some(r) = &mut view.reveal {
-        return reveal::draw(ctx, r, screen, origin, scale);
+        return vec![reveal::draw(ctx, r, screen, origin, scale)];
     }
+    let mut hot = Vec::new();
     for (i, h) in view.hits.iter().enumerate() {
         let at = chip_anchor(to_points(h.rect, origin, scale));
-        egui::Area::new(Id::unique(("screen_chip", i)))
+        let chip = egui::Area::new(Id::unique(("screen_chip", i)))
             .order(egui::Order::Tooltip)
             .fixed_pos(at)
             .pivot(Align2::LEFT_CENTER)
@@ -247,6 +269,7 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
                         theme::amount(ui, theme::bold(text, 13.5, color), h.cur, 16.0).on_hover_text(tip);
                     });
             });
+        hot.push(chip.response.rect);
     }
     let (color, text) = &view.status;
     let pill = egui::Area::new(Id::unique("screen_status"))
@@ -262,7 +285,8 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
                 ui.label(theme::txt("Esc to close", 12.5, theme::MUTED));
             });
         });
-    pill.response.rect
+    hot.push(pill.response.rect);
+    hot
 }
 
 pub(crate) fn banner(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
@@ -380,12 +404,15 @@ mod ocr {
         writer.WriteBytes(px)?;
         let bitmap = SoftwareBitmap::CreateCopyFromBuffer(&writer.DetachBuffer()?, BitmapPixelFormat::Bgra8, w, h)?;
         let result = engine.RecognizeAsync(&bitmap)?.join()?;
+        let angle = result.TextAngle().and_then(|a| a.Value()).unwrap_or(0.0);
+        let size = eframe::egui::vec2(w as f32, h as f32);
         let mut out = Vec::new();
         for line in result.Lines()? {
             let mut words = Vec::new();
             for word in line.Words()? {
                 let b = word.BoundingRect()?;
-                words.push((word.Text()?.to_string_lossy(), Rect::from_min_size(pos2(b.X, b.Y), eframe::egui::vec2(b.Width, b.Height))));
+                let r = Rect::from_min_size(pos2(b.X, b.Y), eframe::egui::vec2(b.Width, b.Height));
+                words.push((word.Text()?.to_string_lossy(), super::unrotate(r, angle, size)));
             }
             out.extend(super::split_words(&words));
         }
@@ -414,6 +441,17 @@ mod ocr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrotate_undoes_the_straightening() {
+        let size = vec2(1920.0, 1080.0);
+        let r = Rect::from_min_size(pos2(400.0, 160.0), vec2(130.0, 20.0));
+        // As OCR reports it after straightening a tilt of -15.9 degrees: turned the other way.
+        let reported = unrotate(r, 15.9, size);
+        let back = unrotate(reported, -15.9, size);
+        assert!((back.center() - r.center()).length() < 0.5, "{back:?}");
+        assert_eq!(unrotate(r, 0.0, size), r);
+    }
 
     #[test]
     fn keeps_only_the_rune_panel() {

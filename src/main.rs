@@ -101,6 +101,10 @@ struct App {
     /// Shared with the main window's viewport, which paints on its own schedule.
     main: Arc<Mutex<main_ui::MainUi>>,
     passthrough: bool,
+    /// Where the open overlay takes the mouse, from the last frame; elsewhere clicks reach the game.
+    hot: Vec<egui::Rect>,
+    /// Mouse button state at the last frame, to see a new press.
+    mouse_was: bool,
     rx: Receiver<copy::Copied>,
     /// Price chips over the game from the last screen check.
     screen: Option<screen::View>,
@@ -134,6 +138,7 @@ struct App {
 
 impl App {
     fn close(&mut self) {
+        self.hot.clear();
         if self.panel.take().is_some() | self.screen.take().is_some() | self.waystone.take().is_some() {
             let _ = self.hotkeys.unregister(self.esc);
             win::return_focus_to_game();
@@ -307,10 +312,24 @@ impl eframe::App for App {
         if let Some(snap) = self.prices.snapshot() {
             icons::sync(&snap);
         }
-        let want = self.panel.is_none() && self.screen.is_none() && self.waystone.is_none();
-        if want != self.passthrough {
+        let mut want = self.panel.is_none() && self.screen.is_none() && self.waystone.is_none();
+        let ppp = ctx.pixels_per_point();
+        if !want && let Some((x, y)) = win::cursor_in_game() {
+            // Click-through everywhere but the overlay's own boxes, so a click outside them reaches
+            // the game straight away (and closes the overlay) instead of being eaten by it.
+            let over = self.hot.iter().any(|r| r.contains(egui::pos2(x as f32 / ppp, y as f32 / ppp)));
+            let down = win::mouse_down();
+            if down && !self.mouse_was && !over && !self.hot.is_empty() {
+                self.close();
+            }
+            self.mouse_was = down;
+            want = !over;
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
+        // Checked every pass on Windows (cheap): winit may restore its own styles at any time.
+        if want != self.passthrough || cfg!(windows) {
             self.passthrough = want;
-            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want));
+            win::set_passthrough(ctx, want);
         }
     }
 
@@ -361,8 +380,9 @@ impl eframe::App for App {
         let ppp = ctx.pixels_per_point();
         if let Some(v) = &mut self.screen {
             // The overlay covers the game's client area, so capture pixel (0, 0) is point (0, 0).
-            let pill = screen::draw(&ctx, v, ctx.content_rect(), egui::Pos2::ZERO, 1.0 / ppp);
-            let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !pill.contains(p)));
+            self.hot = screen::draw(&ctx, v, ctx.content_rect(), egui::Pos2::ZERO, 1.0 / ppp);
+            let hot = &self.hot;
+            let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !hot.iter().any(|r| r.contains(p))));
             if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.close();
                 ctx.request_repaint();
@@ -372,6 +392,7 @@ impl eframe::App for App {
         if let Some((card, cursor)) = &self.waystone {
             let pos = anchor(&ctx, cursor.0 as f32 / ppp, 368.0);
             let rect = waystone::overlay(&ctx, pos, card);
+            self.hot = vec![rect];
             let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
             if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.close();
@@ -385,6 +406,7 @@ impl eframe::App for App {
         let snap = self.prices.snapshot();
         let ex = self.exchange.snapshot();
         let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), ex.as_deref(), &league, panel.advanced);
+        self.hot = vec![rect];
         if search {
             match self.data.as_ref().map_err(Clone::clone).and_then(|d| Ok((panel.state.trade_query(d)?, d))) {
                 Err(e) => panel.state.search = panel::Search::Failed(e),
@@ -643,6 +665,8 @@ fn main() -> eframe::Result {
             panel: None,
             main: main.clone(),
             passthrough: true,
+            hot: Vec::new(),
+            mouse_was: false,
             rx,
             screen: None,
             screen_rx,

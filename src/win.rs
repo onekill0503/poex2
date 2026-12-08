@@ -288,6 +288,29 @@ mod imp {
         Some((p.x - x, p.y - y))
     }
 
+    /// Click-through on or off by WS_EX_TRANSPARENT alone. winit's own toggle re-shows the window
+    /// with SW_SHOW, which activates it; with the toggle following the cursor that would keep
+    /// taking focus from the game. Every other style stays as winit set it at creation.
+    pub fn set_passthrough(_ctx: &eframe::egui::Context, on: bool) {
+        let ov = overlay();
+        if ov.0.is_null() {
+            return;
+        }
+        unsafe {
+            let s = GetWindowLongPtrW(ov, GWL_EXSTYLE);
+            let t = WS_EX_TRANSPARENT.0 as isize;
+            let n = if on { s | t } else { s & !t };
+            if n != s {
+                SetWindowLongPtrW(ov, GWL_EXSTYLE, n);
+            }
+        }
+    }
+
+    /// Left or right mouse button held.
+    pub fn mouse_down() -> bool {
+        held(VK_LBUTTON) || held(VK_RBUTTON)
+    }
+
     /// Changes on every clipboard write, by any program.
     pub fn clipboard_seq() -> u32 {
         unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
@@ -379,6 +402,12 @@ mod imp {
         None
     }
     pub fn return_focus_to_game() {}
+    pub fn mouse_down() -> bool {
+        false
+    }
+    pub fn set_passthrough(ctx: &eframe::egui::Context, on: bool) {
+        ctx.send_viewport_cmd(eframe::egui::ViewportCommand::MousePassthrough(on));
+    }
     pub fn clipboard_seq() -> u32 {
         0
     }
