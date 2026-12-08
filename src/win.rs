@@ -1,4 +1,4 @@
-//! Game window tracking and key simulation. Windows only; other platforms get inert stubs.
+//! Game window tracking and key simulation: Windows here, macOS in `mac.rs`; others get inert stubs.
 
 #[cfg(windows)]
 mod imp {
@@ -276,6 +276,9 @@ mod imp {
         GAME_FG.load(Relaxed)
     }
 
+    /// UI-thread work each pass; Windows does it all in its event hooks.
+    pub fn pump() {}
+
     pub fn game_window() -> Option<HWND> {
         Some(h(&POE)).filter(|w| !w.0.is_null())
     }
@@ -385,13 +388,18 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[path = "mac.rs"]
+mod imp;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     use std::sync::atomic::AtomicBool;
 
     pub static CLOSE_PANEL: AtomicBool = AtomicBool::new(false);
 
     pub fn install(_ctx: eframe::egui::Context) {}
+    pub fn pump() {}
     pub fn on_hotkey(_f: impl Fn(u32) + Send + Sync + 'static) {}
     pub fn grab(_k: &global_hotkey::hotkey::HotKey, _on: bool) {}
     pub fn on_game_focus(_f: impl Fn(bool) + 'static) {}

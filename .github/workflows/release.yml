@@ -9,7 +9,35 @@ defaults:
   run:
     working-directory: app
 jobs:
+  # PoEx2.app (Apple Silicon + Intel), handed to the release job as an artifact.
+  macos:
+    runs-on: macos-latest
+    env:
+      POEX2_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: app
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.SERVICE_REPO }}
+          token: ${{ secrets.SERVICE_REPO_TOKEN || github.token }}
+          path: service
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - run: cargo test --workspace
+      - run: packaging/package-mac.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: app/dist/*-macos.zip
+
   release:
+    needs: macos
     runs-on: windows-latest
     env:
       # Repo the built-in updater checks for new releases.
@@ -49,6 +77,10 @@ jobs:
           Copy-Item (Get-ChildItem dist\poex2-*-windows-x64.exe)[0].FullName dist\poex2.exe
           $hash = (Get-FileHash dist\poex2.exe -Algorithm SHA256).Hash.ToLower()
           Set-Content -NoNewline -Path dist\poex2.exe.sha256 -Value "$hash  poex2.exe"
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos
+          path: app/dist
       # Release description: the annotated tag's message (checkout drops it, so fetch the tag).
       - name: Release notes
         if: startsWith(github.ref, 'refs/tags/')
@@ -74,6 +106,7 @@ jobs:
           files: |
             app/dist/poex2-*-setup.exe
             app/dist/poex2-*-windows-x64.exe
+            app/dist/poex2-*-macos.zip
       - uses: actions/upload-artifact@v7
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:

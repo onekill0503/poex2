@@ -13,7 +13,7 @@ mod regex_ui;
 mod reveal;
 mod screen;
 mod theme;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod tray;
 mod update;
 mod waystone;
@@ -132,7 +132,7 @@ struct App {
     /// League the price thread was last told about.
     league: String,
     /// Kept alive for the tray icon to stay; `None` when it could not be created.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     _tray: Option<tray_icon::TrayIcon>,
 }
 
@@ -218,6 +218,7 @@ impl App {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         panel::set_upstream(&self.prices.status());
+        win::pump();
         if win::CLOSE_PANEL.swap(false, Relaxed) || ESC_PRESSED.swap(false, Relaxed) {
             self.close();
         }
@@ -229,7 +230,7 @@ impl eframe::App for App {
         if matches!(update::lock(&update).phase, update::Phase::Restarting) {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(a) = tray::take() {
             match a {
                 tray::Action::Open => show_main(ctx, &self.main, None),
@@ -523,7 +524,7 @@ fn parse(s: &str, fallback: &str) -> HotKey {
 }
 
 fn main() -> eframe::Result {
-    if std::env::args().any(|a| a == "--mock") || !cfg!(windows) {
+    if std::env::args().any(|a| a == "--mock") || !cfg!(any(windows, target_os = "macos")) {
         let mut viewport = main_window("PoEx2 (mock)");
         if let Some(w) = std::env::var("POEX2_WIDTH").ok().and_then(|w| w.parse::<f32>().ok()) {
             viewport = viewport.with_inner_size([w, 760.0]);
@@ -633,7 +634,7 @@ fn main() -> eframe::Result {
             }
         }));
         // Created here, on the main thread, so winit's message loop services it.
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let tray = tray::install(&ctx).inspect_err(|e| eprintln!("poex2: no tray icon: {e}")).ok();
         win::install(ctx);
         let data = data.join().unwrap_or_else(|_| Err("cannot load parser data".into()));
@@ -650,7 +651,7 @@ fn main() -> eframe::Result {
         let mut main = main_ui::MainUi::new(cfg, regex_ui::RegexUi::new());
         update::lock(&main.update).enabled = main.config.check_updates;
         update::start(&main.update, cc.egui_ctx.clone(), ua.clone());
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             main.tray = tray.is_some();
         }
@@ -685,7 +686,7 @@ fn main() -> eframe::Result {
             exchange,
             trade: Arc::new(Trade::new(&ua)),
             league,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             _tray: tray,
         }))
     }))

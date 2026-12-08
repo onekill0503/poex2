@@ -8,7 +8,8 @@
   <a href="https://github.com/onekill0503/poex2/releases/latest"><img alt="Downloads" src="https://img.shields.io/github/downloads/onekill0503/poex2/total?color=555"></a>
 </p>
 
-A small, fast price-check overlay for **Path of Exile 2** on Windows.
+A small, fast price-check overlay for **Path of Exile 2** on Windows, with an
+experimental macOS version.
 
 Hover an item, press a key, and see what it's worth without leaving the game. PoEx2 is a
 single lightweight app (no browser inside, well under 100 MB of memory) that sits quietly in
@@ -31,6 +32,20 @@ This product isn't affiliated with or endorsed by Grinding Gear Games in any way
    running in the tray.
 
 Requirements: Windows 10 or 11 and the English game client.
+
+### macOS (experimental)
+
+A macOS build (`poex2-<version>-macos.zip`, Apple Silicon and Intel) is included with each
+release, but it is **experimental**: it hasn't been tested much with the game yet, so expect
+things not to work. Reports from Mac players help a lot.
+
+- Unzip and move **PoEx2.app** to Applications. The app isn't signed by Apple, so open it the
+  first time with right-click > **Open** (or System Settings > Privacy & Security > Open Anyway).
+- Allow PoEx2 under System Settings > Privacy & Security > **Accessibility**; it needs this to
+  copy the hovered item. You may need to allow it again after an update.
+- It sits in the menu bar instead of the Dock.
+- Not on macOS yet: screen check (Runeshape panel, desecrated reveal), one-click updates (the
+  update banner opens the download page instead), and keeping hotkey keys from reaching the game.
 
 ## Features
 

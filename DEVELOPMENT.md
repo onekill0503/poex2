@@ -155,6 +155,11 @@ the MSVC build links the C runtime statically (`.cargo/config.toml`).
   `mods.json`, `bases.json`, `descriptions.json`) override the embedded copies, file by file; missing ones fall back to
   the embedded data.
 
+macOS: `packaging/package-mac.sh` builds `dist/PoEx2.app` (Apple Silicon + Intel, ad-hoc signed,
+not notarized) and `dist/poex2-<version>-macos.zip`; `TARGETS=aarch64-apple-darwin` builds one
+architecture. Sending keys needs the Accessibility permission; config lives in
+`~/Library/Application Support/poex2`.
+
 `packaging\package.ps1` (or `packaging/package.sh` when cross-building) writes
 `dist/poex2-<version>-windows-x64.exe` and a small `.zip` (exe, licenses, NOTICE, README).
 Installer (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)): after the script above,

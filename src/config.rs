@@ -75,11 +75,17 @@ fn candidates() -> Vec<PathBuf> {
     if let Some(appdata) = std::env::var_os("APPDATA") {
         v.push(PathBuf::from(appdata).join("poex2").join("config.toml"));
     }
+    // Never inside the .app bundle: writing there breaks its signature.
+    if cfg!(target_os = "macos")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        v.push(PathBuf::from(home).join("Library/Application Support/poex2/config.toml"));
+    }
     v
 }
 
-/// Where `save` writes: the file `load` would read, else `%APPDATA%\poex2\config.toml`, else
-/// beside the executable.
+/// Where `save` writes: the file `load` would read, else `%APPDATA%\poex2\config.toml`
+/// (`~/Library/Application Support/poex2` on macOS), else beside the executable.
 pub fn path() -> Option<PathBuf> {
     let c = candidates();
     c.iter().find(|p| p.is_file()).or(c.last()).cloned()
