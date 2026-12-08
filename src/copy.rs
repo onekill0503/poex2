@@ -74,10 +74,10 @@ fn run(advanced: bool) -> Option<String> {
     // Previous text; item text left over from an earlier copy counts as empty (as EE2 does).
     // Non-text clipboard content (images, files) is not preserved.
     let before = cb.get_text().ok().filter(|t| !is_item(t));
-    let _ = cb.clear();
-    // Only text the game writes after this press counts. With nothing under the cursor the game
-    // writes nothing, and an item left on the clipboard (if clearing failed) must not show again.
-    // Hovering the same item again is a new write, so it is checked again.
+    // An item left on the clipboard must not show again when nothing is hovered: it counts only
+    // if the clipboard was really emptied or the game wrote to it after this press (hovering the
+    // same item again is a new write).
+    let cleared = cb.clear().is_ok() && cb.get_text().map_or(true, |t| !is_item(&t));
     let seq = win::clipboard_seq();
 
     win::send_copy(advanced);
@@ -86,7 +86,7 @@ fn run(advanced: bool) -> Option<String> {
     let mut found = None;
     while start.elapsed() < LIMIT {
         std::thread::sleep(POLL);
-        if (cfg!(not(windows)) || win::clipboard_seq() != seq)
+        if (cleared || win::clipboard_seq() != seq)
             && let Ok(t) = cb.get_text()
             && is_item(&t)
         {

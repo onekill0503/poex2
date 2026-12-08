@@ -47,9 +47,17 @@ jobs:
           Copy-Item (Get-ChildItem dist\poex2-*-windows-x64.exe)[0].FullName dist\poex2.exe
           $hash = (Get-FileHash dist\poex2.exe -Algorithm SHA256).Hash.ToLower()
           Set-Content -NoNewline -Path dist\poex2.exe.sha256 -Value "$hash  poex2.exe"
+      # Release description: the annotated tag's message (checkout drops it, so fetch the tag).
+      - name: Release notes
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          git fetch --force origin "refs/tags/${{ github.ref_name }}:refs/tags/${{ github.ref_name }}"
+          git tag -l --format='%(contents)' "${{ github.ref_name }}" | Out-File -Encoding utf8 ..\notes.md
       - uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
+          body_path: notes.md
           files: |
             app/dist/*.zip
             app/dist/*.exe

@@ -310,7 +310,7 @@ impl eframe::App for App {
         let want = self.panel.is_none() && self.screen.is_none() && self.waystone.is_none();
         if want != self.passthrough {
             self.passthrough = want;
-            win::set_passthrough(ctx, want);
+            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want));
         }
     }
 
@@ -404,7 +404,7 @@ impl eframe::App for App {
         let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
         if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.close();
-            // Click-through comes back from logic() on the next pass.
+            // MousePassthrough(true) is sent from logic() on the next pass.
             ctx.request_repaint();
         }
     }

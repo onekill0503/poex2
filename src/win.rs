@@ -65,10 +65,6 @@ mod imp {
         if msg == WM_MOUSEACTIVATE {
             return LRESULT(MA_NOACTIVATE as isize);
         }
-        if msg == WM_WINDOWPOSCHANGING {
-            let p = unsafe { &mut *(lp.0 as *mut WINDOWPOS) };
-            p.flags |= SWP_NOACTIVATE;
-        }
         let old: WNDPROC = unsafe { std::mem::transmute(OLD_PROC.load(Relaxed)) };
         unsafe { CallWindowProcW(old, hwnd, msg, wp, lp) }
     }
@@ -285,23 +281,6 @@ mod imp {
         Some((p.x - x, p.y - y))
     }
 
-    /// Click-through on or off, set on the window directly: winit's own toggle re-shows the
-    /// window with SW_SHOW, which activates it and minimizes a fullscreen game.
-    pub fn set_passthrough(_ctx: &eframe::egui::Context, on: bool) {
-        let ov = overlay();
-        if ov.0.is_null() {
-            return;
-        }
-        unsafe {
-            let s = GetWindowLongPtrW(ov, GWL_EXSTYLE);
-            let t = WS_EX_TRANSPARENT.0 as isize;
-            let n = (if on { s | t } else { s & !t }) | WS_EX_LAYERED.0 as isize | WS_EX_NOACTIVATE.0 as isize;
-            if n != s {
-                SetWindowLongPtrW(ov, GWL_EXSTYLE, n);
-            }
-        }
-    }
-
     /// Changes on every clipboard write, by any program.
     pub fn clipboard_seq() -> u32 {
         unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
@@ -393,9 +372,6 @@ mod imp {
         None
     }
     pub fn return_focus_to_game() {}
-    pub fn set_passthrough(ctx: &eframe::egui::Context, on: bool) {
-        ctx.send_viewport_cmd(eframe::egui::ViewportCommand::MousePassthrough(on));
-    }
     pub fn clipboard_seq() -> u32 {
         0
     }
