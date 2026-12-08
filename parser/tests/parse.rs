@@ -559,3 +559,11 @@ fn errors() {
         Err(ParseError::UnknownItem("Not A Real Base".into()))
     );
 }
+
+#[test]
+fn relic_mods_are_sanctum_stats() {
+    let i = item("Item Class: Relics\nRarity: Magic\nAmphora Relic of Honour\n--------\nItem Level: 80\n--------\n10% increased maximum Honour\n");
+    let m = &i.mods[0];
+    assert_eq!(m.kind, ModKind::Sanctum);
+    assert_eq!(DATA.stat(m.stats[0].stat).trade_ids(m.kind).len(), 1);
+}

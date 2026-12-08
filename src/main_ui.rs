@@ -181,7 +181,9 @@ impl MainUi {
         }
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
         if !maximized {
-            resize_edges(ui);
+            if !self.over_game {
+                resize_edges(ui);
+            }
             let r = ui.ctx().content_rect();
             ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("window_edge"))).rect_stroke(r, 0, Stroke::new(1.0, FRAME), egui::StrokeKind::Inside);
         }

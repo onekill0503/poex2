@@ -22,7 +22,8 @@ pub enum Found {
     /// OCR lines, priced by name on the UI thread.
     Lines(Vec<OcrLine>),
     /// The Ritual Favours grid, priced by picture on the worker.
-    Ritual(Vec<Hit>),
+    /// With a note on what was searched, for when nothing is recognised.
+    Ritual(Vec<Hit>, String),
 }
 
 /// A line that named a priced item. `value` is in `cur` ("ex" or "div") for the whole quantity.
@@ -50,16 +51,16 @@ pub struct View {
 impl View {
     /// `item` is the last price-checked item, for reveal chances.
     pub fn new(outcome: Outcome, snap: Option<&PriceSnapshot>, item: Option<reveal::Item>) -> Self {
-        if let Ok(Found::Ritual(hits)) = outcome {
+        if let Ok(Found::Ritual(hits, note)) = outcome {
             let status = match hits.len() {
-                0 => (AMBER, "Ritual: nothing recognised; hover gear and press the price check key".into()),
+                0 => (AMBER, format!("Ritual: nothing recognised; hover gear and press the price check key ({note})")),
                 n => (ACCENT, format!("Ritual: {n} priced \u{b7} hover gear and press the price check key")),
             };
             return Self { hits, status, reveal: None };
         }
         let outcome = outcome.map(|f| match f {
             Found::Lines(l) => l,
-            Found::Ritual(_) => unreachable!(),
+            Found::Ritual(..) => unreachable!(),
         });
         if let Ok(lines) = &outcome
             && let Ok(db) = reveal::db()
@@ -353,7 +354,7 @@ pub fn on_hotkey(tx: Sender<Outcome>, ctx: egui::Context) {
     std::thread::spawn(move || {
         let _busy = crate::copy::Busy(&BUSY);
         let found = ocr::read().and_then(|(lines, shot)| match crate::ritual::check(&lines, &shot, snap.as_ref()) {
-            Some(r) => r.map(Found::Ritual),
+            Some(r) => r.map(|(hits, note)| Found::Ritual(hits, note)),
             None => Ok(Found::Lines(lines)),
         });
         // The capture is dropped here: it is never kept or sent anywhere.

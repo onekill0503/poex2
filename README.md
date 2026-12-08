@@ -35,9 +35,10 @@ Requirements: Windows 10 or 11 and the English game client.
 
 ### macOS (experimental)
 
-A macOS build (`poex2-<version>-macos.zip`, Apple Silicon and Intel) is included with each
-release, but it is **experimental**: it hasn't been tested much with the game yet, so expect
-things not to work. Reports from Mac players help a lot.
+Mac builds are **on hold** until the Mac version is stable; new releases are Windows only.
+The last Mac build is in [v0.4.2](https://github.com/onekill0503/poex2/releases/tag/v0.4.2)
+(`poex2-0.4.2-macos.zip`, Apple Silicon and Intel). It is **experimental**: it hasn't been
+tested much with the game yet, so expect things not to work. Reports from Mac players help a lot.
 
 - Unzip and move **PoEx2.app** to Applications. The app isn't signed by Apple, so open it the
   first time with right-click > **Open** (or System Settings > Privacy & Security > Open Anyway).

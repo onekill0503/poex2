@@ -9,8 +9,10 @@ defaults:
   run:
     working-directory: app
 jobs:
-  # PoEx2.app (Apple Silicon + Intel), handed to the release job as an artifact.
+  # PoEx2.app (Apple Silicon + Intel), handed to the release job as an artifact. On hold until
+  # the Mac version is stable: runs only with the repository variable RELEASE_MAC set to true.
   macos:
+    if: vars.RELEASE_MAC == 'true'
     runs-on: macos-latest
     env:
       POEX2_REPO: ${{ github.repository }}
@@ -38,6 +40,8 @@ jobs:
 
   release:
     needs: macos
+    # Also when the Mac build is skipped.
+    if: ${{ !cancelled() && needs.macos.result != 'failure' }}
     runs-on: windows-latest
     env:
       # Repo the built-in updater checks for new releases.
@@ -78,6 +82,7 @@ jobs:
           $hash = (Get-FileHash dist\poex2.exe -Algorithm SHA256).Hash.ToLower()
           Set-Content -NoNewline -Path dist\poex2.exe.sha256 -Value "$hash  poex2.exe"
       - uses: actions/download-artifact@v8
+        if: needs.macos.result == 'success'
         with:
           name: macos
           path: app/dist
@@ -106,7 +111,6 @@ jobs:
           files: |
             app/dist/poex2-*-setup.exe
             app/dist/poex2-*-windows-x64.exe
-            app/dist/poex2-*-macos.zip
       - uses: actions/upload-artifact@v7
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:

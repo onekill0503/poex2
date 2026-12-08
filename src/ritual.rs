@@ -266,10 +266,12 @@ fn arts(snap: &Arc<PriceSnapshot>) -> Arc<Vec<Art>> {
 }
 
 /// Prices for the Favours grid, or `None` when it is not on screen.
-pub fn check(lines: &[OcrLine], shot: &Shot, snap: Option<&Arc<PriceSnapshot>>) -> Option<Result<Vec<Hit>, String>> {
+/// Also returns a short note on what was searched, shown when nothing is recognised.
+pub fn check(lines: &[OcrLine], shot: &Shot, snap: Option<&Arc<PriceSnapshot>>) -> Option<Result<(Vec<Hit>, String), String>> {
     let g = locate(lines, shot)?;
     let Some(snap) = snap else { return Some(Err("Prices are not loaded yet".into())) };
     let arts = arts(snap);
+    let note = format!("{} pictures, {}x{}, grid at {:.0},{:.0}, cell {:.1}", arts.len(), shot.w, shot.h, g.origin.x, g.origin.y, g.cell);
     let hits = scan(shot, g, &arts)
         .into_iter()
         .filter_map(|(rect, i)| {
@@ -285,7 +287,7 @@ pub fn check(lines: &[OcrLine], shot: &Shot, snap: Option<&Arc<PriceSnapshot>>) 
             Some(Hit { rect, name: e.name.clone(), qty, value, cur, fallback: e.fallback, on_item: true })
         })
         .collect();
-    Some(Ok(hits))
+    Some(Ok((hits, note)))
 }
 
 #[cfg(test)]
