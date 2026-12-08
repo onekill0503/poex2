@@ -344,7 +344,10 @@ impl eframe::App for App {
                     }
                     (Some(e), _) => (theme::AMBER, "Price service offline".into(), format!("{e}. Showing the last saved prices.")),
                     (None, Some(l)) => (theme::AMBER, format!("Preparing prices for {l}\u{2026}"), "The price service is fetching this league; prices appear shortly.".into()),
-                    (None, None) => ready(&m.config),
+                    (None, None) => match &m.notice {
+                        Some(n) => (theme::AMBER, "League changed".into(), n.clone()),
+                        None => ready(&m.config),
+                    },
                 };
             }
             m.show(ui, None);
@@ -420,6 +423,22 @@ fn anchor(ctx: &egui::Context, cursor_x: f32, width: f32) -> egui::Pos2 {
     let r = ctx.content_rect();
     let x = if cursor_x > r.center().x { (cursor_x - width - 24.0).max(r.left() + 12.0) } else { (cursor_x + 24.0).min(r.right() - width - 12.0) };
     egui::pos2(x, r.top() + r.height() * 0.08)
+}
+
+/// Once per start, off the UI thread: when the configured league is no longer listed (it has
+/// ended), move to the current challenge league, else Standard.
+fn follow_league(main: Arc<Mutex<main_ui::MainUi>>, url: String, ua: String, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let Ok(list) = poex2_net::fetch_leagues(&url, &ua) else { return };
+        let mut m = lock(&main);
+        if list.is_empty() || list.iter().any(|l| l.name.eq_ignore_ascii_case(&m.config.league)) {
+            return;
+        }
+        let to = config::default_league(&list).unwrap_or_else(|| "Standard".into());
+        m.switch_league(to);
+        drop(m);
+        ctx.request_repaint_of(main_viewport());
+    });
 }
 
 fn ready(cfg: &config::Config) -> (egui::Color32, String, String) {
@@ -617,10 +636,12 @@ fn main() -> eframe::Result {
             Ok(_) => ready(&main.config),
             Err(e) => (theme::RED, "Parser data missing".into(), e.clone()),
         };
+        let main = Arc::new(Mutex::new(main));
+        follow_league(main.clone(), service.0.clone(), ua.clone(), cc.egui_ctx.clone());
         Ok(Box::new(App {
             data,
             panel: None,
-            main: Arc::new(Mutex::new(main)),
+            main: main.clone(),
             passthrough: true,
             rx,
             screen: None,

@@ -43,6 +43,8 @@ pub struct MainUi {
     pub status: (Color32, String, String),
     /// Mock mode: league names for the dropdown instead of asking the price service.
     pub mock_leagues: Option<Vec<String>>,
+    /// Shown in the status line for the rest of the session, e.g. after a league switch.
+    pub notice: Option<String>,
     /// A tray icon exists: closing hides the window instead of quitting.
     pub tray: bool,
     /// Set by the UI; the owner of the viewport hides the window / quits the app and clears it.
@@ -84,6 +86,16 @@ pub fn pretty(hotkey: &str) -> String {
 }
 
 impl MainUi {
+    /// The configured league has ended: move to `to`, saved, and say so.
+    pub fn switch_league(&mut self, to: String) {
+        self.notice = Some(format!("{} is no longer listed (the league has ended); switched to {to}.", self.config.league));
+        self.config.league = to.clone();
+        self.settings.draft.league = to;
+        if let Err(e) = crate::config::save(&self.config) {
+            eprintln!("poex2: cannot save league: {e}");
+        }
+    }
+
     pub fn new(config: Config, regex: RegexUi) -> Self {
         Self {
             page: Page::Currency,
@@ -94,6 +106,7 @@ impl MainUi {
             exchange: None,
             settings: Settings { draft: config.clone(), capturing: None, note: None, leagues: Leagues::default(), asked: false, waystone_query: String::new() },
             mock_leagues: None,
+            notice: None,
             tray: false,
             hide: false,
             quit: false,

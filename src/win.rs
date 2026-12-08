@@ -93,6 +93,13 @@ mod imp {
             poe = h(&POE);
         }
         let ov = overlay();
+        if !ov.0.is_null() && fg == ov && !poe.0.is_null() {
+            // winit re-shows the overlay with SW_SHOW whenever click-through changes, which
+            // activates it. The overlay never needs focus (Esc comes from the keyboard hook),
+            // so it goes straight back to the game, which then keeps reading keys and clicks.
+            let _ = unsafe { SetForegroundWindow(poe) };
+            return;
+        }
         let game_fg = !poe.0.is_null() && fg == poe && !unsafe { IsIconic(poe) }.as_bool();
         let show = game_fg || (!ov.0.is_null() && fg == ov);
         if !ov.0.is_null() {

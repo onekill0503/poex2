@@ -181,6 +181,7 @@ fn entry(kind: Kind, category: &str, name: &str, div: f64, volume: f64, drift: f
         implicits: vec![],
         mods: vec![],
         flavour: None,
+        fallback: false,
     }
 }
 

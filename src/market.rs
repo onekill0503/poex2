@@ -77,6 +77,7 @@ pub fn category_label(c: &str) -> String {
         "Ritual" => "Omens & Ritual".into(),
         "LineageSupportGems" => "Lineage Gems".into(),
         "UniqueSanctumRelics" => "Relics".into(),
+        "Verisium" => "Alloys & Verisium".into(),
         _ => {
             let c = c.strip_prefix("Unique").filter(|s| !s.is_empty()).unwrap_or(c);
             let mut out = String::new();
@@ -906,6 +907,7 @@ mod tests {
             implicits: vec![],
             mods: vec![],
             flavour: None,
+            fallback: false,
         };
         // Cumulative: +10% vs a week ago, a gap, then -50% vs a week ago.
         let h = history(&e, 2.0);

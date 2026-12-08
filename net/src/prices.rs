@@ -290,6 +290,7 @@ mod tests {
                 implicits: vec![],
                 mods: vec!["Adds 1 to 2 Physical Damage".into()],
                 flavour: Some("a\nb".into()),
+                fallback: false,
             }],
         };
         let path = std::env::temp_dir().join(format!("poex2-net-test-{}", std::process::id())).join("prices.json");

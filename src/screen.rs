@@ -25,7 +25,11 @@ pub struct Hit {
     pub qty: u32,
     pub value: f64,
     pub cur: &'static str,
+    /// Priced from the fallback source: shown as approximate.
+    pub fallback: bool,
 }
+
+pub const FALLBACK_TIP: &str = "poe.ninja has no price for this item; this one is from poe2scout and rests on few trades, so it may be far off.";
 
 pub struct View {
     pub hits: Vec<Hit>,
@@ -48,7 +52,7 @@ impl View {
             (Err(e), _) => (Vec::new(), (RED, e)),
             (Ok(_), None) => (Vec::new(), (AMBER, "Prices are not loaded yet".into())),
             (Ok(lines), Some(s)) => {
-                let hits = price_lines(&lines, s);
+                let hits = price_lines(&rune_panel(lines), s);
                 let status = match hits.len() {
                     0 => (AMBER, "No priced items found on screen".into()),
                     1 => (ACCENT, "1 price".into()),
@@ -153,6 +157,38 @@ pub fn closest<'a, T>(want: &str, names: &'a [(String, T)]) -> Option<&'a T> {
     best.filter(|_| !tied).map(|(_, _, t)| t)
 }
 
+/// With the Runeshape Combinations panel on screen, only the lines inside it: item labels on the
+/// ground or elsewhere would otherwise be priced too. The panel is found by its title and spans
+/// about two title widths either side of it, below it.
+pub fn rune_panel(lines: Vec<OcrLine>) -> Vec<OcrLine> {
+    let Some(t) = lines.iter().find(|l| normalise(&l.text).contains("runeshape")).map(|l| l.rect) else { return lines };
+    let (w, h) = (t.width(), t.height());
+    let area = Rect::from_min_max(pos2(t.center().x - 2.2 * w, t.bottom()), pos2(t.center().x + 2.2 * w, t.bottom() + 40.0 * h));
+    lines.into_iter().filter(|l| area.contains(l.rect.center())).collect()
+}
+
+/// One OCR line as separate lines wherever the words are far apart: Windows OCR joins text that
+/// shares a row across columns (two stacks side by side), which would match neither name and put
+/// the chip after the far column.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn split_words(words: &[(String, Rect)]) -> Vec<OcrLine> {
+    let mut out: Vec<OcrLine> = Vec::new();
+    let mut prev: Option<Rect> = None;
+    for (text, r) in words.iter().filter(|(_, r)| r.is_positive()) {
+        let gap = prev.map(|p| r.left() - p.right());
+        match out.last_mut() {
+            Some(l) if gap.is_some_and(|g| g <= r.height().max(l.rect.height()) * 1.5) => {
+                l.text.push(' ');
+                l.text.push_str(text);
+                l.rect = l.rect.union(*r);
+            }
+            _ => out.push(OcrLine { text: text.clone(), rect: *r }),
+        }
+        prev = Some(*r);
+    }
+    out
+}
+
 pub fn price_lines(lines: &[OcrLine], snap: &PriceSnapshot) -> Vec<Hit> {
     let names: Vec<(String, &PriceEntry)> = snap.entries.iter().map(|e| (normalise(&e.name), e)).collect();
     lines
@@ -167,7 +203,7 @@ pub fn price_lines(lines: &[OcrLine], snap: &PriceSnapshot) -> Vec<Hit> {
                 Some(x) => (x * n, "ex"),
                 None => (e.value_divine * n, "div"),
             };
-            Some(Hit { rect: l.rect, name: e.name.clone(), qty, value, cur })
+            Some(Hit { rect: l.rect, name: e.name.clone(), qty, value, cur, fallback: e.fallback })
         })
         .collect()
 }
@@ -203,8 +239,12 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
                     .corner_radius(2)
                     .inner_margin(Margin::symmetric(8, 4))
                     .show(ui, |ui| {
-                        let tip = if h.qty > 1 { format!("{} \u{d7} {}", h.qty, h.name) } else { h.name.clone() };
-                        theme::amount(ui, theme::bold(theme::num(h.value), 13.5, ACCENT), h.cur, 16.0).on_hover_text(tip);
+                        let mut tip = if h.qty > 1 { format!("{} \u{d7} {}", h.qty, h.name) } else { h.name.clone() };
+                        let (text, color) = if h.fallback { (format!("~{}", theme::num(h.value)), AMBER) } else { (theme::num(h.value), ACCENT) };
+                        if h.fallback {
+                            tip = format!("{tip}\n{FALLBACK_TIP}");
+                        }
+                        theme::amount(ui, theme::bold(text, 13.5, color), h.cur, 16.0).on_hover_text(tip);
                     });
             });
     }
@@ -342,14 +382,12 @@ mod ocr {
         let result = engine.RecognizeAsync(&bitmap)?.join()?;
         let mut out = Vec::new();
         for line in result.Lines()? {
-            let mut rect = Rect::NOTHING;
+            let mut words = Vec::new();
             for word in line.Words()? {
                 let b = word.BoundingRect()?;
-                rect = rect.union(Rect::from_min_size(pos2(b.X, b.Y), eframe::egui::vec2(b.Width, b.Height)));
+                words.push((word.Text()?.to_string_lossy(), Rect::from_min_size(pos2(b.X, b.Y), eframe::egui::vec2(b.Width, b.Height))));
             }
-            if rect.is_positive() {
-                out.push(OcrLine { text: line.Text()?.to_string_lossy(), rect });
-            }
+            out.extend(super::split_words(&words));
         }
         Ok(out)
     }
@@ -376,6 +414,27 @@ mod ocr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_only_the_rune_panel() {
+        let l = |t: &str, x: f32, y: f32| OcrLine { text: t.into(), rect: Rect::from_min_size(pos2(x, y), vec2(170.0, 20.0)) };
+        let lines = vec![l("Runeshape Combinations", 205.0, 120.0), l("1x Rune of Reach", 370.0, 210.0), l("Divine Orb", 900.0, 400.0), l("Exalted Orb", 300.0, 60.0)];
+        let texts: Vec<String> = rune_panel(lines).into_iter().map(|l| l.text).collect();
+        assert_eq!(texts, ["1x Rune of Reach"]);
+        let ground = vec![l("Divine Orb", 900.0, 400.0)];
+        assert_eq!(rune_panel(ground).len(), 1);
+    }
+
+    #[test]
+    fn splits_columns_on_one_row() {
+        let w = |t: &str, x: f32| (t.to_string(), Rect::from_min_size(pos2(x, 100.0), vec2(t.len() as f32 * 8.0, 16.0)));
+        let words = [w("2x", 0.0), w("Iron", 24.0), w("Rune", 64.0), w("3x", 400.0), w("Swift", 424.0), w("Alloy", 472.0)];
+        let lines = split_words(&words);
+        let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["2x Iron Rune", "3x Swift Alloy"]);
+        assert_eq!(lines[0].rect.right(), 96.0);
+        assert_eq!(lines[1].rect.left(), 400.0);
+    }
 
     #[test]
     fn quantities() {

@@ -627,6 +627,10 @@ fn market(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
             ui.label(txt(d, 11.0, MUTED));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if e.fallback {
+                ui.label(txt("poe2scout \u{b7} uncertain", 11.0, AMBER)).on_hover_text(crate::screen::FALLBACK_TIP);
+                return;
+            }
             let f = freshness(snap);
             let age = f.changed_age;
             let source = snap.source.split(" (").next().unwrap_or(&snap.source);
@@ -1012,9 +1016,13 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f
             ui.add_space(2.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             let base = ui.make_persistent_id("listings");
-            for (i, r) in rows.iter().enumerate() {
-                listing(ui, r, base.with(i), st.pinned_listing == Some(i), &wanted);
-            }
+            // Only the listings scroll; they take what is left of the screen above the footer.
+            let h = (ui.ctx().content_rect().bottom() - ui.cursor().top() - 96.0).max(120.0);
+            egui::ScrollArea::vertical().id_salt("listings").max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+                for (i, r) in rows.iter().enumerate() {
+                    listing(ui, r, base.with(i), st.pinned_listing == Some(i), &wanted);
+                }
+            });
         }
     }
 }
@@ -1341,14 +1349,16 @@ pub fn show(
     cs.show_body_unindented(ui, |ui| {
         egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::same(8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(RichText::new(&st.raw).monospace().color(MUTED)).wrap());
+            egui::ScrollArea::vertical().id_salt("raw").max_height(160.0).show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(&st.raw).monospace().color(MUTED)).wrap());
+            });
         });
     });
     ui.add(egui::Label::new(txt(ABOUT, 9.5, FAINT)).wrap());
     search
 }
 
-/// The panel as the overlay shows it: a popup at `pos` with its own scroll limit. Returns the
+/// The panel as the overlay shows it: a popup at `pos`; only the trade listings scroll. Returns the
 /// popup's rect and whether the user asked for a trade search.
 pub fn overlay(
     ctx: &egui::Context,
@@ -1367,15 +1377,7 @@ pub fn overlay(
             if advanced {
                 ui.label(caps("Advanced", 9.5));
             }
-            // The scroll region gets its own max rect: the area's would be last frame's size,
-            // which would keep a short panel short after its content grows.
-            let h = (ctx.content_rect().bottom() - ui.cursor().top() - 24.0).clamp(160.0, 520.0);
-            let r = Rect::from_min_size(ui.cursor().min, vec2(372.0, h));
-            ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
-                egui::ScrollArea::vertical().max_height(h).show(ui, |ui| {
-                    search = show(ui, st, snap, ex, league, true);
-                });
-            });
+            search = show(ui, st, snap, ex, league, true);
         });
         ui.painter().set(shadow, egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(160) }.as_shape(r.response.rect, 2));
     });
@@ -1476,6 +1478,7 @@ mod other_league_tests {
             implicits: vec![],
             mods: vec![],
             flavour: None,
+            fallback: false,
         }
     }
 
