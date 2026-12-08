@@ -75,6 +75,10 @@ fn run(advanced: bool) -> Option<String> {
     // Non-text clipboard content (images, files) is not preserved.
     let before = cb.get_text().ok().filter(|t| !is_item(t));
     let _ = cb.clear();
+    // Only text the game writes after this press counts. With nothing under the cursor the game
+    // writes nothing, and an item left on the clipboard (if clearing failed) must not show again.
+    // Hovering the same item again is a new write, so it is checked again.
+    let seq = win::clipboard_seq();
 
     win::send_copy(advanced);
 
@@ -82,7 +86,8 @@ fn run(advanced: bool) -> Option<String> {
     let mut found = None;
     while start.elapsed() < LIMIT {
         std::thread::sleep(POLL);
-        if let Ok(t) = cb.get_text()
+        if (cfg!(not(windows)) || win::clipboard_seq() != seq)
+            && let Ok(t) = cb.get_text()
             && is_item(&t)
         {
             found = Some(t);

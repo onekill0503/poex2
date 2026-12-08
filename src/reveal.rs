@@ -369,7 +369,7 @@ fn card(ui: &mut egui::Ui, db: &Db, c: &Card) {
         };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(t) = m.tags.iter().find(|t| !matches!(t.as_str(), "defences" | "damage")) {
-                ui.label(theme::txt(pretty_tag(t), 11.0, FAINT)).on_hover_text(m.tags.iter().map(|t| pretty_tag(t)).collect::<Vec<_>>().join(", "));
+                ui.add(egui::Label::new(theme::txt(pretty_tag(t), 11.0, FAINT)).truncate()).on_hover_text(m.tags.iter().map(|t| pretty_tag(t)).collect::<Vec<_>>().join(", "));
             }
         });
     });

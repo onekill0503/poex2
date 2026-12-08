@@ -578,19 +578,27 @@ fn price_block(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>,
             return;
         };
         let exalted = e.value_exalted.or(snap.and_then(|s| s.divine_in_exalted).map(|r| e.value_divine * r));
+        let divine = currency(&it.name).0 == "Divine Orb";
+        // Worth a divine or more: lead with divines, as the market quotes it.
         match exalted {
-            Some(x) => {
+            Some(x) if divine || e.value_divine < 1.0 => {
                 amount(ui, bold(num(x), 26.0, ACCENT), "ex", 24.0);
-                if currency(&it.name).0 != "Divine Orb" {
+                if !divine {
                     amount(ui, txt(num(e.value_divine), 12.0, MUTED), "div", 15.0);
                 }
             }
-            None => {
+            x => {
                 amount(ui, bold(num(e.value_divine), 26.0, ACCENT), "div", 24.0);
+                if let Some(x) = x {
+                    amount(ui, txt(num(x), 12.0, MUTED), "ex", 15.0);
+                }
             }
         }
         if let Some(n) = it.stack_size.filter(|s| stack && s.value > 1).map(|s| s.value as f64) {
-            let (v, cur) = exalted.map_or((e.value_divine * n, "div"), |x| (x * n, "ex"));
+            let (v, cur) = match exalted {
+                Some(x) if e.value_divine * n < 1.0 => (x * n, "ex"),
+                _ => (e.value_divine * n, "div"),
+            };
             amount(ui, txt(format!("stack {}", num(v)), 12.0, MUTED), cur, 15.0);
         }
     });
@@ -951,7 +959,15 @@ fn spread(search: &Search) -> Option<(f64, f64)> {
     Some((*vals.first()?, vals[vals.len() / 2]))
 }
 
-fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool) {
+/// An exalted amount, in divines once it is worth one or more.
+fn ex_or_div(x: f64, div_rate: Option<f64>) -> (f64, &'static str) {
+    match div_rate.filter(|r| *r > 0.0 && x >= *r) {
+        Some(r) => (x / r, "div"),
+        None => (x, "ex"),
+    }
+}
+
+fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f64>) {
     let search = &st.search;
     let wanted: Vec<(ModKind, String)> = st.filters.iter().filter(|f| f.enabled).map(|f| (f.kind, shape(&f.text))).collect();
     match search {
@@ -982,10 +998,11 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool) {
                         }
                         ui.spacing_mut().item_spacing.x = 4.0;
                         ui.add_space(6.0);
-                        amount(ui, bold(num(mid), 13.0, TEXT), "ex", 16.0).on_hover_text(format!("Median of the first {}", rows.len()));
+                        let ((mid, mu), (first, fu)) = (ex_or_div(mid, div_rate), ex_or_div(first, div_rate));
+                        amount(ui, bold(num(mid), 13.0, TEXT), mu, 16.0).on_hover_text(format!("Median of the first {}", rows.len()));
                         ui.label(txt("median", 11.5, FAINT));
                         ui.add_space(8.0);
-                        amount(ui, bold(num(first), 13.0, ACCENT), "ex", 16.0);
+                        amount(ui, bold(num(first), 13.0, ACCENT), fu, 16.0);
                         ui.label(txt("from", 11.5, FAINT));
                     });
                 } else {
@@ -1300,7 +1317,7 @@ pub fn show(
     {
         ui.add_space(2.0);
         search |= mods(ui, st, searchable, r == Rarity::Unique);
-        results(ui, st, r == Rarity::Unique);
+        results(ui, st, r == Rarity::Unique, snap.and_then(|s| s.divine_in_exalted));
     } else {
         unknown_lines(ui, st);
     }
@@ -1367,6 +1384,13 @@ pub fn overlay(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ex_or_div_switches_at_one_divine() {
+        assert_eq!(super::ex_or_div(50.0, Some(100.0)), (50.0, "ex"));
+        assert_eq!(super::ex_or_div(250.0, Some(100.0)), (2.5, "div"));
+        assert_eq!(super::ex_or_div(250.0, None), (250.0, "ex"));
+    }
+
     #[test]
     fn dps_sums_hits_times_speed() {
         let p = poex2_parser::Properties { physical_damage: Some((36.0, 61.0)), elemental_damage: Some((10.0, 30.0)), attack_speed: Some(1.2), ..Default::default() };
