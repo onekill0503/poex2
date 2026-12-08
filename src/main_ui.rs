@@ -912,7 +912,10 @@ fn clash(c: &mut Config, k: usize, combo: &str) -> Option<String> {
 fn captured(ui: &egui::Ui) -> Option<String> {
     ui.input(|i| {
         i.events.iter().find_map(|e| match e {
-            egui::Event::Key { key, pressed: true, modifiers, .. } if *key != Key::Escape => {
+            // A modifier on its own is part of a combination still being pressed.
+            egui::Event::Key { key, pressed: true, modifiers, .. }
+                if !matches!(key, Key::Escape | Key::ShiftLeft | Key::ShiftRight | Key::ControlLeft | Key::ControlRight | Key::AltLeft | Key::AltRight | Key::SuperLeft | Key::SuperRight) =>
+            {
                 let mut parts = Vec::new();
                 if modifiers.ctrl || modifiers.command && cfg!(not(target_os = "macos")) {
                     parts.push("ctrl");

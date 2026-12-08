@@ -4,7 +4,7 @@
 mod imp {
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
-    use windows::Win32::Foundation::{HMODULE, HWND, POINT, RECT};
+    use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -12,6 +12,9 @@ mod imp {
     use windows::core::w;
 
     const GAME_TITLE: &str = "Path of Exile 2";
+
+    use global_hotkey::hotkey::{HotKey, Modifiers};
+    use std::sync::Mutex;
 
     static POE: AtomicIsize = AtomicIsize::new(0);
     static OVERLAY: AtomicIsize = AtomicIsize::new(0);
@@ -48,8 +51,22 @@ mod imp {
             && let Ok(w) = unsafe { FindWindowW(None, w!("poex2 overlay")) }
         {
             OVERLAY.store(w.0 as isize, Relaxed);
+            let old = unsafe { SetWindowLongPtrW(w, GWLP_WNDPROC, no_activate as *const () as isize) };
+            OLD_PROC.store(old, Relaxed);
         }
         h(&OVERLAY)
+    }
+
+    static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
+
+    /// Clicks on the overlay never activate it: activating another window minimizes a
+    /// fullscreen game, and the game must keep keyboard focus anyway.
+    unsafe extern "system" fn no_activate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if msg == WM_MOUSEACTIVATE {
+            return LRESULT(MA_NOACTIVATE as isize);
+        }
+        let old: WNDPROC = unsafe { std::mem::transmute(OLD_PROC.load(Relaxed)) };
+        unsafe { CallWindowProcW(old, hwnd, msg, wp, lp) }
     }
 
     /// Client area of the game in screen pixels: (x, y, w, h).
@@ -131,9 +148,115 @@ mod imp {
         refresh();
     }
 
+    type Handler = Box<dyn Fn(u32) + Send + Sync>;
+    static HANDLER: OnceLock<Handler> = OnceLock::new();
+    /// (virtual key, modifiers, hotkey id) of every registered hotkey.
+    static GRABBED: Mutex<Vec<(u32, Modifiers, u32)>> = Mutex::new(Vec::new());
+    /// Keys whose press was taken from the game, so their repeats and release are taken too.
+    static TAKEN: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
+
+    /// Called with the hotkey id when the keyboard hook takes a hotkey press from the game.
+    pub fn on_hotkey(f: impl Fn(u32) + Send + Sync + 'static) {
+        let _ = HANDLER.set(Box::new(f));
+    }
+
+    pub fn grab(k: &HotKey, on: bool) {
+        let mut g = GRABBED.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|e| e.2 != k.id());
+        if on && let Some(vk) = vk_of(&k.key.to_string()) {
+            g.push((vk, k.mods & MODS, k.id()));
+        }
+    }
+
+    const MODS: Modifiers = Modifiers::CONTROL.union(Modifiers::ALT).union(Modifiers::SHIFT).union(Modifiers::META);
+
+    fn vk_of(code: &str) -> Option<u32> {
+        let one = |s: &str| (s.len() == 1).then(|| s.as_bytes()[0] as u32);
+        let num = |s: &str| s.parse::<u32>().ok();
+        if let Some(c) = code.strip_prefix("Key").and_then(one).or_else(|| code.strip_prefix("Digit").and_then(one)) {
+            return Some(c);
+        }
+        if let Some(n) = code.strip_prefix("Numpad").and_then(num).filter(|n| *n <= 9) {
+            return Some(0x60 + n);
+        }
+        if let Some(n) = code.strip_prefix('F').and_then(num).filter(|n| (1..=24).contains(n)) {
+            return Some(0x6F + n);
+        }
+        Some(match code {
+            "Escape" => 0x1B,
+            "Space" => 0x20,
+            "Tab" => 0x09,
+            "Backquote" => 0xC0,
+            "Minus" => 0xBD,
+            "Equal" => 0xBB,
+            "BracketLeft" => 0xDB,
+            "BracketRight" => 0xDD,
+            "Backslash" => 0xDC,
+            "Semicolon" => 0xBA,
+            "Quote" => 0xDE,
+            "Comma" => 0xBC,
+            "Period" => 0xBE,
+            "Slash" => 0xBF,
+            "Insert" => 0x2D,
+            "Delete" => 0x2E,
+            "Home" => 0x24,
+            "End" => 0x23,
+            "PageUp" => 0x21,
+            "PageDown" => 0x22,
+            _ => return None,
+        })
+    }
+
+    fn mods_held() -> Modifiers {
+        let mut m = Modifiers::empty();
+        for (vk, f) in [(VK_CONTROL, Modifiers::CONTROL), (VK_MENU, Modifiers::ALT), (VK_SHIFT, Modifiers::SHIFT), (VK_LWIN, Modifiers::META), (VK_RWIN, Modifiers::META)] {
+            if held(vk) {
+                m |= f;
+            }
+        }
+        m
+    }
+
+    /// The game reads keys through raw input, which RegisterHotKey does not stop: without this
+    /// the D of Ctrl+D would also move the character. A blocked press never reaches
+    /// RegisterHotKey either, so the hotkey runs from here instead.
+    unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32 {
+            let k = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
+            let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+            if k.flags.0 & LLKHF_INJECTED.0 == 0 && k.vkCode < 256 {
+                let taken = &TAKEN[k.vkCode as usize];
+                if !down && taken.swap(false, Relaxed) {
+                    return LRESULT(1);
+                }
+                if down && GAME_FG.load(Relaxed) {
+                    let mods = mods_held();
+                    let id = GRABBED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|g| g.0 == k.vkCode && g.1 == mods).map(|g| g.2);
+                    if let Some(id) = id {
+                        if !taken.swap(true, Relaxed)
+                            && let Some(f) = HANDLER.get()
+                        {
+                            f(id);
+                        }
+                        return LRESULT(1);
+                    }
+                }
+            }
+        }
+        unsafe { CallNextHookEx(None, code, wp, lp) }
+    }
+
     /// Must run on the thread that pumps messages (the UI thread).
     pub fn install(ctx: eframe::egui::Context) {
         let _ = CTX.set(ctx);
+        std::thread::spawn(|| unsafe {
+            if let Err(e) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), None, 0) {
+                eprintln!("poex2: no keyboard hook, hotkeys also reach the game: {e}");
+                return;
+            }
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+        });
         unsafe {
             for ev in [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_LOCATIONCHANGE] {
                 SetWinEventHook(ev, ev, Some(HMODULE::default()), Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -234,6 +357,8 @@ mod imp {
     pub static CLOSE_PANEL: AtomicBool = AtomicBool::new(false);
 
     pub fn install(_ctx: eframe::egui::Context) {}
+    pub fn on_hotkey(_f: impl Fn(u32) + Send + Sync + 'static) {}
+    pub fn grab(_k: &global_hotkey::hotkey::HotKey, _on: bool) {}
     pub fn on_game_focus(_f: impl Fn(bool) + 'static) {}
     pub fn game_foreground() -> bool {
         false
@@ -247,3 +372,23 @@ mod imp {
 }
 
 pub use imp::*;
+
+/// Global hotkeys that, while the game is in front, the game itself never sees.
+pub struct Hotkeys(global_hotkey::GlobalHotKeyManager);
+
+impl Hotkeys {
+    pub fn new() -> Result<Self, global_hotkey::Error> {
+        global_hotkey::GlobalHotKeyManager::new().map(Self)
+    }
+
+    pub fn register(&self, k: global_hotkey::hotkey::HotKey) -> Result<(), global_hotkey::Error> {
+        self.0.register(k)?;
+        grab(&k, true);
+        Ok(())
+    }
+
+    pub fn unregister(&self, k: global_hotkey::hotkey::HotKey) -> Result<(), global_hotkey::Error> {
+        grab(&k, false);
+        self.0.unregister(k)
+    }
+}

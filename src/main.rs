@@ -21,7 +21,7 @@ mod win;
 
 use eframe::egui;
 use global_hotkey::hotkey::{Code, HotKey};
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use poex2_net::{Exchange, Prices, Trade, TradeError};
 use poex2_parser::Data;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -107,7 +107,7 @@ struct App {
     screen_rx: Receiver<screen::Outcome>,
     /// Base and item level of the last item price-checked this session, for reveal chances.
     last_item: Option<reveal::Item>,
-    hotkeys: Rc<GlobalHotKeyManager>,
+    hotkeys: Rc<win::Hotkeys>,
     esc: HotKey,
     /// The waystone checker's card and where the cursor was.
     waystone: Option<(waystone::Card, (i32, i32))>,
@@ -367,7 +367,7 @@ impl eframe::App for App {
             return;
         }
         if let Some((card, cursor)) = &self.waystone {
-            let pos = egui::pos2(cursor.0 as f32 / ppp + 12.0, cursor.1 as f32 / ppp + 12.0);
+            let pos = anchor(&ctx, cursor.0 as f32 / ppp, 368.0);
             let rect = waystone::overlay(&ctx, pos, card);
             let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
             if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -378,7 +378,7 @@ impl eframe::App for App {
         }
         let Some(panel) = &mut self.panel else { return };
         let league = lock(&self.main).config.league.clone();
-        let pos = egui::pos2(panel.cursor.0 as f32 / ppp + 12.0, panel.cursor.1 as f32 / ppp + 12.0);
+        let pos = anchor(&ctx, panel.cursor.0 as f32 / ppp, 396.0);
         let snap = self.prices.snapshot();
         let ex = self.exchange.snapshot();
         let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), ex.as_deref(), &league, panel.advanced);
@@ -414,6 +414,14 @@ impl eframe::App for App {
     }
 }
 
+/// Fixed spot near the top, on the half of the screen away from the cursor, so the card never
+/// covers the item or runs off the bottom.
+fn anchor(ctx: &egui::Context, cursor_x: f32, width: f32) -> egui::Pos2 {
+    let r = ctx.content_rect();
+    let x = if cursor_x > r.center().x { (cursor_x - width - 24.0).max(r.left() + 12.0) } else { (cursor_x + 24.0).min(r.right() - width - 12.0) };
+    egui::pos2(x, r.top() + r.height() * 0.08)
+}
+
 fn ready(cfg: &config::Config) -> (egui::Color32, String, String) {
     (theme::GREEN, "Overlay ready".into(), format!("{} on an item in game", main_ui::pretty(&cfg.price_check_hotkey)))
 }
@@ -447,7 +455,7 @@ struct ChatLive {
 
 type ChatKeys = Rc<RefCell<ChatLive>>;
 
-fn set_chat_active(m: &GlobalHotKeyManager, c: &mut ChatLive, on: bool) {
+fn set_chat_active(m: &win::Hotkeys, c: &mut ChatLive, on: bool) {
     if c.active == on {
         return;
     }
@@ -536,7 +544,7 @@ fn main() -> eframe::Result {
         theme::apply_theme(&ctx);
         let (tx, rx) = channel();
         let (screen_tx, screen_rx) = channel();
-        let hotkeys = Rc::new(GlobalHotKeyManager::new().map_err(|e| e.to_string())?);
+        let hotkeys = Rc::new(win::Hotkeys::new().map_err(|e| e.to_string())?);
         let bound = [cfg.price_check_hotkey.clone(), cfg.advanced_hotkey.clone(), cfg.regex_hotkey.clone(), cfg.screen_check_hotkey.clone(), cfg.waystone_hotkey.clone()];
         let keys: [HotKey; 5] = std::array::from_fn(|i| parse(&bound[i], DEFAULT_KEYS[i]));
         let key_ids = Arc::new(keys.map(|k| AtomicU32::new(k.id())));
@@ -556,27 +564,31 @@ fn main() -> eframe::Result {
         let ids = key_ids.clone();
         let chat_cmds = chat_ids.clone();
         let handler_ctx = ctx.clone();
-        GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-            if e.state != HotKeyState::Pressed {
-                return;
-            }
-            if e.id == esc_id {
+        let handler = Arc::new(move |id: u32| {
+            if id == esc_id {
                 ESC_PRESSED.store(true, Relaxed);
                 handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
                 return;
             }
             let [price_id, adv_id, regex_id, scan_id, way_id] = [0, 1, 2, 3, 4].map(|i| ids[i].load(Relaxed));
-            if e.id == regex_id {
+            if id == regex_id {
                 // Brings the main window forward only; never sends input to the game.
                 REGEX_OPEN.store(true, Relaxed);
                 handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
-            } else if e.id == price_id || e.id == adv_id || e.id == way_id {
-                copy::on_hotkey(e.id == adv_id, e.id == way_id, tx.clone(), handler_ctx.clone());
-            } else if e.id == scan_id {
+            } else if id == price_id || id == adv_id || id == way_id {
+                copy::on_hotkey(id == adv_id, id == way_id, tx.clone(), handler_ctx.clone());
+            } else if id == scan_id {
                 // Reads the screen once for this press; never sends input to the game.
                 screen::on_hotkey(screen_tx.clone(), handler_ctx.clone());
-            } else if let Some((_, text, send)) = chat_cmds.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.0 == e.id) {
+            } else if let Some((_, text, send)) = chat_cmds.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.0 == id) {
                 copy::on_chat(text.clone(), *send);
+            }
+        });
+        let h = handler.clone();
+        win::on_hotkey(move |id| h(id));
+        GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
+            if e.state == HotKeyState::Pressed {
+                handler(e.id);
             }
         }));
         // Created here, on the main thread, so winit's message loop services it.
