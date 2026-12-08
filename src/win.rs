@@ -58,34 +58,81 @@ mod imp {
     }
 
     static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
-    /// The overlay shows the main pages and needs the keyboard: it may be activated then.
-    static TAKES_FOCUS: AtomicBool = AtomicBool::new(false);
+    /// While on, keys meant for the game go to the overlay's pages instead.
+    static CAPTURE: AtomicBool = AtomicBool::new(false);
+    static KEYS: Mutex<Vec<eframe::egui::Event>> = Mutex::new(Vec::new());
 
-    /// Gives the overlay the keyboard (`on`) or hands it back to the game. The game stays drawn
-    /// behind it in windowed fullscreen.
-    pub fn take_focus(on: bool) {
-        TAKES_FOCUS.store(on, Relaxed);
-        let (ov, poe) = (overlay(), h(&POE));
-        if ov.0.is_null() {
+    /// Typing into the overlay without activating it (activation paints it black).
+    pub fn capture_keys(on: bool) {
+        CAPTURE.store(on, Relaxed);
+        if !on {
+            KEYS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+
+    fn egui_mods() -> eframe::egui::Modifiers {
+        let (ctrl, shift, alt) = (held(VK_CONTROL), held(VK_SHIFT), held(VK_MENU));
+        eframe::egui::Modifiers { alt, ctrl, shift, mac_cmd: false, command: ctrl }
+    }
+
+    /// Hands the captured keys to the root viewport's input; on the UI thread.
+    pub fn feed_keys(raw: &mut eframe::egui::RawInput) {
+        if !CAPTURE.load(Relaxed) {
             return;
         }
-        let to = if on { ov } else { poe };
-        if to.0.is_null() {
-            return;
-        }
-        unsafe {
-            // Windows lets only the foreground's own thread pass the focus on; joining its input
-            // queue for the call counts as that.
-            let fg = GetWindowThreadProcessId(GetForegroundWindow(), None);
-            use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-            let me = GetCurrentThreadId();
-            let joined = fg != me && AttachThreadInput(fg, me, true).as_bool();
-            let _ = SetForegroundWindow(to);
-            if on {
-                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(ov));
+        raw.focused = true;
+        raw.events.push(eframe::egui::Event::ModifiersChanged(egui_mods()));
+        let keys = std::mem::take(&mut *KEYS.lock().unwrap_or_else(|e| e.into_inner()));
+        for mut e in keys {
+            if let eframe::egui::Event::Paste(s) = &mut e {
+                match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+                    Ok(t) => *s = t,
+                    Err(_) => continue,
+                }
             }
-            if joined {
-                let _ = AttachThreadInput(fg, me, false);
+            raw.events.push(e);
+        }
+    }
+
+    /// Modifiers, and anything with Alt or Win held, stay with the system and game (Alt+Tab, accurate key state).
+    fn passes(vk: u32) -> bool {
+        matches!(vk, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0xA0..=0xA5) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN)
+    }
+
+    fn queue_key(k: &KBDLLHOOKSTRUCT, pressed: bool, repeat: bool) {
+        use eframe::egui::Event;
+        let modifiers = egui_mods();
+        let mut out = Vec::new();
+        if let Some(key) = super::egui_key(k.vkCode) {
+            out.push(Event::Key { key, physical_key: None, pressed, repeat, modifiers });
+        }
+        if pressed && modifiers.ctrl {
+            match k.vkCode {
+                0x43 => out.push(Event::Copy),
+                0x58 => out.push(Event::Cut),
+                0x56 => out.push(Event::Paste(String::new())),
+                _ => {}
+            }
+        } else if pressed {
+            let mut state = [0u8; 256];
+            if modifiers.shift {
+                state[VK_SHIFT.0 as usize] = 0x80;
+            }
+            state[VK_CAPITAL.0 as usize] = (unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1) as u8;
+            let mut buf = [0u16; 8];
+            let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)) };
+            let n = unsafe { ToUnicodeEx(k.vkCode, k.scanCode, &state, &mut buf, 0, Some(layout)) };
+            if n > 0 {
+                let text: String = String::from_utf16_lossy(&buf[..n as usize]).chars().filter(|c| !c.is_control()).collect();
+                if !text.is_empty() {
+                    out.push(Event::Text(text));
+                }
+            }
+        }
+        if !out.is_empty() {
+            KEYS.lock().unwrap_or_else(|e| e.into_inner()).extend(out);
+            if let Some(ctx) = CTX.get() {
+                ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
             }
         }
     }
@@ -93,7 +140,7 @@ mod imp {
     /// Clicks on the overlay never activate it: activating another window minimizes a
     /// fullscreen game, and the game must keep keyboard focus anyway.
     unsafe extern "system" fn no_activate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-        if msg == WM_MOUSEACTIVATE && !TAKES_FOCUS.load(Relaxed) {
+        if msg == WM_MOUSEACTIVATE {
             return LRESULT(MA_NOACTIVATE as isize);
         }
         let old: WNDPROC = unsafe { std::mem::transmute(OLD_PROC.load(Relaxed)) };
@@ -124,7 +171,7 @@ mod imp {
             poe = h(&POE);
         }
         let ov = overlay();
-        if !ov.0.is_null() && fg == ov && !poe.0.is_null() && !TAKES_FOCUS.load(Relaxed) {
+        if !ov.0.is_null() && fg == ov && !poe.0.is_null() {
             // winit re-shows the overlay with SW_SHOW whenever click-through changes, which
             // activates it. The overlay never needs focus (Esc comes from the keyboard hook),
             // so it goes straight back to the game, which then keeps reading keys and clicks.
@@ -265,6 +312,9 @@ mod imp {
             if k.flags.0 & LLKHF_INJECTED.0 == 0 && k.vkCode < 256 {
                 let taken = &TAKEN[k.vkCode as usize];
                 if !down && taken.swap(false, Relaxed) {
+                    if CAPTURE.load(Relaxed) {
+                        queue_key(k, false, false);
+                    }
                     return LRESULT(1);
                 }
                 if down && GAME_FG.load(Relaxed) {
@@ -276,6 +326,11 @@ mod imp {
                         {
                             f(id);
                         }
+                        return LRESULT(1);
+                    }
+                    if CAPTURE.load(Relaxed) && !passes(k.vkCode) {
+                        let repeat = taken.swap(true, Relaxed);
+                        queue_key(k, true, repeat);
                         return LRESULT(1);
                     }
                 }
@@ -322,10 +377,7 @@ mod imp {
         Some((p.x - x, p.y - y))
     }
 
-    /// Click-through on or off, the way Electron (Exiled Exchange) does it: the window stays
-    /// layered and only WS_EX_TRANSPARENT changes. winit's own switch drops WS_EX_LAYERED with it,
-    /// which re-renders the window: the game flickered, and the overlay went black wherever it is
-    /// see-through. A layered window shows nothing until its attributes are set, so they are.
+    /// Toggles only WS_EX_TRANSPARENT; winit's switch drops WS_EX_LAYERED, which flickers and blackens the overlay.
     pub fn set_passthrough(_ctx: &eframe::egui::Context, on: bool) {
         let ov = overlay();
         if ov.0.is_null() {
@@ -356,9 +408,7 @@ mod imp {
         unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
     }
 
-    /// Windows 11 draws a 1 px frame around every window, light while the window is inactive:
-    /// on the main window it flashed white whenever the window lost focus. It draws its own edge,
-    /// so the system frame goes. Once per run, as soon as the window exists.
+    /// Removes the Windows 11 system frame (flashes white when inactive); once per run.
     pub fn plain_frame(title: &str) {
         static DONE: AtomicBool = AtomicBool::new(false);
         if DONE.load(Relaxed) {
@@ -373,12 +423,11 @@ mod imp {
         }
         use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute};
         let none = DWMWA_COLOR_NONE;
-        // Fails on Windows 10, which has no such frame.
+        // Fails on Windows 10 (no such frame).
         let _ = unsafe { DwmSetWindowAttribute(w, DWMWA_BORDER_COLOR, (&raw const none).cast(), 4) };
         DONE.store(true, Relaxed);
     }
 
-    /// Bring the game to the front (from this app's main window).
     pub fn focus_game() {
         let poe = h(&POE);
         if !poe.0.is_null() {
@@ -480,6 +529,8 @@ mod imp {
     pub fn focus_game() {}
     pub fn plain_frame(_title: &str) {}
     pub fn take_focus(_on: bool) {}
+    pub fn capture_keys(_on: bool) {}
+    pub fn feed_keys(_raw: &mut eframe::egui::RawInput) {}
     pub fn mouse_down() -> bool {
         false
     }
@@ -494,6 +545,51 @@ mod imp {
 }
 
 pub use imp::*;
+
+/// egui key for a Windows virtual-key code.
+#[cfg(any(windows, test))]
+fn egui_key(vk: u32) -> Option<eframe::egui::Key> {
+    let name = match vk {
+        0x30..=0x39 | 0x41..=0x5A => char::from(vk as u8).to_string(),
+        0x60..=0x69 => format!("Numpad{}", vk - 0x60),
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        _ => match vk {
+            0x08 => "Backspace",
+            0x09 => "Tab",
+            0x0D => "Enter",
+            0x1B => "Escape",
+            0x20 => "Space",
+            0x21 => "PageUp",
+            0x22 => "PageDown",
+            0x23 => "End",
+            0x24 => "Home",
+            0x25 => "Left",
+            0x26 => "Up",
+            0x27 => "Right",
+            0x28 => "Down",
+            0x2D => "Insert",
+            0x2E => "Delete",
+            0x6B => "Plus",
+            0x6D => "Minus",
+            0x6E => "Period",
+            0x6F => "Slash",
+            0xBA => "Semicolon",
+            0xBB => "Equal",
+            0xBC => "Comma",
+            0xBD => "Minus",
+            0xBE => "Period",
+            0xBF => "Slash",
+            0xC0 => "Backquote",
+            0xDB => "BracketLeft",
+            0xDC => "Backslash",
+            0xDD => "BracketRight",
+            0xDE => "Quote",
+            _ => return None,
+        }
+        .into(),
+    };
+    eframe::egui::Key::from_name(&name)
+}
 
 /// Global hotkeys that, while the game is in front, the game itself never sees.
 pub struct Hotkeys(global_hotkey::GlobalHotKeyManager);
@@ -512,5 +608,18 @@ impl Hotkeys {
     pub fn unregister(&self, k: global_hotkey::hotkey::HotKey) -> Result<(), global_hotkey::Error> {
         grab(&k, false);
         self.0.unregister(k)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::Key;
+
+    #[test]
+    fn maps_virtual_keys() {
+        for (vk, key) in [(0x41, Key::A), (0x5A, Key::Z), (0x30, Key::Num0), (0x69, Key::Num9), (0x08, Key::Backspace), (0x0D, Key::Enter), (0x1B, Key::Escape), (0x25, Key::ArrowLeft), (0x2E, Key::Delete), (0x70, Key::F1), (0xDB, Key::OpenBracket), (0xC0, Key::Backtick)] {
+            assert_eq!(super::egui_key(vk), Some(key), "vk {vk:#x}");
+        }
+        assert_eq!(super::egui_key(0x10), None);
     }
 }

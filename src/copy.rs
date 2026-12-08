@@ -10,8 +10,7 @@ const LIMIT: Duration = Duration::from_millis(500);
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 
-/// Clears a busy flag when the worker ends, also by a panic: a flag left set would ignore that
-/// hotkey for the rest of the session.
+/// Clears a busy flag when the worker ends, even by panic.
 pub struct Busy(pub &'static AtomicBool);
 
 impl Drop for Busy {

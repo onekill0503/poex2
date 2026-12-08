@@ -15,14 +15,10 @@ pub struct OcrLine {
     pub rect: Rect,
 }
 
-/// What one key press produced, or why nothing.
 pub type Outcome = Result<Found, String>;
 
 pub enum Found {
-    /// OCR lines, priced by name on the UI thread.
     Lines(Vec<OcrLine>),
-    /// The Ritual Favours grid, priced by picture on the worker.
-    /// With a note on what was searched, for when nothing is recognised.
     Ritual(Vec<Hit>, String),
 }
 
@@ -35,7 +31,6 @@ pub struct Hit {
     pub cur: &'static str,
     /// Priced from the fallback source: shown as approximate.
     pub fallback: bool,
-    /// `rect` is the item itself (a grid spot), so the chip goes on it rather than beside it.
     pub on_item: bool,
 }
 
@@ -244,7 +239,6 @@ pub fn price_lines(lines: &[OcrLine], snap: &PriceSnapshot) -> Vec<Hit> {
         .collect()
 }
 
-/// `qty` of `e`, in divines from one divine up, else in exalts.
 pub fn priced(e: &PriceEntry, qty: u32, snap: &PriceSnapshot) -> (f64, &'static str) {
     let n = qty as f64;
     let rate = snap.divine_in_exalted;
@@ -339,7 +333,7 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 
 /// Called per hotkey press: one capture and one OCR pass on a worker thread. Nothing is sent to
 /// the game. Ignored unless the game is in front, and while a previous press is still running.
-/// The current prices, for the worker (the hotkey handler outlives a restarted price feed).
+/// Current prices; the hotkey handler outlives a restarted price feed.
 static PRICES: std::sync::Mutex<Option<std::sync::Arc<PriceSnapshot>>> = std::sync::Mutex::new(None);
 
 pub fn set_prices(snap: Option<std::sync::Arc<PriceSnapshot>>) {
@@ -357,7 +351,6 @@ pub fn on_hotkey(tx: Sender<Outcome>, ctx: egui::Context) {
             Some(r) => r.map(|(hits, note)| Found::Ritual(hits, note)),
             None => Ok(Found::Lines(lines)),
         });
-        // The capture is dropped here: it is never kept or sent anywhere.
         let _ = tx.send(found);
         ctx.request_repaint_of(egui::ViewportId::ROOT);
     });

@@ -1,15 +1,13 @@
-//! Ritual Favours: the reward grid shows pictures only, so items are told apart by their art.
-//! Each occupied spot is compared with the icons of priced items (currency, omens, runes, uniques
-//! and so on). Rare and magic gear has no telling picture and is left to a normal price check.
+//! Ritual Favours: items in the reward grid are identified by matching their art against priced icons.
 use crate::screen::{self, Hit, OcrLine, normalise};
 use eframe::egui::{Pos2, Rect, pos2, vec2};
 use poex2_types::{Kind, PriceSnapshot};
 use std::sync::{Arc, Mutex, Weak};
 
-/// On hold: in the game it recognised nothing yet. Off, the screen check reads text as before.
+/// On hold: recognised nothing in game yet.
 pub const ENABLED: bool = false;
 
-/// One BGRA capture of the game's client area, top-down.
+/// One BGRA capture of the client area, top-down.
 pub struct Shot {
     pub w: usize,
     pub h: usize,
@@ -18,20 +16,14 @@ pub struct Shot {
 
 const COLS: usize = 12;
 const ROWS: usize = 10;
-// Measured on a 1920x1080 game at UI scale 100%; everything scales with the window's height.
+// Measured at 1920x1080, UI scale 100%; scales with window height.
 const CELL: f32 = 52.6;
-/// Centre of the "Favours" title to the grid's top edge; the grid is centred under the title.
 const TITLE_TO_GRID: f32 = 113.0;
-/// Centre of the title to the centre of "Offer tribute to the King".
 const TITLE_TO_BUTTON: f32 = 731.0;
-/// Button centre to the grid's top edge, and how far the button sits right of the grid's centre.
 const BUTTON_TO_GRID: f32 = 618.0;
 const BUTTON_RIGHT: f32 = 5.5;
-/// Samples per cell side when comparing pictures.
 const S: usize = 8;
-/// A spot is the item when `shape - colour / 400` reaches this: `shape` is how closely its light
-/// and dark follow the icon (correlation, -1..1), `colour` the mean difference per sample (0..765).
-/// Tuned on a game screenshot: real stacks scored 0.85 to 0.93, the best wrong guess 0.80.
+/// Tuned on a screenshot: real stacks scored 0.85-0.93, best wrong guess 0.80.
 const MATCH: f32 = 0.83;
 
 fn score((shape, colour): (f32, f32)) -> f32 {
@@ -39,7 +31,6 @@ fn score((shape, colour): (f32, f32)) -> f32 {
 }
 
 type Footprint = (usize, usize);
-/// RGBA samples, row by row.
 type Thumb = Vec<[f32; 4]>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,7 +45,6 @@ impl Grid {
     }
 }
 
-/// The reward grid, when the Favours window is on screen.
 pub fn locate(lines: &[OcrLine], shot: &Shot) -> Option<Grid> {
     let find = |f: &dyn Fn(&str) -> bool| lines.iter().find(|l| f(&normalise(&l.text))).map(|l| l.rect.center());
     let title = find(&|t| t == "favours" || t == "favour");
@@ -74,8 +64,7 @@ pub fn locate(lines: &[OcrLine], shot: &Shot) -> Option<Grid> {
     Some(refine(shot, Grid { origin, cell }))
 }
 
-/// Snaps the grid onto its drawn lines: they are darker than the cells, so the offset whose lines
-/// are darkest wins. Text boxes from OCR are a few pixels off.
+/// Snaps the grid onto its drawn lines (darker than cells); OCR boxes are a few px off.
 fn refine(shot: &Shot, g: Grid) -> Grid {
     let lum = |x: f32, y: f32| shot.px(x as isize, y as isize).map_or(765.0, |p| p.iter().sum());
     let score = |o: Pos2| {
@@ -114,7 +103,6 @@ impl Shot {
         Some([p[2] as f32, p[1] as f32, p[0] as f32])
     }
 
-    /// `r` (pixels) shrunk to `w` x `h` samples by averaging.
     fn thumb(&self, r: Rect, w: usize, h: usize) -> Vec<[f32; 4]> {
         sample(w, h, r, |x, y| self.px(x, y).map(|[r, g, b]| [r, g, b, 1.0]))
     }
@@ -130,7 +118,7 @@ fn sample(w: usize, h: usize, r: Rect, px: impl Fn(isize, isize) -> Option<[f32;
             for y in y0.round() as isize..((y0 + sy).round() as isize).max(y0.round() as isize + 1) {
                 for x in x0.round() as isize..((x0 + sx).round() as isize).max(x0.round() as isize + 1) {
                     if let Some([r, g, b, a]) = px(x, y) {
-                        // Colour weighted by coverage, so transparent edges don't darken it.
+                        // Weighted by coverage so transparent edges don't darken it.
                         acc = [acc[0] + r * a, acc[1] + g * a, acc[2] + b * a, acc[3] + a];
                         n += 1.0;
                     }
@@ -142,7 +130,6 @@ fn sample(w: usize, h: usize, r: Rect, px: impl Fn(isize, isize) -> Option<[f32;
     out
 }
 
-/// A priced item's picture at the grid's sampling, and the cells it takes.
 pub struct Art {
     pub name: String,
     pub w: usize,
@@ -151,7 +138,7 @@ pub struct Art {
 }
 
 impl Art {
-    /// From RGBA icon pixels; uniques take one cell per 47 icon pixels, other items one cell.
+    /// Uniques take one cell per 47 icon pixels, other items one.
     pub fn new(name: &str, unique: bool, size: [usize; 2], rgba: &[u8]) -> Option<Self> {
         let [iw, ih] = size;
         let (w, h) = if unique {
@@ -174,12 +161,10 @@ impl Art {
         Some(Self { name: name.to_string(), w, h, px })
     }
 
-    /// How well `spot` shows this icon, over the icon's solid samples: (correlation of the
-    /// channel values, mean colour difference). `None` when the icon has too few solid samples.
     fn compare(&self, spot: &[[f32; 4]]) -> Option<(f32, f32)> {
         let mut pairs = Vec::with_capacity(self.px.len() * 3);
         for (k, (a, b)) in self.px.iter().zip(spot).enumerate() {
-            // The stack size is printed over the top-left corner.
+            // Stack size is printed over the top-left corner.
             if a[3] < 0.6 || (k % (self.w * S) < S / 2 && k / (self.w * S) < S / 2) {
                 continue;
             }
@@ -201,12 +186,10 @@ impl Art {
     }
 }
 
-/// Items found in the grid: (pixel rect, index into `arts`), best matches first.
 pub fn scan(shot: &Shot, g: Grid, arts: &[Art]) -> Vec<(Rect, usize)> {
     let mut found: Vec<(f32, usize, usize, usize)> = Vec::new();
     for r in 0..ROWS {
         for c in 0..COLS {
-            // The spot's picture per footprint (columns, rows), made when first needed.
             let mut thumbs: Vec<(Footprint, Thumb)> = Vec::new();
             for (i, a) in arts.iter().enumerate() {
                 if c + a.w > COLS || r + a.h > ROWS {
@@ -220,7 +203,7 @@ pub fn scan(shot: &Shot, g: Grid, arts: &[Art]) -> Vec<(Rect, usize)> {
                     }
                 };
                 if let Some(s) = a.compare(t).map(score).filter(|s| *s >= MATCH) {
-                    // Bigger pictures first: a corner of a large item can look like a small one.
+                    // Bigger first: a corner of a large item can look like a small one.
                     found.push(((a.w * a.h) as f32 * 10.0 + s, i, c, r));
                 }
             }
@@ -240,8 +223,6 @@ pub fn scan(shot: &Shot, g: Grid, arts: &[Art]) -> Vec<(Rect, usize)> {
     out
 }
 
-/// The art of every priced item, built once per price snapshot (decoding a few thousand icons
-/// takes a moment), on the screen check's worker thread.
 fn arts(snap: &Arc<PriceSnapshot>) -> Arc<Vec<Art>> {
     type Cached = (Weak<PriceSnapshot>, Option<Arc<Vec<Art>>>);
     static CACHE: Mutex<Cached> = Mutex::new((Weak::new(), None));
@@ -268,8 +249,6 @@ fn arts(snap: &Arc<PriceSnapshot>) -> Arc<Vec<Art>> {
     built
 }
 
-/// Prices for the Favours grid, or `None` when it is not on screen.
-/// Also returns a short note on what was searched, shown when nothing is recognised.
 pub fn check(lines: &[OcrLine], shot: &Shot, snap: Option<&Arc<PriceSnapshot>>) -> Option<Result<(Vec<Hit>, String), String>> {
     let g = locate(lines, shot)?;
     let Some(snap) = snap else { return Some(Err("Prices are not loaded yet".into())) };
@@ -279,7 +258,7 @@ pub fn check(lines: &[OcrLine], shot: &Shot, snap: Option<&Arc<PriceSnapshot>>) 
         .into_iter()
         .filter_map(|(rect, i)| {
             let e = snap.entries.iter().find(|e| e.name == arts[i].name)?;
-            // The stack size, printed in the top-left corner.
+            // Stack size is printed in the top-left corner.
             let qty = lines
                 .iter()
                 .filter(|l| rect.contains(l.rect.center()) && l.rect.center().y < rect.top() + g.cell / 2.0)
@@ -301,7 +280,6 @@ mod tests {
         Shot { w: size[0], h: size[1], bgra: rgba.as_chunks::<4>().0.iter().flat_map(|[r, g, b, a]| [*b, *g, *r, *a]).collect() }
     }
 
-    /// A made-up grid: dark lines every 40 px, one cell painted with a known icon.
     #[test]
     fn finds_an_icon_in_its_cell() {
         let (w, h, cell) = (12 * 40 + 20, 10 * 40 + 20, 40usize);
@@ -314,7 +292,6 @@ mod tests {
             }
         }
         let icon: Vec<u8> = (0..47 * 47).flat_map(|i| [(i % 47 * 5) as u8, (i / 47 * 5) as u8, 200, 255]).collect();
-        // Painted into column 3, row 2.
         let (ox, oy) = (10 + 3 * cell, 10 + 2 * cell);
         for y in 0..cell {
             for x in 0..cell {
@@ -333,16 +310,13 @@ mod tests {
         assert_eq!(found[0].0.min, pos2(130.0, 90.0));
     }
 
-    /// A real screenshot of the Favours window with gear only, and currency in the inventory
-    /// beside it (1920x1080): `POEX2_RITUAL_SHOT=path.png cargo test real_screenshot -- --ignored`.
-    /// Needs the saved prices and the icon cache of a run of the app.
+    /// Run: `POEX2_RITUAL_SHOT=path.png cargo test real_screenshot -- --ignored` (needs saved prices and icon cache).
     #[test]
     #[ignore]
     fn real_screenshot() {
         let path = std::env::var("POEX2_RITUAL_SHOT").expect("POEX2_RITUAL_SHOT");
         let (size, rgba) = crate::theme::decode_png(&std::fs::read(path).unwrap()).unwrap();
         let shot = shot_of(size, &rgba);
-        // OCR boxes where the title and the button text sit.
         let line = |t: &str, x: f32, y: f32| OcrLine { text: t.into(), rect: Rect::from_center_size(pos2(x, y), vec2(120.0, 18.0)) };
         let g = locate(&[line("FAVOURS", 622.0, 152.0), line("Offer tribute to the King", 627.0, 883.0)], &shot).unwrap();
         assert!((g.origin - pos2(304.7, 264.8)).length() < 1.5, "{g:?}");
@@ -364,7 +338,6 @@ mod tests {
             .collect();
         let named = |found: Vec<(Rect, usize)>| found.into_iter().map(|(r, i)| (r.min, arts[i].name.as_str())).collect::<Vec<_>>();
         assert_eq!(named(scan(&shot, g, &arts)), vec![], "gear is left alone");
-        // The inventory's column of stacks, at the same cell size.
         let inv = Grid { origin: pos2(1271.0, 590.0), cell: g.cell };
         let mut names: Vec<&str> = named(scan(&shot, inv, &arts)).into_iter().filter(|(p, _)| p.x < 1330.0).map(|(_, n)| n).collect();
         names.sort();

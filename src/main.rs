@@ -89,7 +89,7 @@ fn show_main(ctx: &egui::Context, main: &Mutex<main_ui::MainUi>, page: Option<ma
             m.page = p;
         }
         if std::mem::take(&mut m.over_game) {
-            win::take_focus(false);
+            pages_keys(false);
         }
     }
     let id = main_viewport();
@@ -97,6 +97,13 @@ fn show_main(ctx: &egui::Context, main: &Mutex<main_ui::MainUi>, page: Option<ma
         ctx.send_viewport_cmd_to(id, cmd);
     }
     ctx.request_repaint_of(id);
+}
+
+/// Keys for the pages over the game: from the keyboard hook on Windows, by focus elsewhere.
+fn pages_keys(on: bool) {
+    win::capture_keys(on);
+    #[cfg(not(windows))]
+    win::take_focus(on);
 }
 
 fn lock(m: &Mutex<main_ui::MainUi>) -> MutexGuard<'_, main_ui::MainUi> {
@@ -111,7 +118,6 @@ struct App {
     passthrough: bool,
     /// Where the open overlay takes the mouse, from the last frame; elsewhere clicks reach the game.
     hot: Vec<egui::Rect>,
-    /// Where the main pages were drawn over the game, last frame.
     app_rect: Option<egui::Rect>,
     /// Mouse button state at the last frame, to see a new press.
     mouse_was: bool,
@@ -132,7 +138,6 @@ struct App {
     key_ids: Arc<[AtomicU32; 5]>,
     /// Chat commands as registered now, and what the event handler sends per hotkey id.
     chat: Vec<config::ChatCommand>,
-    /// The "open PoEx2" hotkey as registered now; like the chat keys, live only while the game is in front.
     app_key: String,
     app_id: Arc<AtomicU32>,
     chat_keys: ChatKeys,
@@ -153,7 +158,7 @@ impl App {
     fn close(&mut self) {
         self.hot.clear();
         if std::mem::take(&mut lock(&self.main).over_game) {
-            win::take_focus(false);
+            pages_keys(false);
         }
         if self.panel.take().is_some() | self.screen.take().is_some() | self.waystone.take().is_some() {
             let _ = self.hotkeys.unregister(self.esc);
@@ -189,7 +194,6 @@ impl App {
         Ok(())
     }
 
-    /// Like `rebind`, for the game-only hotkeys: chat commands and "open PoEx2".
     fn rebind_chat(&mut self, want: &[config::ChatCommand], app: &str) -> Result<(), String> {
         let new = chat_keys(want);
         let app_key = app_key(app);
@@ -243,11 +247,13 @@ impl eframe::App for App {
             self.close();
         }
         if APP_OPEN.swap(false, Relaxed) {
+            let open = !lock(&self.main).over_game;
             self.close();
-            // Drawn inside the overlay (see `ui`), which takes the keyboard for its text fields.
-            lock(&self.main).open_over_game();
-            ctx.send_viewport_cmd_to(main_viewport(), egui::ViewportCommand::Visible(false));
-            win::take_focus(true);
+            if open {
+                lock(&self.main).open_over_game();
+                ctx.send_viewport_cmd_to(main_viewport(), egui::ViewportCommand::Visible(false));
+                pages_keys(true);
+            }
         }
         if REGEX_OPEN.swap(false, Relaxed) {
             self.close();
@@ -349,8 +355,7 @@ impl eframe::App for App {
             self.hot.extend(self.app_rect);
         }
         if open && let Some((x, y)) = win::cursor_in_game() {
-            // A click outside the overlay's own boxes reaches the game straight away and closes
-            // the overlay, instead of being eaten by it.
+            // A click outside the overlay's boxes goes to the game and closes the overlay.
             let over = self.hot.iter().any(|r| r.contains(egui::pos2(x as f32 / ppp, y as f32 / ppp)));
             let down = win::mouse_down();
             if down && !self.mouse_was && !over && !self.hot.is_empty() {
@@ -377,7 +382,6 @@ impl eframe::App for App {
         ctx.show_viewport_deferred(main_viewport(), main_window("PoEx2"), move |ui, _| {
             win::plain_frame("PoEx2");
             let mut m = lock(&main);
-            // Drawn inside the overlay meanwhile (see below).
             if m.over_game {
                 return;
             }
@@ -402,8 +406,6 @@ impl eframe::App for App {
         });
         let ppp = ctx.pixels_per_point();
         if lock(&self.main).over_game {
-            // The main window's pages in the middle of the game, inside the overlay itself: one
-            // window over the game, not a second one stacked on it.
             let game = ctx.content_rect();
             let rect = egui::Rect::from_center_size(game.center(), egui::vec2(1200.0, 760.0).min(game.size() * 0.9));
             let mut m = lock(&self.main);
@@ -415,7 +417,7 @@ impl eframe::App for App {
             self.app_rect = Some(rect);
             if std::mem::take(&mut m.hide) {
                 m.over_game = false;
-                win::take_focus(false);
+                pages_keys(false);
             }
             if std::mem::take(&mut m.quit) {
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
@@ -473,6 +475,10 @@ impl eframe::App for App {
             // MousePassthrough(true) is sent from logic() on the next pass.
             ctx.request_repaint();
         }
+    }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        win::feed_keys(raw_input);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -551,15 +557,13 @@ fn set_chat_active(m: &win::Hotkeys, c: &mut ChatLive, on: bool) {
     }
 }
 
-/// Room around each box for its drop shadow, which the window region would otherwise cut off.
+/// Room for drop shadows the window region would cut off.
 const SHADOW: f32 = 16.0;
 
-/// The main pages' price snapshots and status line, before they are drawn.
 fn refresh_main(m: &mut main_ui::MainUi, prices: &Prices, exchange: &Exchange) {
     m.snapshot = prices.snapshot();
     m.exchange = exchange.snapshot();
     let other = panel::other_league(m.snapshot.as_deref(), &m.config.league);
-    // Parser trouble (red) outranks the price service's state.
     if m.status.0 != theme::RED {
         let st = prices.status();
         m.status = match (st.error, st.warming) {
@@ -577,14 +581,12 @@ fn refresh_main(m: &mut main_ui::MainUi, prices: &Prices, exchange: &Exchange) {
     }
 }
 
-/// Every overlay box drawn last frame (cards, chips, tooltips, popups): where the overlay takes
-/// the mouse. Anything covering most of the screen is the background, not a box.
+/// Overlay boxes drawn last frame (take the mouse); near-fullscreen rects are background.
 fn shown_rects(ctx: &egui::Context) -> Vec<egui::Rect> {
     let screen = ctx.content_rect().area();
     ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter_map(|l| m.area_rect(l.id)).filter(|r| r.area() < screen * 0.9).map(|r| r.expand(SHADOW)).collect())
 }
 
-/// The "open PoEx2" hotkey, if set and valid.
 fn app_key(combo: &str) -> Option<HotKey> {
     combo.parse().ok().filter(|_| !combo.trim().is_empty())
 }

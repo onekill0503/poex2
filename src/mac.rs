@@ -27,7 +27,6 @@ static GAME_RECT: Mutex<Option<[f64; 4]>> = Mutex::new(None);
 /// Backing scale of the overlay's screen, times 100.
 static SCALE: AtomicU32 = AtomicU32::new(200);
 static CTX: OnceLock<egui::Context> = OnceLock::new();
-/// The overlay shows the main pages and needs the keyboard.
 static TAKES_FOCUS: AtomicBool = AtomicBool::new(false);
 
 pub fn take_focus(on: bool) {
@@ -36,6 +35,9 @@ pub fn take_focus(on: bool) {
         return_focus_to_game();
     }
 }
+
+pub fn capture_keys(_on: bool) {}
+pub fn feed_keys(_raw: &mut egui::RawInput) {}
 
 type FocusFn = Option<Box<dyn Fn(bool)>>;
 thread_local! {
@@ -102,8 +104,7 @@ pub fn install(ctx: egui::Context) {
         let me = std::process::id() as i32;
         let mut last: Option<(bool, [f64; 4])> = None;
         loop {
-            // A thread of our own has no autorelease pool: without one, every poll would leave
-            // the objects AppKit hands back alive for the rest of the session.
+            // No autorelease pool on our own thread: polling would leak AppKit objects.
             let (game, front) = objc2::rc::autoreleasepool(|_| (find_game(), front_pid()));
             let game_fg = game.is_some_and(|(pid, _)| pid == front);
             let show = game.is_some() && (game_fg || front == me);
@@ -211,7 +212,7 @@ pub fn mouse_down() -> bool {
 
 /// Changes on every clipboard write, by any program.
 pub fn clipboard_seq() -> u32 {
-    // Called from the copy thread, which has no autorelease pool of its own.
+    // Copy thread has no autorelease pool.
     objc2::rc::autoreleasepool(|_| NSPasteboard::generalPasteboard().changeCount() as u32)
 }
 

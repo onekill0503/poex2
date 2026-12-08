@@ -50,8 +50,6 @@ pub struct MainUi {
     /// Set by the UI; the owner of the viewport hides the window / quits the app and clears it.
     pub hide: bool,
     pub quit: bool,
-    /// Opened with the "open PoEx2" key: drawn inside the overlay over the game, and gone with
-    /// Esc, that key, or a click on the game. The overlay's owner clears it when hiding.
     pub over_game: bool,
     had_focus: bool,
     /// The one-time "keeps running in the tray" note is open.
@@ -67,7 +65,7 @@ type Leagues = Arc<Mutex<Option<Result<Vec<String>, String>>>>;
 
 struct Settings {
     draft: Config,
-    /// Hotkey row waiting for a key press: `ROWS` index, then `ROWS.len()` + chat command index.
+    /// Hotkey row awaiting a key: `ROWS` index, then `ROWS.len()` + chat command index.
     capturing: Option<usize>,
     /// Result of the last save or capture, and whether it is an error.
     note: Option<(String, bool)>,
@@ -140,8 +138,6 @@ impl MainUi {
 
     pub fn show(&mut self, ui: &mut egui::Ui, dev: Option<&mut dyn FnMut(&mut egui::Ui)>) {
         if self.over_game {
-            // Esc or the "open PoEx2" key hand the keyboard back to the game (outside text fields
-            // and hotkey capture, where they are ordinary input); a click elsewhere just hides.
             let typing = self.settings.capturing.is_some() || ui.ctx().egui_wants_keyboard_input();
             let key = !typing
                 && (ui.input(|i| i.key_pressed(Key::Escape))
@@ -151,7 +147,7 @@ impl MainUi {
             if key {
                 self.hide = true;
                 crate::win::focus_game();
-            } else if self.had_focus && focused == Some(false) {
+            } else if cfg!(not(windows)) && self.had_focus && focused == Some(false) {
                 self.hide = true;
             }
         }
@@ -266,7 +262,6 @@ impl MainUi {
         let r = ui.max_rect();
         let ctx = ui.ctx().clone();
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-        // Over the game it is part of the overlay: nothing to move, maximize or minimize.
         let bar = ui.interact(r, Id::unique("titlebar_drag"), if self.over_game { Sense::hover() } else { Sense::click_and_drag() });
         if bar.double_clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
@@ -1032,5 +1027,41 @@ mod tests {
     fn pretty_hotkeys() {
         assert_eq!(super::pretty("ctrl+shift+r"), "Ctrl + Shift + R");
         assert!("ctrl+alt+f5".parse::<global_hotkey::hotkey::HotKey>().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    /// Over the game, nothing may paint outside this rect or it covers the game.
+    #[test]
+    fn pages_paint_only_inside_their_rect() {
+        let ctx = egui::Context::default();
+        let mut m = MainUi::new(Config::default(), crate::regex_ui::RegexUi::new());
+        m.open_over_game();
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1920.0, 1080.0));
+        let rect = Rect::from_center_size(screen.center(), vec2(1200.0, 760.0));
+        let input = || egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        for page in [Page::Currency, Page::Settings, Page::Regex] {
+            m.page = page;
+            let mut out = None;
+            for _ in 0..3 {
+                let mut o = ctx.run_ui(input(), |ui| {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                        ui.set_clip_rect(rect);
+                        m.show(ui, None);
+                    });
+                });
+                o.textures_delta.clear();
+                out = Some(o);
+            }
+            let out = out.unwrap();
+            for s in &out.shapes {
+                let b = s.shape.visual_bounding_rect();
+                let shown = b.intersect(s.clip_rect);
+                assert!(!shown.is_positive() || rect.expand(1.0).contains_rect(shown), "page {}: {:?} painted at {shown:?}, clip {:?}", page as u8, s.shape, s.clip_rect);
+            }
+        }
     }
 }

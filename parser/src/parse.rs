@@ -111,7 +111,7 @@ pub fn parse(text: &str, data: &Data) -> Result<ParsedItem, ParseError> {
         }
     }
     item.fractured |= item.mods.iter().any(|m| m.kind == ModKind::Fractured);
-    // Relic modifiers are Sanctum stats on the trade site, though the copied text doesn't tag them.
+    // Relic mods are Sanctum stats on the trade site; the copied text doesn't tag them.
     if item.item_class.as_deref() == Some("Relics") {
         item.mods.iter_mut().filter(|m| matches!(m.kind, ModKind::Explicit | ModKind::Implicit)).for_each(|m| m.kind = ModKind::Sanctum);
     }

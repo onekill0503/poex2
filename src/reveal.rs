@@ -416,7 +416,6 @@ pub fn column(lines: &[Rect], screen: Rect) -> (f32, Align2) {
 
 /// Cards beside the matched lines (one column, right of the widest line) and the status pill
 /// with omen toggles. Returns the pill's rect: clicks there don't close the overlay.
-/// Returns the rects that take the mouse (cards and pill).
 pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, scale: f32) -> Vec<Rect> {
     let Ok(db) = db() else { return Vec::new() };
     let mut hot = Vec::new();

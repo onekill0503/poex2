@@ -441,7 +441,6 @@ fn init_items(ctx: &egui::Context) {
     });
 }
 
-/// Embedded art for `name`, if any.
 pub(crate) fn icon_bytes(name: &str) -> Option<&'static [u8]> {
     ICON_BYTES.iter().chain(ITEM_ICONS).find(|(n, _)| *n == name).map(|(_, b)| *b)
 }

@@ -11,7 +11,6 @@ pub struct Config {
     pub regex_hotkey: String,
     pub screen_check_hotkey: String,
     pub waystone_hotkey: String,
-    /// Brings the main window up over the game; only active while the game is in front.
     pub app_hotkey: String,
     /// PoEx2 Price Service base URL.
     pub price_service_url: String,
