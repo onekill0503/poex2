@@ -6,6 +6,9 @@ use eframe::egui::{Pos2, Rect, pos2, vec2};
 use poex2_types::{Kind, PriceSnapshot};
 use std::sync::{Arc, Mutex, Weak};
 
+/// On hold: in the game it recognised nothing yet. Off, the screen check reads text as before.
+pub const ENABLED: bool = false;
+
 /// One BGRA capture of the game's client area, top-down.
 pub struct Shot {
     pub w: usize,

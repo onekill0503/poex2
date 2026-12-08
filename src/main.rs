@@ -393,6 +393,7 @@ impl eframe::App for App {
         // white frame from Windows for a moment when it loses focus.
         let over_game = lock(&self.main).over_game;
         ctx.show_viewport_deferred(main_viewport(), main_window("PoEx2").with_resizable(!over_game), move |ui, _| {
+            win::plain_frame("PoEx2");
             let mut m = lock(&main);
             // With a tray icon, closing hides the window (the overlay and hotkeys keep running);
             // without one, it quits.

@@ -336,6 +336,28 @@ mod imp {
         unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
     }
 
+    /// Windows 11 draws a 1 px frame around every window, light while the window is inactive:
+    /// on the main window it flashed white whenever the window lost focus. It draws its own edge,
+    /// so the system frame goes. Once per run, as soon as the window exists.
+    pub fn plain_frame(title: &str) {
+        static DONE: AtomicBool = AtomicBool::new(false);
+        if DONE.load(Relaxed) {
+            return;
+        }
+        let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        let Ok(w) = (unsafe { FindWindowW(None, windows::core::PCWSTR(title.as_ptr())) }) else { return };
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(w, Some(&mut pid)) };
+        if pid != std::process::id() {
+            return;
+        }
+        use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute};
+        let none = DWMWA_COLOR_NONE;
+        // Fails on Windows 10, which has no such frame.
+        let _ = unsafe { DwmSetWindowAttribute(w, DWMWA_BORDER_COLOR, (&raw const none).cast(), 4) };
+        DONE.store(true, Relaxed);
+    }
+
     /// Bring the game to the front (from this app's main window).
     pub fn focus_game() {
         let poe = h(&POE);
@@ -436,6 +458,7 @@ mod imp {
     }
     pub fn return_focus_to_game() {}
     pub fn focus_game() {}
+    pub fn plain_frame(_title: &str) {}
     pub fn mouse_down() -> bool {
         false
     }

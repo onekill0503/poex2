@@ -166,6 +166,8 @@ pub fn cursor_in_game() -> Option<(i32, i32)> {
     Some((((p.x - x) * s) as i32, ((p.y - y) * s) as i32))
 }
 
+pub fn plain_frame(_title: &str) {}
+
 pub fn focus_game() {
     return_focus_to_game();
 }

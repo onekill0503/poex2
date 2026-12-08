@@ -353,7 +353,7 @@ pub fn on_hotkey(tx: Sender<Outcome>, ctx: egui::Context) {
     let snap = PRICES.lock().unwrap_or_else(|e| e.into_inner()).clone();
     std::thread::spawn(move || {
         let _busy = crate::copy::Busy(&BUSY);
-        let found = ocr::read().and_then(|(lines, shot)| match crate::ritual::check(&lines, &shot, snap.as_ref()) {
+        let found = ocr::read().and_then(|(lines, shot)| match crate::ritual::ENABLED.then(|| crate::ritual::check(&lines, &shot, snap.as_ref())).flatten() {
             Some(r) => r.map(|(hits, note)| Found::Ritual(hits, note)),
             None => Ok(Found::Lines(lines)),
         });
