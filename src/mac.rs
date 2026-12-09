@@ -37,6 +37,7 @@ pub fn take_focus(on: bool) {
 }
 
 pub fn capture_keys(_on: bool) {}
+pub fn set_scroll_click(_on: bool) {}
 pub fn feed_keys(_raw: &mut egui::RawInput) {}
 
 type FocusFn = Option<Box<dyn Fn(bool)>>;

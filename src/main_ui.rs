@@ -167,6 +167,7 @@ impl MainUi {
             self.settings.asked = false;
         }
         update::lock(&self.update).enabled = self.config.check_updates;
+        crate::win::set_scroll_click(self.config.scroll_click);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 20, bottom: 18 }))
             .show(ui, |ui| {
@@ -558,9 +559,9 @@ impl MainUi {
     }
 
     /// A hotkey could not be registered: the live binding stays, the config goes back to it.
-    pub fn hotkeys_rejected(&mut self, bound: &[String; 5], chat: &[ChatCommand], app: &str, msg: String) {
+    pub fn hotkeys_rejected(&mut self, bound: &[String; 6], chat: &[ChatCommand], app: &str, msg: String) {
         let c = &mut self.config;
-        [c.price_check_hotkey, c.advanced_hotkey, c.regex_hotkey, c.screen_check_hotkey, c.waystone_hotkey] = bound.clone();
+        [c.price_check_hotkey, c.advanced_hotkey, c.regex_hotkey, c.screen_check_hotkey, c.waystone_hotkey, c.timer_hotkey] = bound.clone();
         c.chat_commands = chat.to_vec();
         c.app_hotkey = app.to_string();
         if let Err(e) = config::save(&self.config) {
@@ -615,12 +616,13 @@ fn league_section(ui: &mut egui::Ui, s: &mut Settings, config: &mut Config) {
     });
 }
 
-const ROWS: [(&str, &str); 6] = [
+const ROWS: [(&str, &str); 7] = [
     ("Price check", "Copies the item under the cursor and opens the price panel."),
     ("Advanced price check", "Same, with mod tiers and roll ranges."),
     ("Open regex", "Brings this window forward on the Regex page."),
     ("Screen price check", "Reads the game screen once and prices each listed item."),
     ("Waystone check", "Copies the waystone under the cursor and rates its mods."),
+    ("Timer", "Starts or pauses the stopwatch shown at the top of the game; click it to start/pause, right-click to reset."),
     ("Open PoEx2", "Brings this window up floating over the game; this key again, Esc or a click on the game closes it. Only active while the game is in front."),
 ];
 
@@ -634,6 +636,11 @@ fn hotkeys_section(ui: &mut egui::Ui, s: &mut Settings) {
             }
             hotkey_row(ui, s, k, name, help);
         }
+        rule(ui);
+        ui.checkbox(
+            &mut s.draft.scroll_click,
+            "Ctrl + scroll = Ctrl + click (move items fast)",
+        );
     });
 }
 
@@ -943,7 +950,8 @@ fn hotkey_field(c: &mut Config, k: usize) -> &mut String {
         2 => &mut c.regex_hotkey,
         3 => &mut c.screen_check_hotkey,
         4 => &mut c.waystone_hotkey,
-        5 => &mut c.app_hotkey,
+        5 => &mut c.timer_hotkey,
+        6 => &mut c.app_hotkey,
         _ => &mut c.chat_commands[k - ROWS.len()].hotkey,
     }
 }

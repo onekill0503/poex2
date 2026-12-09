@@ -94,6 +94,8 @@ pub struct StatFilter {
     caption: String,
     /// Where the roll sits in its range, 0..=1, when the range is known.
     quality: Option<f32>,
+    /// A trade-site pseudo total; `stat` is the pseudo stat.
+    pseudo: bool,
 }
 
 pub struct PanelState {
@@ -228,6 +230,36 @@ impl PanelState {
                         option: s.roll.as_ref().and_then(|r| r.option),
                         has_roll,
                         show_max: false,
+                        pseudo: false,
+                    });
+                }
+            }
+            if matches!(it.rarity, Rarity::Magic | Rarity::Rare)
+                && let Some(d) = data
+            {
+                for (stat, v) in pseudo_totals(it, d) {
+                    let sign = if v >= 0.0 { "+" } else { "" };
+                    filters.push(StatFilter {
+                        enabled: false,
+                        text: d.stat(stat).ref_name.replacen("+#", "#", 1).replacen(
+                            '#',
+                            &format!("{sign}{v}"),
+                            1,
+                        ),
+                        kind: ModKind::Explicit,
+                        match_as: MatchAs::Kind(ModKind::Explicit),
+                        options: vec![MatchAs::Kind(ModKind::Explicit)],
+                        info: String::new(),
+                        min: fmt(v * if v >= 0.0 { 0.9 } else { 1.1 }, false),
+                        max: String::new(),
+                        stat,
+                        option: None,
+                        has_roll: true,
+                        show_max: false,
+                        scalable: true,
+                        caption: String::new(),
+                        quality: None,
+                        pseudo: true,
                     });
                 }
             }
@@ -245,7 +277,134 @@ impl PanelState {
             lookup: Lookup::default(),
         }
     }
+}
 
+/// Trade pseudo stats (by ref) and the stats that add to them, with multipliers.
+const PSEUDO: &[(&str, &[(&str, f64)])] = {
+    const FIRE: &[(&str, f64)] = &[
+        ("base_fire_damage_resistance_%", 1.0),
+        ("base_resist_all_elements_%", 1.0),
+        ("fire_and_cold_damage_resistance_%", 1.0),
+        ("fire_and_lightning_damage_resistance_%", 1.0),
+        ("fire_and_chaos_damage_resistance_%", 1.0),
+    ];
+    const COLD: &[(&str, f64)] = &[
+        ("base_cold_damage_resistance_%", 1.0),
+        ("base_resist_all_elements_%", 1.0),
+        ("fire_and_cold_damage_resistance_%", 1.0),
+        ("cold_and_lightning_damage_resistance_%", 1.0),
+        ("cold_and_chaos_damage_resistance_%", 1.0),
+    ];
+    const LIGHTNING: &[(&str, f64)] = &[
+        ("base_lightning_damage_resistance_%", 1.0),
+        ("base_resist_all_elements_%", 1.0),
+        ("fire_and_lightning_damage_resistance_%", 1.0),
+        ("cold_and_lightning_damage_resistance_%", 1.0),
+        ("lightning_and_chaos_damage_resistance_%", 1.0),
+    ];
+    const CHAOS: &[(&str, f64)] = &[
+        ("base_chaos_damage_resistance_%", 1.0),
+        ("fire_and_chaos_damage_resistance_%", 1.0),
+        ("cold_and_chaos_damage_resistance_%", 1.0),
+        ("lightning_and_chaos_damage_resistance_%", 1.0),
+    ];
+    const ELE: &[(&str, f64)] = &[
+        ("base_fire_damage_resistance_%", 1.0),
+        ("base_cold_damage_resistance_%", 1.0),
+        ("base_lightning_damage_resistance_%", 1.0),
+        ("base_resist_all_elements_%", 3.0),
+        ("fire_and_cold_damage_resistance_%", 2.0),
+        ("fire_and_lightning_damage_resistance_%", 2.0),
+        ("cold_and_lightning_damage_resistance_%", 2.0),
+        ("fire_and_chaos_damage_resistance_%", 1.0),
+        ("cold_and_chaos_damage_resistance_%", 1.0),
+        ("lightning_and_chaos_damage_resistance_%", 1.0),
+    ];
+    const ALL_RES: &[(&str, f64)] = &[
+        ("base_fire_damage_resistance_%", 1.0),
+        ("base_cold_damage_resistance_%", 1.0),
+        ("base_lightning_damage_resistance_%", 1.0),
+        ("base_chaos_damage_resistance_%", 1.0),
+        ("base_resist_all_elements_%", 3.0),
+        ("fire_and_cold_damage_resistance_%", 2.0),
+        ("fire_and_lightning_damage_resistance_%", 2.0),
+        ("cold_and_lightning_damage_resistance_%", 2.0),
+        ("fire_and_chaos_damage_resistance_%", 2.0),
+        ("cold_and_chaos_damage_resistance_%", 2.0),
+        ("lightning_and_chaos_damage_resistance_%", 2.0),
+    ];
+    const STR: &[(&str, f64)] = &[
+        ("additional_strength", 1.0),
+        ("additional_all_attributes", 1.0),
+        ("additional_strength_and_dexterity", 1.0),
+        ("additional_strength_and_intelligence", 1.0),
+    ];
+    const DEX: &[(&str, f64)] = &[
+        ("additional_dexterity", 1.0),
+        ("additional_all_attributes", 1.0),
+        ("additional_strength_and_dexterity", 1.0),
+        ("additional_dexterity_and_intelligence", 1.0),
+    ];
+    const INT: &[(&str, f64)] = &[
+        ("additional_intelligence", 1.0),
+        ("additional_all_attributes", 1.0),
+        ("additional_strength_and_intelligence", 1.0),
+        ("additional_dexterity_and_intelligence", 1.0),
+    ];
+    const ATTR: &[(&str, f64)] = &[
+        ("additional_strength", 1.0),
+        ("additional_dexterity", 1.0),
+        ("additional_intelligence", 1.0),
+        ("additional_all_attributes", 3.0),
+        ("additional_strength_and_dexterity", 2.0),
+        ("additional_strength_and_intelligence", 2.0),
+        ("additional_dexterity_and_intelligence", 2.0),
+    ];
+    &[
+        ("#% total Elemental Resistance", ELE),
+        ("#% total Resistance", ALL_RES),
+        ("#% total to Fire Resistance", FIRE),
+        ("#% total to Cold Resistance", COLD),
+        ("#% total to Lightning Resistance", LIGHTNING),
+        ("#% total to Chaos Resistance", CHAOS),
+        ("+# total maximum Life", &[("base_maximum_life", 1.0)]),
+        ("+# total maximum Mana", &[("base_maximum_mana", 1.0)]),
+        ("+# total to Attributes", ATTR),
+        ("+# total to Strength", STR),
+        ("+# total to Dexterity", DEX),
+        ("+# total to Intelligence", INT),
+    ]
+};
+
+/// Pseudo totals that combine at least two mod lines, as (pseudo stat, total).
+fn pseudo_totals(it: &ParsedItem, data: &Data) -> Vec<(StatId, f64)> {
+    let lines: Vec<(&str, f64)> = it
+        .mods
+        .iter()
+        .flat_map(|m| &m.stats)
+        .filter_map(|s| Some((data.stat(s.stat).id.as_deref()?, s.roll.as_ref()?.value)))
+        .collect();
+    let mut out: Vec<(StatId, f64)> = Vec::new();
+    for (pseudo, parts) in PSEUDO {
+        let hits: Vec<f64> = lines
+            .iter()
+            .filter_map(|(id, v)| parts.iter().find(|p| p.0 == *id).map(|p| p.1 * v))
+            .collect();
+        let total: f64 = hits.iter().sum();
+        // Total resistance equal to total elemental adds nothing.
+        let dup = *pseudo == "#% total Resistance" && out.first().is_some_and(|o| o.1 == total);
+        if let (true, false, Some(stat)) = (
+            hits.len() >= 2 && total != 0.0,
+            dup,
+            data.stat_by_ref(pseudo),
+        ) {
+            out.push((stat, total));
+        }
+    }
+    out
+}
+
+impl PanelState {
     fn refresh(&mut self, snap: Option<&PriceSnapshot>, ex: Option<&ExchangeSnapshot>) {
         let Ok(it) = &self.item else { return };
         let key = (snap.map_or(0, |s| std::ptr::from_ref(s) as usize), snap.map_or(0, |s| s.fetched_at), ex.map_or(0, |e| std::ptr::from_ref(e) as usize), ex.map_or(0, |e| e.hour));
@@ -382,6 +541,11 @@ impl PanelState {
         for f in self.filters.iter().filter(|f| f.enabled) {
             let stat = data.stat(f.stat);
             let mut ids: Vec<String> = match f.match_as {
+                _ if f.pseudo => stat
+                    .trade_ids_by_key("pseudo")
+                    .iter()
+                    .map(|i| i.to_string())
+                    .collect(),
                 MatchAs::Kind(k) => stat.trade_ids(k).iter().map(|i| i.to_string()).collect(),
                 MatchAs::Any => [ModKind::Explicit, f.kind].iter().flat_map(|k| stat.trade_ids(*k)).map(|i| i.to_string()).collect(),
             };
@@ -763,7 +927,10 @@ fn mod_row(ui: &mut egui::Ui, f: &mut StatFilter, id: Id) {
                         if f.has_roll {
                             values(ui, f, id, on, hov);
                         }
-                        if f.options.len() > 1 || f.kind != ModKind::Explicit {
+                        if f.pseudo {
+                            tag(ui, "pseudo", MUTED, on, false);
+                            ui.add_space(2.0);
+                        } else if f.options.len() > 1 || f.kind != ModKind::Explicit {
                             let (t, c) = match_label(f.match_as);
                             if tag(ui, t, c, on, f.options.len() > 1).clicked() {
                                 let i = f.options.iter().position(|o| *o == f.match_as).unwrap_or(0);
@@ -1433,6 +1600,45 @@ mod tests {
         });
         // Accuracy has a local and a global id, so it becomes a "count >= 1" group (as EE2).
         assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"},"mirrored":{"option":"false"},"sanctified":{"option":"false"}}},"type_filters":{"filters":{"ilvl":{"min":80},"rarity":{"option":"nonunique"}}}},"stats":[{"filters":[{"id":"explicit.stat_3336890334","value":{"min":39.0}},{"id":"explicit.stat_709508406","value":{"min":28.0}},{"id":"explicit.stat_1037193709","value":{"min":10.0}},{"id":"explicit.stat_1263695895","value":{"min":14.0}}],"type":"and"},{"filters":[{"id":"explicit.stat_691932474","value":{"min":51.0}},{"id":"explicit.stat_803737631","value":{"min":51.0}}],"type":"count","value":{"min":1}}],"status":{"option":"online"},"type":"Rider Bow"},"sort":{"price":"asc"}}"#);
+    }
+
+    const RES_RING: &str = "Item Class: Rings\nRarity: Rare\nGale Loop\nRuby Ring\n--------\nItem Level: 75\n--------\n+25% to Fire Resistance (implicit)\n--------\n+12% to all Elemental Resistances\n+30% to Cold Resistance\n+17% to Chaos Resistance\n+40 to maximum Life\n+10 to Strength\n+5 to all Attributes\n";
+
+    #[test]
+    fn pseudo_totals() {
+        let data = crate::load_data().unwrap();
+        let st = super::PanelState::from_text(RES_RING.into(), &data);
+        let rows: Vec<(&str, &str)> = st
+            .filters
+            .iter()
+            .filter(|f| f.pseudo)
+            .map(|f| (f.text.as_str(), f.min.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("+91% total Elemental Resistance", "82"),
+                ("+108% total Resistance", "97"),
+                ("+37% total to Fire Resistance", "33"),
+                ("+42% total to Cold Resistance", "38"),
+                ("+25 total to Attributes", "23"),
+                ("+15 total to Strength", "14"),
+            ]
+        );
+        assert!(st.filters.iter().filter(|f| f.pseudo).all(|f| !f.enabled));
+    }
+
+    #[test]
+    fn pseudo_query() {
+        let q = query(RES_RING, |st| {
+            st.filters
+                .iter_mut()
+                .for_each(|f| f.enabled = f.text == "+108% total Resistance");
+        });
+        assert!(
+            q.contains(r#"{"id":"pseudo.pseudo_total_resistance","value":{"min":97.0}}"#),
+            "{q}"
+        );
     }
 
     #[test]

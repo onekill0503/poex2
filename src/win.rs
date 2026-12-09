@@ -339,6 +339,48 @@ mod imp {
         unsafe { CallNextHookEx(None, code, wp, lp) }
     }
 
+    static SCROLL_CLICK: AtomicBool = AtomicBool::new(false);
+    /// Overlay ignores the mouse (cursor is over the game, not our UI).
+    static PASSTHROUGH: AtomicBool = AtomicBool::new(false);
+
+    pub fn set_scroll_click(on: bool) {
+        SCROLL_CLICK.store(on, Relaxed);
+    }
+
+    /// Ctrl + wheel tick becomes exactly one click; the wheel is swallowed. Injected events are skipped, so the click cannot loop.
+    unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32 && wp.0 as u32 == WM_MOUSEWHEEL {
+            let m = unsafe { &*(lp.0 as *const MSLLHOOKSTRUCT) };
+            if m.flags & LLMHF_INJECTED == 0
+                && super::scroll_gate(
+                    SCROLL_CLICK.load(Relaxed),
+                    held(VK_CONTROL),
+                    held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN),
+                    GAME_FG.load(Relaxed),
+                    PASSTHROUGH.load(Relaxed),
+                )
+            {
+                let click = |flags| INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT {
+                            dwFlags: flags,
+                            ..Default::default()
+                        },
+                    },
+                };
+                unsafe {
+                    SendInput(
+                        &[click(MOUSEEVENTF_LEFTDOWN), click(MOUSEEVENTF_LEFTUP)],
+                        std::mem::size_of::<INPUT>() as i32,
+                    )
+                };
+                return LRESULT(1);
+            }
+        }
+        unsafe { CallNextHookEx(None, code, wp, lp) }
+    }
+
     /// Must run on the thread that pumps messages (the UI thread).
     pub fn install(ctx: eframe::egui::Context) {
         let _ = CTX.set(ctx);
@@ -346,6 +388,9 @@ mod imp {
             if let Err(e) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), None, 0) {
                 eprintln!("poex2: no keyboard hook, hotkeys also reach the game: {e}");
                 return;
+            }
+            if let Err(e) = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), None, 0) {
+                eprintln!("poex2: no mouse hook, scroll click is off: {e}");
             }
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
@@ -379,6 +424,7 @@ mod imp {
 
     /// Toggles only WS_EX_TRANSPARENT; winit's switch drops WS_EX_LAYERED, which flickers and blackens the overlay.
     pub fn set_passthrough(_ctx: &eframe::egui::Context, on: bool) {
+        PASSTHROUGH.store(on, Relaxed);
         let ov = overlay();
         if ov.0.is_null() {
             return;
@@ -530,6 +576,7 @@ mod imp {
     pub fn plain_frame(_title: &str) {}
     pub fn take_focus(_on: bool) {}
     pub fn capture_keys(_on: bool) {}
+    pub fn set_scroll_click(_on: bool) {}
     pub fn feed_keys(_raw: &mut eframe::egui::RawInput) {}
     pub fn mouse_down() -> bool {
         false
@@ -545,6 +592,18 @@ mod imp {
 }
 
 pub use imp::*;
+
+/// Scroll click fires only for a plain Ctrl, over the game and not over our own UI.
+#[cfg(any(windows, test))]
+fn scroll_gate(
+    enabled: bool,
+    ctrl: bool,
+    alt_or_win: bool,
+    game_fg: bool,
+    passthrough: bool,
+) -> bool {
+    enabled && ctrl && !alt_or_win && game_fg && passthrough
+}
 
 /// egui key for a Windows virtual-key code.
 #[cfg(any(windows, test))]
@@ -613,6 +672,20 @@ impl Hotkeys {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scroll_gate_needs_everything() {
+        assert!(super::scroll_gate(true, true, false, true, true));
+        for g in [
+            (false, true, false, true, true),
+            (true, false, false, true, true),
+            (true, true, true, true, true),
+            (true, true, false, false, true),
+            (true, true, false, true, false),
+        ] {
+            assert!(!super::scroll_gate(g.0, g.1, g.2, g.3, g.4));
+        }
+    }
+
     use eframe::egui::Key;
 
     #[test]

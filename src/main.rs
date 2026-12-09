@@ -14,6 +14,7 @@ mod reveal;
 mod ritual;
 mod screen;
 mod theme;
+mod timer;
 #[cfg(any(windows, target_os = "macos"))]
 mod tray;
 mod update;
@@ -34,6 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 static ESC_PRESSED: AtomicBool = AtomicBool::new(false);
 static REGEX_OPEN: AtomicBool = AtomicBool::new(false);
 static APP_OPEN: AtomicBool = AtomicBool::new(false);
+static TIMER_TOGGLE: AtomicBool = AtomicBool::new(false);
 
 struct Panel {
     state: panel::PanelState,
@@ -119,6 +121,9 @@ struct App {
     /// Where the open overlay takes the mouse, from the last frame; elsewhere clicks reach the game.
     hot: Vec<egui::Rect>,
     app_rect: Option<egui::Rect>,
+    timer: timer::Timer,
+    /// The timer pill from the last frame; the one place the overlay takes the mouse while nothing else is open.
+    timer_rect: Option<egui::Rect>,
     /// Mouse button state at the last frame, to see a new press.
     mouse_was: bool,
     rx: Receiver<copy::Copied>,
@@ -132,10 +137,10 @@ struct App {
     /// The waystone checker's card and where the cursor was.
     waystone: Option<(waystone::Card, (i32, i32))>,
     /// Price check, advanced, regex, screen check and waystone check: what is registered now, as configured.
-    bound: [String; 5],
-    keys: [HotKey; 5],
+    bound: [String; 6],
+    keys: [HotKey; 6],
     /// Ids of `keys`, read by the event handler.
-    key_ids: Arc<[AtomicU32; 5]>,
+    key_ids: Arc<[AtomicU32; 6]>,
     /// Chat commands as registered now, and what the event handler sends per hotkey id.
     chat: Vec<config::ChatCommand>,
     app_key: String,
@@ -168,9 +173,9 @@ impl App {
 
     /// Moves the global hotkeys to the configured combinations. On failure everything stays as
     /// it was and the error says which combination was refused.
-    fn rebind(&mut self, want: &[String; 5]) -> Result<(), String> {
+    fn rebind(&mut self, want: &[String; 6]) -> Result<(), String> {
         let new: Vec<HotKey> = want.iter().zip(DEFAULT_KEYS).map(|(w, d)| parse(w, d)).collect();
-        let changed: Vec<usize> = (0..5).filter(|&i| new[i].id() != self.keys[i].id()).collect();
+        let changed: Vec<usize> = (0..6).filter(|&i| new[i].id() != self.keys[i].id()).collect();
         for &i in &changed {
             let _ = self.hotkeys.unregister(self.keys[i]);
         }
@@ -255,6 +260,10 @@ impl eframe::App for App {
                 pages_keys(true);
             }
         }
+        if TIMER_TOGGLE.swap(false, Relaxed) {
+            self.timer.toggle();
+            ctx.request_repaint();
+        }
         if REGEX_OPEN.swap(false, Relaxed) {
             self.close();
             show_main(ctx, &self.main, Some(main_ui::Page::Regex));
@@ -313,7 +322,7 @@ impl eframe::App for App {
         let (league, hk, chat, app, service) = {
             let m = lock(&self.main);
             let c = &m.config;
-            let hk = [c.price_check_hotkey.clone(), c.advanced_hotkey.clone(), c.regex_hotkey.clone(), c.screen_check_hotkey.clone(), c.waystone_hotkey.clone()];
+            let hk = [c.price_check_hotkey.clone(), c.advanced_hotkey.clone(), c.regex_hotkey.clone(), c.screen_check_hotkey.clone(), c.waystone_hotkey.clone(), c.timer_hotkey.clone()];
             (c.league.clone(), hk, c.chat_commands.clone(), c.app_hotkey.clone(), (c.price_service_url.clone(), c.contact.clone()))
         };
         if hk != self.bound {
@@ -354,11 +363,15 @@ impl eframe::App for App {
         if over_game {
             self.hot.extend(self.app_rect);
         }
-        if open && let Some((x, y)) = win::cursor_in_game() {
+        let pill = self.timer_rect.filter(|_| self.timer.shown());
+        self.hot.extend(pill);
+        if (open || pill.is_some())
+            && let Some((x, y)) = win::cursor_in_game()
+        {
             // A click outside the overlay's boxes goes to the game and closes the overlay.
             let over = self.hot.iter().any(|r| r.contains(egui::pos2(x as f32 / ppp, y as f32 / ppp)));
             let down = win::mouse_down();
-            if down && !self.mouse_was && !over && !self.hot.is_empty() {
+            if open && down && !self.mouse_was && !over && !self.hot.is_empty() {
                 self.close();
                 want = true;
             } else {
@@ -404,6 +417,7 @@ impl eframe::App for App {
                 ui.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
             }
         });
+        self.timer_rect = self.timer.draw(&ctx);
         let ppp = ctx.pixels_per_point();
         if lock(&self.main).over_game {
             let game = ctx.content_rect();
@@ -514,7 +528,7 @@ fn ready(cfg: &config::Config) -> (egui::Color32, String, String) {
     (theme::GREEN, "Overlay ready".into(), format!("{} on an item in game", main_ui::pretty(&cfg.price_check_hotkey)))
 }
 
-const DEFAULT_KEYS: [&str; 5] = ["ctrl+d", "ctrl+alt+d", "ctrl+shift+r", "ctrl+shift+d", "ctrl+alt+w"];
+const DEFAULT_KEYS: [&str; 6] = ["ctrl+d", "ctrl+alt+d", "ctrl+shift+r", "ctrl+shift+d", "ctrl+alt+w", "ctrl+alt+t"];
 
 /// Starts a download thread for `cfg`, saved next to the config as `file`; every download repaints both windows.
 fn start_feed<T: poex2_net::Snapshot>(cfg: &config::Config, ua: &str, ctx: &egui::Context, file: &str) -> poex2_net::Feed<T> {
@@ -667,8 +681,8 @@ fn main() -> eframe::Result {
         let (tx, rx) = channel();
         let (screen_tx, screen_rx) = channel();
         let hotkeys = Rc::new(win::Hotkeys::new().map_err(|e| e.to_string())?);
-        let bound = [cfg.price_check_hotkey.clone(), cfg.advanced_hotkey.clone(), cfg.regex_hotkey.clone(), cfg.screen_check_hotkey.clone(), cfg.waystone_hotkey.clone()];
-        let keys: [HotKey; 5] = std::array::from_fn(|i| parse(&bound[i], DEFAULT_KEYS[i]));
+        let bound = [cfg.price_check_hotkey.clone(), cfg.advanced_hotkey.clone(), cfg.regex_hotkey.clone(), cfg.screen_check_hotkey.clone(), cfg.waystone_hotkey.clone(), cfg.timer_hotkey.clone()];
+        let keys: [HotKey; 6] = std::array::from_fn(|i| parse(&bound[i], DEFAULT_KEYS[i]));
         let key_ids = Arc::new(keys.map(|k| AtomicU32::new(k.id())));
         for hk in keys {
             if let Err(e) = hotkeys.register(hk) {
@@ -701,7 +715,12 @@ fn main() -> eframe::Result {
                 handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
                 return;
             }
-            let [price_id, adv_id, regex_id, scan_id, way_id] = [0, 1, 2, 3, 4].map(|i| ids[i].load(Relaxed));
+            let [price_id, adv_id, regex_id, scan_id, way_id, timer_id] = [0, 1, 2, 3, 4, 5].map(|i| ids[i].load(Relaxed));
+            if id == timer_id {
+                TIMER_TOGGLE.store(true, Relaxed);
+                handler_ctx.request_repaint_of(egui::ViewportId::ROOT);
+                return;
+            }
             if id == regex_id {
                 // Brings the main window forward only; never sends input to the game.
                 REGEX_OPEN.store(true, Relaxed);
@@ -739,6 +758,7 @@ fn main() -> eframe::Result {
         let league = cfg.league.clone();
         let mut main = main_ui::MainUi::new(cfg, regex_ui::RegexUi::new());
         update::lock(&main.update).enabled = main.config.check_updates;
+        crate::win::set_scroll_click(main.config.scroll_click);
         update::start(&main.update, cc.egui_ctx.clone(), ua.clone());
         #[cfg(any(windows, target_os = "macos"))]
         {
@@ -757,6 +777,8 @@ fn main() -> eframe::Result {
             passthrough: true,
             hot: Vec::new(),
             app_rect: None,
+            timer: Default::default(),
+            timer_rect: None,
             mouse_was: false,
             rx,
             screen: None,

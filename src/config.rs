@@ -12,6 +12,7 @@ pub struct Config {
     pub screen_check_hotkey: String,
     pub waystone_hotkey: String,
     pub app_hotkey: String,
+    pub timer_hotkey: String,
     /// PoEx2 Price Service base URL.
     pub price_service_url: String,
     /// Contact sent in the User-Agent so server operators can reach the maintainer.
@@ -22,6 +23,8 @@ pub struct Config {
     pub waystone_rules: crate::waystone::Rules,
     /// Look for a new release at start and every 6 hours.
     pub check_updates: bool,
+    /// Windows: Ctrl + mouse wheel sends one Ctrl + click per tick.
+    pub scroll_click: bool,
     /// A release whose banner was dismissed.
     pub skipped_version: String,
     pub chat_commands: Vec<ChatCommand>,
@@ -47,11 +50,13 @@ impl Default for Config {
             screen_check_hotkey: "ctrl+shift+d".into(),
             waystone_hotkey: "ctrl+alt+w".into(),
             app_hotkey: "shift+space".into(),
+            timer_hotkey: "ctrl+alt+t".into(),
             price_service_url: "https://poex-svc.alwaysbedream.dev".into(),
             contact: "https://github.com/onekill0503/poex2".into(),
             tray_hint_shown: false,
             waystone_rules: Default::default(),
             check_updates: true,
+            scroll_click: true,
             skipped_version: String::new(),
             chat_commands: vec![ChatCommand { hotkey: "f5".into(), text: "/hideout".into(), send: true }],
         }

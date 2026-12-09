@@ -118,8 +118,10 @@ checks it isn't corrupted, and restarts into the new version.
 | Ctrl+Alt+D | Price check with the advanced item text |
 | Ctrl+Shift+D | Screen check (Runeshape panel, desecrated reveal) |
 | Ctrl+Alt+W | Waystone check |
+| Ctrl+Alt+T | Start/pause the timer pill at the top of the game; click it to start/pause, right-click to reset |
 | Shift+Space | Open PoEx2 inside the overlay, over the game (Windowed Fullscreen); Shift+Space again, Esc or a click on the game closes it |
 | Ctrl+Shift+R | Open the Regex page |
+| Ctrl+Scroll | Windows: each wheel tick over the game is one Ctrl+click (move items to/from stash fast); toggle in Settings |
 | F5 | `/hideout` |
 | Esc or click elsewhere | Close the card |
 

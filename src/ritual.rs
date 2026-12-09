@@ -16,22 +16,14 @@ pub struct Shot {
 
 const COLS: usize = 12;
 const ROWS: usize = 10;
-// Measured at 1920x1080, UI scale 100%; scales with window height.
-const CELL: f32 = 52.6;
-const TITLE_TO_GRID: f32 = 113.0;
-const TITLE_TO_BUTTON: f32 = 731.0;
-const BUTTON_TO_GRID: f32 = 618.0;
-const BUTTON_RIGHT: f32 = 5.5;
 const S: usize = 8;
-/// Tuned on a screenshot: real stacks scored 0.85-0.93, best wrong guess 0.80.
-const MATCH: f32 = 0.83;
+/// Only same-size art is compared per footprint. On a blurry video frame real omens scored
+/// 0.79-0.86, best wrong guess 0.74.
+const MATCH: f32 = 0.78;
 
 fn score((shape, colour): (f32, f32)) -> f32 {
     shape - colour / 400.0
 }
-
-type Footprint = (usize, usize);
-type Thumb = Vec<[f32; 4]>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grid {
@@ -46,51 +38,78 @@ impl Grid {
 }
 
 pub fn locate(lines: &[OcrLine], shot: &Shot) -> Option<Grid> {
-    let find = |f: &dyn Fn(&str) -> bool| lines.iter().find(|l| f(&normalise(&l.text))).map(|l| l.rect.center());
-    let title = find(&|t| t == "favours" || t == "favour");
-    let offer = normalise("offer tribute");
-    let button = find(&|t| t.contains(&offer));
-    let s = match (title, button) {
-        (Some(t), Some(b)) if b.y > t.y => (b.y - t.y) / TITLE_TO_BUTTON,
-        (None, None) => return None,
-        _ => shot.h as f32 / 1080.0,
-    };
-    let cell = CELL * s;
-    let origin = match (title, button) {
-        (Some(t), _) => pos2(t.x - COLS as f32 / 2.0 * cell, t.y + TITLE_TO_GRID * s),
-        (None, Some(b)) => pos2(b.x - BUTTON_RIGHT * s - COLS as f32 / 2.0 * cell, b.y - BUTTON_TO_GRID * s),
-        (None, None) => unreachable!(),
-    };
-    Some(refine(shot, Grid { origin, cell }))
+    lines.iter().any(|l| ["favour", "tribute"].iter().any(|w| normalise(&l.text).contains(&normalise(w)))).then(|| frame(shot)).flatten()
 }
 
-/// Snaps the grid onto its drawn lines (darker than cells); OCR boxes are a few px off.
+/// Snaps the grid onto its inner drawn lines, which are brighter than empty cells. The outer
+/// ones are skipped: they touch the frame.
 fn refine(shot: &Shot, g: Grid) -> Grid {
-    let lum = |x: f32, y: f32| shot.px(x as isize, y as isize).map_or(765.0, |p| p.iter().sum());
-    let score = |o: Pos2| {
-        let mut sum = 0.0;
-        for k in 0..=COLS {
-            let x = o.x + k as f32 * g.cell;
-            sum += (0..ROWS * 4).map(|i| lum(x, o.y + (i as f32 + 0.5) * g.cell / 4.0)).sum::<f32>();
-        }
-        for k in 0..=ROWS {
-            let y = o.y + k as f32 * g.cell;
-            sum += (0..COLS * 4).map(|i| lum(o.x + (i as f32 + 0.5) * g.cell / 4.0, y)).sum::<f32>();
-        }
-        sum
-    };
+    let lum = |x: f32, y: f32| shot.px(x.round() as isize, y.round() as isize).map_or(0.0, |p| p.iter().sum::<f32>());
+    let (y0, y1) = (g.origin.y, g.origin.y + ROWS as f32 * g.cell);
+    let cols =
+        |x0: f32, cell: f32| (1..COLS).map(|k| (0..ROWS * 4).map(|i| lum(x0 + k as f32 * cell, y0 + (i as f32 + 0.5) * (y1 - y0) / (ROWS * 4) as f32)).sum::<f32>()).sum::<f32>();
     let reach = (g.cell / 4.0) as i32;
-    let mut best = (f32::MAX, g.origin);
-    for dy in -reach..=reach {
+    let mut best = (f32::MIN, g.origin.x, g.cell);
+    for dc in -15..=15 {
+        let cell = g.cell + dc as f32 * 0.1;
         for dx in -reach..=reach {
-            let o = g.origin + vec2(dx as f32, dy as f32);
-            let v = score(o);
-            if v < best.0 {
-                best = (v, o);
+            let v = cols(g.origin.x + dx as f32, cell);
+            if v > best.0 {
+                best = (v, g.origin.x + dx as f32, cell);
             }
         }
     }
-    Grid { origin: best.1, ..g }
+    let (_, x0, cell) = best;
+    let rows = |y0: f32| (1..ROWS).map(|k| (0..COLS * 4).map(|i| lum(x0 + (i as f32 + 0.5) * cell / 4.0, y0 + k as f32 * cell)).sum::<f32>()).sum::<f32>();
+    let y = (-reach..=reach).map(|d| g.origin.y + d as f32).max_by(|a, b| rows(*a).total_cmp(&rows(*b))).unwrap_or(g.origin.y);
+    Grid { origin: pos2(x0, y), cell }
+}
+
+fn is_red([r, g, b]: [f32; 3]) -> bool {
+    r > 100.0 && r > 2.0 * g && r > b + 25.0
+}
+
+/// The grid sits in a crimson frame drawn only in Favours mode; its left and right sides are the
+/// two strongest red columns, its top where they start.
+pub fn frame(shot: &Shot) -> Option<Grid> {
+    let counts: Vec<usize> = (0..shot.w).map(|x| (0..shot.h).filter(|&y| shot.px(x as isize, y as isize).is_some_and(is_red)).count()).collect();
+    let max = *counts.iter().max()?;
+    if max < shot.h / 5 {
+        return None;
+    }
+    let mut bands: Vec<(usize, usize, usize)> = Vec::new();
+    for (x, &n) in counts.iter().enumerate().filter(|(_, n)| **n * 2 >= max) {
+        match bands.last_mut() {
+            Some(b) if b.1 + 1 == x => (b.1, b.2) = (x, b.2.max(n)),
+            _ => bands.push((x, x, n)),
+        }
+    }
+    bands.sort_by_key(|b| std::cmp::Reverse(b.2));
+    let (mut a, mut b) = (*bands.first()?, *bands.get(1)?);
+    if a.0 > b.0 {
+        std::mem::swap(&mut a, &mut b);
+    }
+    let (left, right) = (a.1 as f32 + 1.0, b.0 as f32);
+    if right - left < shot.w as f32 / 6.0 {
+        return None;
+    }
+    // Start of each column's longest red run: buttons above are red too.
+    let run_start = |x: usize| {
+        let (mut best, mut start, mut last) = ((0, 0), None, 0);
+        for y in (0..shot.h).filter(|&y| shot.px(x as isize, y as isize).is_some_and(is_red)) {
+            let s = match start {
+                Some(s) if y <= last + 6 => s,
+                _ => y,
+            };
+            (start, last) = (Some(s), y);
+            if y - s > best.1 - best.0 {
+                best = (s, y);
+            }
+        }
+        best.0
+    };
+    let top = (a.0..=a.1).chain(b.0..=b.1).map(run_start).min()? as f32;
+    Some(refine(shot, Grid { origin: pos2(left, top), cell: (right - left) / COLS as f32 }))
 }
 
 impl Shot {
@@ -186,41 +205,86 @@ impl Art {
     }
 }
 
-pub fn scan(shot: &Shot, g: Grid, arts: &[Art]) -> Vec<(Rect, usize)> {
-    let mut found: Vec<(f32, usize, usize, usize)> = Vec::new();
-    for r in 0..ROWS {
-        for c in 0..COLS {
-            let mut thumbs: Vec<(Footprint, Thumb)> = Vec::new();
-            for (i, a) in arts.iter().enumerate() {
-                if c + a.w > COLS || r + a.h > ROWS {
-                    continue;
-                }
-                let t = match thumbs.iter().position(|(k, _)| *k == (a.w, a.h)) {
-                    Some(p) => &thumbs[p].1,
-                    None => {
-                        thumbs.push(((a.w, a.h), shot.thumb(g.rect(c, r, a.w, a.h), a.w * S, a.h * S)));
-                        &thumbs.last().expect("just pushed").1
-                    }
-                };
-                if let Some(s) = a.compare(t).map(score).filter(|s| *s >= MATCH) {
-                    // Bigger first: a corner of a large item can look like a small one.
-                    found.push(((a.w * a.h) as f32 * 10.0 + s, i, c, r));
-                }
+fn navy([r, g, b]: [f32; 3]) -> bool {
+    r + g < 30.0 && b > r + 12.0 && b > g + 12.0 && b < 80.0
+}
+
+fn art(p: [f32; 3]) -> bool {
+    p.iter().sum::<f32>() > 75.0 && !navy(p)
+}
+
+/// Item footprints as (col, row, w, h). Occupied cells have a navy background; neighbours share an
+/// item when its art runs across their border (grid lines are drawn inside items too).
+// ponytail: two items whose art touches across a border merge; check it per size if that shows up.
+pub fn footprints(shot: &Shot, g: Grid) -> Vec<(usize, usize, usize, usize)> {
+    let px = |x: f32, y: f32| shot.px(x as isize, y as isize).unwrap_or_default();
+    let inset = g.cell * 0.06;
+    let occupied = |c: usize, r: usize| {
+        let o = g.origin + vec2(c as f32, r as f32) * g.cell + vec2(inset, inset);
+        let step = (g.cell - 2.0 * inset) / 20.0;
+        (0..400).filter(|i| navy(px(o.x + (i % 20) as f32 * step, o.y + (i / 20) as f32 * step))).count() >= 20
+    };
+    // Art on both sides of the border, clear of the line itself.
+    let across = |c: usize, r: usize, right: bool| {
+        let (d, a) = if right { (vec2(1.0, 0.0), vec2(0.0, 1.0)) } else { (vec2(0.0, 1.0), vec2(1.0, 0.0)) };
+        let o = g.origin + vec2((c + right as usize) as f32, (r + !right as usize) as f32) * g.cell;
+        let off = d * (g.cell * 0.06);
+        (0..40)
+            .filter(|t| {
+                let p = o + a * (g.cell * (0.1 + 0.8 * *t as f32 / 39.0));
+                art(px((p - off).x, (p - off).y)) && art(px((p + off).x, (p + off).y))
+            })
+            .count()
+            >= 3
+    };
+    let mut root: Vec<usize> = (0..COLS * ROWS).collect();
+    fn find(root: &mut [usize], i: usize) -> usize {
+        if root[i] != i {
+            root[i] = find(root, root[i]);
+        }
+        root[i]
+    }
+    let busy: Vec<bool> = (0..COLS * ROWS).map(|i| occupied(i % COLS, i / COLS)).collect();
+    for i in (0..COLS * ROWS).filter(|&i| busy[i]) {
+        let (c, r) = (i % COLS, i / COLS);
+        for (j, right) in [(i + 1, true), (i + COLS, false)] {
+            if (if right { c + 1 < COLS } else { r + 1 < ROWS }) && busy[j] && across(c, r, right) {
+                let (a, b) = (find(&mut root, i), find(&mut root, j));
+                root[a] = b;
             }
         }
     }
-    found.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mut taken = [[false; COLS]; ROWS];
-    let mut out = Vec::new();
-    for (_, i, c, r) in found {
-        let a = &arts[i];
-        if (r..r + a.h).any(|y| (c..c + a.w).any(|x| taken[y][x])) {
-            continue;
+    let mut boxes: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut owner = vec![usize::MAX; COLS * ROWS];
+    for i in (0..COLS * ROWS).filter(|&i| busy[i]) {
+        let (c, r, k) = (i % COLS, i / COLS, find(&mut root, i));
+        if owner[k] == usize::MAX {
+            owner[k] = boxes.len();
+            boxes.push((c, r, c, r));
         }
-        (r..r + a.h).for_each(|y| (c..c + a.w).for_each(|x| taken[y][x] = true));
-        out.push((g.rect(c, r, a.w, a.h), i));
+        let b = &mut boxes[owner[k]];
+        *b = (b.0.min(c), b.1.min(r), b.2.max(c), b.3.max(r));
     }
-    out
+    // Cells the art misses (e.g. beside a diagonal staff) fall inside their item's box.
+    let inside = |a: &(usize, usize, usize, usize), b: &(usize, usize, usize, usize)| a != b && b.0 <= a.0 && b.1 <= a.1 && a.2 <= b.2 && a.3 <= b.3;
+    let all = boxes.clone();
+    boxes.retain(|a| !all.iter().any(|b| inside(a, b)));
+    boxes.sort_by_key(|b| (b.1, b.0));
+    boxes.into_iter().map(|(c0, r0, c1, r1)| (c0, r0, c1 - c0 + 1, r1 - r0 + 1)).collect()
+}
+
+/// Best priced art of the same size for each footprint.
+pub fn scan(shot: &Shot, g: Grid, arts: &[Art]) -> Vec<(Rect, usize)> {
+    footprints(shot, g)
+        .into_iter()
+        .filter_map(|(c, r, w, h)| {
+            let rect = g.rect(c, r, w, h);
+            let thumb = shot.thumb(rect, w * S, h * S);
+            let best =
+                arts.iter().enumerate().filter(|(_, a)| (a.w, a.h) == (w, h)).filter_map(|(i, a)| Some((score(a.compare(&thumb)?), i))).max_by(|a, b| a.0.total_cmp(&b.0))?;
+            (best.0 >= MATCH).then_some((rect, best.1))
+        })
+        .collect()
 }
 
 fn arts(snap: &Arc<PriceSnapshot>) -> Arc<Vec<Art>> {
@@ -251,7 +315,9 @@ fn arts(snap: &Arc<PriceSnapshot>) -> Arc<Vec<Art>> {
 
 pub fn check(lines: &[OcrLine], shot: &Shot, snap: Option<&Arc<PriceSnapshot>>) -> Option<Result<(Vec<Hit>, String), String>> {
     let g = locate(lines, shot)?;
-    let Some(snap) = snap else { return Some(Err("Prices are not loaded yet".into())) };
+    let Some(snap) = snap else {
+        return Some(Err("Prices are not loaded yet".into()));
+    };
     let arts = arts(snap);
     let note = format!("{} pictures, {}x{}, grid at {:.0},{:.0}, cell {:.1}", arts.len(), shot.w, shot.h, g.origin.x, g.origin.y, g.cell);
     let hits = scan(shot, g, &arts)
@@ -280,48 +346,97 @@ mod tests {
         Shot { w: size[0], h: size[1], bgra: rgba.as_chunks::<4>().0.iter().flat_map(|[r, g, b, a]| [*b, *g, *r, *a]).collect() }
     }
 
-    #[test]
-    fn finds_an_icon_in_its_cell() {
-        let (w, h, cell) = (12 * 40 + 20, 10 * 40 + 20, 40usize);
+    /// A Favours window: red frame, bright grid lines, navy behind items.
+    fn favours(items: &[(usize, usize, usize, usize, [u8; 4])]) -> (usize, usize, Vec<u8>) {
+        let (cell, ox, oy) = (40usize, 30usize, 20usize);
+        let (w, h) = (ox * 2 + COLS * cell, oy * 2 + ROWS * cell);
         let mut rgba = vec![0u8; w * h * 4];
         for y in 0..h {
             for x in 0..w {
-                let line = (x >= 10 && (x - 10) % cell == 0) || (y >= 10 && (y - 10) % cell == 0);
-                let v = if line { 5 } else { 40 };
-                rgba[(y * w + x) * 4..][..4].copy_from_slice(&[v, v, v + 10, 255]);
+                let (gx, gy) = (x as isize - ox as isize, y as isize - oy as isize);
+                let inside = gx >= 0 && gy >= 0 && gx < (COLS * cell) as isize && gy < (ROWS * cell) as isize;
+                let frame = !inside && gy >= -4 && gy < (ROWS * cell) as isize + 4 && gx >= -4 && gx < (COLS * cell) as isize + 4;
+                let (c, r) = (gx.max(0) as usize / cell, gy.max(0) as usize / cell);
+                let item = items.iter().find(|i| inside && (i.0..i.0 + i.2).contains(&c) && (i.1..i.1 + i.3).contains(&r));
+                let p = if frame {
+                    [160, 20, 50, 255]
+                } else if inside && ((gx as usize).is_multiple_of(cell) || (gy as usize).is_multiple_of(cell)) {
+                    [40, 36, 30, 255]
+                } else if let Some(i) = item {
+                    // Art fills the item but for a navy margin.
+                    let (lx, ly) = (gx as usize - i.0 * cell, gy as usize - i.1 * cell);
+                    if lx < 6 || ly < 6 || lx >= i.2 * cell - 6 || ly >= i.3 * cell - 6 { [3, 2, 30, 255] } else { i.4 }
+                } else {
+                    [5, 4, 3, 255]
+                };
+                rgba[(y * w + x) * 4..][..4].copy_from_slice(&p);
             }
         }
-        let icon: Vec<u8> = (0..47 * 47).flat_map(|i| [(i % 47 * 5) as u8, (i / 47 * 5) as u8, 200, 255]).collect();
-        let (ox, oy) = (10 + 3 * cell, 10 + 2 * cell);
-        for y in 0..cell {
-            for x in 0..cell {
+        (w, h, rgba)
+    }
+
+    #[test]
+    fn finds_frame_and_footprints() {
+        let items = [
+            (0, 0, 1, 1, [200, 180, 90, 255]),
+            (1, 0, 1, 1, [90, 160, 90, 255]),
+            (0, 1, 2, 2, [120, 120, 120, 255]),
+            (2, 0, 1, 4, [150, 90, 60, 255]),
+            (5, 6, 2, 3, [100, 100, 140, 255]),
+        ];
+        let (w, h, rgba) = favours(&items);
+        let shot = shot_of([w, h], &rgba);
+        let g = frame(&shot).unwrap();
+        assert!((g.origin - pos2(30.0, 20.0)).length() < 1.5 && (g.cell - 40.0).abs() < 0.2, "{g:?}");
+        let want: Vec<_> = items.iter().map(|i| (i.0, i.1, i.2, i.3)).collect();
+        let mut got = footprints(&shot, g);
+        got.sort_by_key(|f| (f.1, f.0));
+        let mut want = want;
+        want.sort_by_key(|f| (f.1, f.0));
+        assert_eq!(got, want);
+        assert!(locate(&[], &shot).is_none(), "needs the Favours text");
+        let line = OcrLine { text: "Favours".into(), rect: Rect::from_min_size(Pos2::ZERO, vec2(50.0, 10.0)) };
+        assert_eq!(locate(&[line], &shot), Some(g));
+    }
+
+    #[test]
+    fn matches_art_of_the_same_size() {
+        // Icons have a transparent margin; the navy shows through it.
+        let icon: Vec<u8> =
+            (0..47 * 47).flat_map(|i| [(i % 47 * 5) as u8, (i / 47 * 5) as u8, 120, if (5..42).contains(&(i % 47)) && (5..42).contains(&(i / 47)) { 255 } else { 0 }]).collect();
+        let (w, h, mut rgba) = favours(&[(3, 2, 1, 1, [0, 0, 0, 255])]);
+        let (ox, oy, cell) = (30 + 3 * 40, 20 + 2 * 40, 40);
+        for y in 1..cell {
+            for x in 1..cell {
                 let s = &icon[((y * 47 / cell) * 47 + x * 47 / cell) * 4..][..4];
-                rgba[((oy + y) * w + ox + x) * 4..][..4].copy_from_slice(s);
+                let p = if s[3] == 0 { [3, 2, 30, 255] } else { [s[0], s[1], s[2], 255] };
+                rgba[((oy + y) * w + ox + x) * 4..][..4].copy_from_slice(&p);
             }
         }
         let shot = shot_of([w, h], &rgba);
-        let g = refine(&shot, Grid { origin: pos2(13.0, 7.0), cell: 40.0 });
-        assert_eq!(g.origin, pos2(10.0, 10.0));
+        let g = frame(&shot).unwrap();
         let other: Vec<u8> = (0..47 * 47).flat_map(|_| [200, 30, 30, 255]).collect();
-        let arts = [Art::new("Other", false, [47, 47], &other).unwrap(), Art::new("Thing", false, [47, 47], &icon).unwrap()];
+        let tall: Vec<u8> = (0..47 * 94).flat_map(|i| [(i % 47 * 5) as u8, (i / 47 * 2) as u8, 120, 255]).collect();
+        let arts = [Art::new("Other", false, [47, 47], &other).unwrap(), Art::new("Tall", true, [47, 94], &tall).unwrap(), Art::new("Thing", false, [47, 47], &icon).unwrap()];
         let found = scan(&shot, g, &arts);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].1, 1);
-        assert_eq!(found[0].0.min, pos2(130.0, 90.0));
+        assert_eq!(found[0].1, 2);
+        assert!((found[0].0.min - pos2(150.0, 100.0)).length() < 1.5, "{found:?}");
     }
 
-    /// Run: `POEX2_RITUAL_SHOT=path.png cargo test real_screenshot -- --ignored` (needs saved prices and icon cache).
+    /// Run: `POEX2_RITUAL_SHOT=path.png cargo test real_screenshot -- --ignored --nocapture` (needs saved prices and icon cache).
     #[test]
     #[ignore]
     fn real_screenshot() {
         let path = std::env::var("POEX2_RITUAL_SHOT").expect("POEX2_RITUAL_SHOT");
         let (size, rgba) = crate::theme::decode_png(&std::fs::read(path).unwrap()).unwrap();
         let shot = shot_of(size, &rgba);
-        let line = |t: &str, x: f32, y: f32| OcrLine { text: t.into(), rect: Rect::from_center_size(pos2(x, y), vec2(120.0, 18.0)) };
-        let g = locate(&[line("FAVOURS", 622.0, 152.0), line("Offer tribute to the King", 627.0, 883.0)], &shot).unwrap();
-        assert!((g.origin - pos2(304.7, 264.8)).length() < 1.5, "{g:?}");
-        let alone = locate(&[line("Offer tribute to the King", 627.0, 883.0)], &shot).unwrap();
-        assert!((alone.origin - g.origin).length() < 1.5, "{alone:?}");
+        let t = std::time::Instant::now();
+        let g = frame(&shot).unwrap();
+        let feet = footprints(&shot, g);
+        let took = t.elapsed();
+        assert!((g.origin - pos2(153.0, 329.0)).length() < 2.0 && (g.cell - 98.7).abs() < 0.3, "{g:?}");
+        assert_eq!(feet, [(0, 0, 1, 1), (1, 0, 1, 1), (2, 0, 2, 4), (0, 1, 2, 2), (0, 3, 2, 4), (2, 4, 1, 4), (3, 4, 2, 3), (0, 7, 2, 2), (0, 9, 1, 1)]);
         let snap: PriceSnapshot = serde_json::from_slice(&std::fs::read(crate::config::path().unwrap().with_file_name("prices.json")).unwrap()).unwrap();
         let dir = crate::icons::dir().unwrap();
         let arts: Vec<Art> = snap
@@ -336,11 +451,17 @@ mod tests {
                 Art::new(&e.name, e.kind == Kind::Unique, size, &rgba)
             })
             .collect();
-        let named = |found: Vec<(Rect, usize)>| found.into_iter().map(|(r, i)| (r.min, arts[i].name.as_str())).collect::<Vec<_>>();
-        assert_eq!(named(scan(&shot, g, &arts)), vec![], "gear is left alone");
-        let inv = Grid { origin: pos2(1271.0, 590.0), cell: g.cell };
-        let mut names: Vec<&str> = named(scan(&shot, inv, &arts)).into_iter().filter(|(p, _)| p.x < 1330.0).map(|(_, n)| n).collect();
-        names.sort();
-        assert_eq!(names, ["Greater Essence of Haste", "Liquid Verisium", "Liquid Verisium", "Scroll of Wisdom"]);
+        let t = std::time::Instant::now();
+        let found = scan(&shot, g, &arts);
+        println!("{} arts; frame+footprints {took:?}, scan {:?}", arts.len(), t.elapsed());
+        for (c, r, w, h) in &feet {
+            let thumb = shot.thumb(g.rect(*c, *r, *w, *h), w * S, h * S);
+            let mut best: Vec<(f32, &str)> = arts.iter().filter(|a| (a.w, a.h) == (*w, *h)).filter_map(|a| Some((score(a.compare(&thumb)?), a.name.as_str()))).collect();
+            best.sort_by(|a, b| b.0.total_cmp(&a.0));
+            println!("{c},{r} {w}x{h}: {:?}", &best[..best.len().min(3)]);
+        }
+        let named: Vec<_> =
+            found.iter().map(|(r, i)| ((((r.min.x - g.origin.x) / g.cell).round() as usize, ((r.min.y - g.origin.y) / g.cell).round() as usize), arts[*i].name.as_str())).collect();
+        assert_eq!(named, [((1, 0), "Omen of Greater Exaltation"), ((0, 9), "Omen of Chaotic Quantity")], "gear and the unpriced top-left item are left alone");
     }
 }
