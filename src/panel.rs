@@ -86,6 +86,8 @@ pub struct StatFilter {
     stat: StatId,
     /// Option value for stats like "Allocates X"; searched as `id|option`.
     option: Option<f64>,
+    /// Identical option lines merged into this row, e.g. 2 for two "Legacy of Topaz".
+    dupes: u32,
     has_roll: bool,
     show_max: bool,
     /// The roll can vary between copies (always true for rares; for uniques see `PanelState::new`).
@@ -96,6 +98,13 @@ pub struct StatFilter {
     quality: Option<f32>,
     /// A trade-site pseudo total; `stat` is the pseudo stat.
     pseudo: bool,
+}
+
+impl StatFilter {
+    /// Differs between copies of a unique: a roll or an option such as "Legacy of X".
+    fn variable(&self) -> bool {
+        self.scalable || self.option.is_some()
+    }
 }
 
 pub struct PanelState {
@@ -168,7 +177,7 @@ impl PanelState {
     }
 
     fn new(raw: String, item: Result<ParsedItem, String>, data: Option<&Data>) -> Self {
-        let mut filters = Vec::new();
+        let mut filters: Vec<StatFilter> = Vec::new();
         let mut ilvl_min = String::new();
         if let Ok(it) = &item {
             ilvl_min = it.item_level.map(|l| l.to_string()).unwrap_or_default();
@@ -214,12 +223,21 @@ impl PanelState {
                     if let Some(q) = quality {
                         caption.push(format!("{:.0}%", q * 100.0));
                     }
+                    // Matcher values of non-option stats ("Always Poison on Hit" = 100) are not trade options.
+                    let option = s.roll.as_ref().and_then(|r| r.option).filter(|_| data.is_some_and(|d| d.stat(s.stat).option));
+                    let text = strip_ranges(&s.text.replace('\n', " / "));
+                    if let Some(f) = filters.iter_mut().find(|f| option.is_some() && f.option == option && f.stat == s.stat && f.kind == m.kind) {
+                        f.dupes += 1;
+                        f.text = format!("{text} \u{d7}{}", f.dupes);
+                        continue;
+                    }
                     filters.push(StatFilter {
-                        enabled: m.kind.is_explicit_like() && (it.rarity != Rarity::Unique || scalable),
+                        // Unique option stats (Legacy of X, Allocates X) define the variant.
+                        enabled: m.kind.is_explicit_like() && (it.rarity != Rarity::Unique || scalable || option.is_some()),
                         scalable,
                         caption: caption.join(" \u{b7} "),
                         quality,
-                        text: strip_ranges(&s.text.replace('\n', " / ")),
+                        text,
                         kind: m.kind,
                         match_as: MatchAs::Kind(m.kind),
                         options,
@@ -227,7 +245,8 @@ impl PanelState {
                         min,
                         max: String::new(),
                         stat: s.stat,
-                        option: s.roll.as_ref().and_then(|r| r.option),
+                        option,
+                        dupes: 1,
                         has_roll,
                         show_max: false,
                         pseudo: false,
@@ -254,6 +273,7 @@ impl PanelState {
                         max: String::new(),
                         stat,
                         option: None,
+                        dupes: 1,
                         has_roll: true,
                         show_max: false,
                         scalable: true,
@@ -556,7 +576,8 @@ impl PanelState {
             let (mut min, mut max) = (num(&f.min), num(&f.max));
             if let Some(o) = f.option {
                 ids.iter_mut().for_each(|i| *i = format!("{i}|{o}"));
-                (min, max) = (None, None);
+                // Checked on trade2: "Legacy of Topaz" min 2 finds belts with two of them; repeated filters do not.
+                (min, max) = ((stat.count && f.dupes > 1).then_some(f64::from(f.dupes)), None);
             } else if stat.inverted {
                 (min, max) = (max.map(|v| -v), min.map(|v| -v));
             }
@@ -591,7 +612,7 @@ pub(crate) fn glow_rule(ui: &egui::Ui, left: f32, right: f32, y: f32, color: Col
 }
 
 /// Item identity and, for priced items, what it is worth: one block, read in one glance.
-fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search: &Search, lookup: &Lookup) {
+fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search: &Search, lookup: &Lookup, variants: bool) {
     let color = rarity_color(it.rarity);
     // An unidentified unique has no name to price: its candidates are listed below instead.
     let priced = matches!(it.rarity, Rarity::Currency | Rarity::Unique | Rarity::Gem) && !unidentified_unique(it);
@@ -628,6 +649,9 @@ fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search
     if let (Some(s), Some(e)) = (snap, entry) {
         ui.add_space(6.0);
         market(ui, s, e);
+        if variants {
+            ui.label(txt(format!("{} price covers all variants \u{b7} trade search prices this one", s.source.split(" (").next().unwrap_or(&s.source)), 11.0, FAINT));
+        }
     }
     if !lookup.rates.is_empty() {
         ui.add_space(6.0);
@@ -1037,12 +1061,12 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
         ui.add_space(4.0);
         ui.label(txt("No modifiers recognised.", 12.5, MUTED));
     }
-    let fixed = if unique { st.filters.iter().filter(|f| !f.scalable).count() } else { 0 };
+    let fixed = if unique { st.filters.iter().filter(|f| !f.variable()).count() } else { 0 };
     if unique && fixed == st.filters.len() && fixed > 0 {
         ui.add_space(4.0);
         ui.label(txt("No variable rolls on this item.", 12.5, MUTED));
     }
-    for (i, f) in st.filters.iter_mut().enumerate().filter(|(_, f)| !unique || f.scalable) {
+    for (i, f) in st.filters.iter_mut().enumerate().filter(|(_, f)| !unique || f.variable()) {
         mod_row(ui, f, base.with(i));
     }
     ui.spacing_mut().item_spacing.y = 6.0;
@@ -1053,7 +1077,7 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
             ui.vertical(|ui| {
                 disclosure(ui, base.with("fixed"), &format!("{fixed} fixed mod{}", plural(fixed)), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    for (i, f) in st.filters.iter_mut().enumerate().filter(|(_, f)| !f.scalable) {
+                    for (i, f) in st.filters.iter_mut().enumerate().filter(|(_, f)| !f.variable()) {
                         mod_row(ui, f, base.with(i));
                     }
                 });
@@ -1471,7 +1495,8 @@ pub fn show(
     match &st.item {
         Err(e) => status(ui, RED, &format!("Cannot read item: {e}")),
         Ok(it) => {
-            hero(ui, it, snap, &st.search, &st.lookup);
+            let variants = it.rarity == Rarity::Unique && st.filters.iter().any(|f| f.enabled && f.option.is_some());
+            hero(ui, it, snap, &st.search, &st.lookup, variants);
             if unidentified_unique(it) && snap.is_some() {
                 picked = guess_list(ui, &st.lookup.guesses, st.guess.as_deref());
                 ui.add_space(4.0);
@@ -1646,6 +1671,20 @@ mod tests {
         // Only the variable rolls are on by default; fixed unique mods add nothing to a search.
         let q = query(fixtures::UNIQUE_ITEM, |_| {});
         assert_eq!(q, r#"{"query":{"filters":{},"name":"The Eternal Spark","stats":[{"filters":[{"id":"explicit.stat_4015621042","value":{"min":56.0}},{"id":"explicit.stat_1671376347","value":{"min":26.0}}],"type":"and"}],"status":{"option":"online"},"type":"Crystal Focus"},"sort":{"price":"asc"}}"#);
+    }
+
+    const MAGEBLOOD: &str = "Item Class: Belts\nRarity: Unique\nMageblood\nUtility Belt\n--------\nRequires: Level 55\n--------\nItem Level: 82\n--------\nHas 3 Charm Slots (implicit)\n20% of Flask Recovery applied Instantly (implicit)\n--------\nLegacy of Topaz\nLegacy of Basalt\nLegacy of Topaz\nLegacy of Gold\nAll Mage's Legacies have 35% increased effect per duplicate Mage's Legacy you have\n--------\nThe blood of the Mages runs thick\n";
+
+    #[test]
+    fn mageblood_query() {
+        // Legacies are the variant: on by default, duplicates merged and searched with a count min.
+        let data = crate::load_data().unwrap();
+        let st = super::PanelState::from_text(MAGEBLOOD.into(), &data);
+        let rows: Vec<(&str, bool, Option<f64>)> = st.filters.iter().map(|f| (f.text.as_str(), f.enabled, f.option)).collect();
+        assert_eq!(rows[2..5], [("Legacy of Topaz \u{d7}2", true, Some(14.0)), ("Legacy of Basalt", true, Some(2.0)), ("Legacy of Gold", true, Some(5.0))]);
+        assert!(!rows[0].1 && !rows[1].1, "implicits stay off");
+        let q = query(MAGEBLOOD, |_| {});
+        assert_eq!(q, r#"{"query":{"filters":{},"name":"Mageblood","stats":[{"filters":[{"id":"explicit.stat_264262054|14","value":{"min":2.0}},{"id":"explicit.stat_264262054|2"},{"id":"explicit.stat_264262054|5"},{"id":"explicit.stat_3874491706","value":{"min":35.0}}],"type":"and"}],"status":{"option":"online"},"type":"Utility Belt"},"sort":{"price":"asc"}}"#);
     }
 
     #[test]

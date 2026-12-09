@@ -49,6 +49,10 @@ pub struct Stat {
     pub better: i8,
     pub dp: bool,
     pub inverted: bool,
+    /// Trade searches it as `id|option`, the option being the matcher value.
+    pub option: bool,
+    /// Each line counts 1 on trade, so duplicates are searched with a min.
+    pub count: bool,
     pub matchers: Vec<Matcher>,
     trade_ids: TradeIds,
 }
@@ -152,6 +156,10 @@ struct RawTrade {
     ids: Option<HashMap<String, Vec<String>>>,
     #[serde(default)]
     inverted: bool,
+    #[serde(default)]
+    option: bool,
+    #[serde(default)]
+    count: bool,
 }
 
 /// Items and stats loaded from `items.ndjson` and `stats.ndjson`.
@@ -262,6 +270,8 @@ impl Data {
             better: raw.better,
             dp: raw.dp,
             inverted: raw.trade.inverted,
+            option: raw.trade.option,
+            count: raw.trade.count,
             matchers,
             trade_ids,
         });
