@@ -9,7 +9,7 @@ use poex2_parser::{ModKind, Rarity};
 use std::time::Duration;
 
 pub use prices::{Exchange, Feed, Prices, Snapshot, fetch_leagues, Status, should_download};
-pub use trade::{Query, StatQuery, Trade, TradeError};
+pub use trade::{Query, StatQuery, Trade, TradeError, site_url};
 
 /// `poex2/<version> (contact: <contact>)`, sent to every server.
 pub fn user_agent(version: &str, contact: &str) -> String {

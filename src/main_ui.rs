@@ -459,7 +459,6 @@ impl MainUi {
             .show(ui, |ui| self.settings_bar(ui));
         let wide = ui.ctx().content_rect().width() >= WIDE_AT;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_max_width(ui.available_width().min(if wide { 1180.0 } else { 600.0 }));
             ui.spacing_mut().item_spacing.y = 0.0;
             let s = &mut self.settings;
             if !s.asked {
@@ -637,10 +636,9 @@ fn hotkeys_section(ui: &mut egui::Ui, s: &mut Settings) {
             hotkey_row(ui, s, k, name, help);
         }
         rule(ui);
-        ui.checkbox(
-            &mut s.draft.scroll_click,
-            "Ctrl + scroll = Ctrl + click (move items fast)",
-        );
+        form_row(ui, "Scroll click", "Ctrl + wheel = Ctrl + click, move items fast.", |ui| {
+            theme::switch(ui, &mut s.draft.scroll_click);
+        });
     });
 }
 
@@ -841,15 +839,18 @@ fn rule(ui: &mut egui::Ui) {
 fn form_row(ui: &mut egui::Ui, name: &str, help: &str, control: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.set_min_height(54.0);
-        ui.vertical(|ui| {
-            ui.add_space(9.0);
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(txt(name, 13.0, TEXT));
-            ui.add(egui::Label::new(txt(help, 11.5, FAINT)).wrap_mode(egui::TextWrapMode::Truncate));
-        });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = SP_S;
             control(ui);
+            let w = ui.available_width().max(60.0);
+            ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_max_width(w);
+                ui.add_space(9.0);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add(egui::Label::new(txt(name, 13.0, TEXT)).wrap());
+                ui.add(egui::Label::new(txt(help, 11.5, FAINT)).wrap());
+                ui.add_space(9.0);
+            });
         });
     });
 }
@@ -1069,6 +1070,29 @@ mod overlay_tests {
                 let b = s.shape.visual_bounding_rect();
                 let shown = b.intersect(s.clip_rect);
                 assert!(!shown.is_positive() || rect.expand(1.0).contains_rect(shown), "page {}: {:?} painted at {shown:?}, clip {:?}", page as u8, s.shape, s.clip_rect);
+            }
+        }
+    }
+
+    #[test]
+    fn settings_text_never_overlaps() {
+        let ctx = egui::Context::default();
+        let mut m = MainUi::new(Config::default(), crate::regex_ui::RegexUi::new());
+        m.page = Page::Settings;
+        for size in [vec2(1040.0, 660.0), vec2(1200.0, 760.0)] {
+            let rect = Rect::from_min_size(egui::Pos2::ZERO, size);
+            let mut out = None;
+            for _ in 0..3 {
+                let mut o = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| m.show(ui, None));
+                o.textures_delta.clear();
+                out = Some(o);
+            }
+            let texts: Vec<Rect> = out.unwrap().shapes.iter().filter(|s| matches!(s.shape, egui::Shape::Text(_))).map(|s| s.shape.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive()).collect();
+            for (i, a) in texts.iter().enumerate() {
+                for b in &texts[i + 1..] {
+                    let o = a.intersect(*b);
+                    assert!(o.width() < 1.0 || o.height() < 3.0, "text overlap {a:?} {b:?} at {size:?}");
+                }
             }
         }
     }

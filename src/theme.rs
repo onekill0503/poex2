@@ -308,6 +308,21 @@ pub(crate) fn chip(ui: &mut egui::Ui, label: &str, n: Option<usize>, on: bool) -
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+pub(crate) fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let (r, mut resp) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
+    let p = ui.painter();
+    p.rect_filled(r, 11, WELL.lerp_to_gamma(ACCENT.gamma_multiply(0.45), t));
+    p.rect_stroke(r, 11, Stroke::new(1.0, LINE_HI.lerp_to_gamma(ACCENT, t)), egui::StrokeKind::Inside);
+    let x = egui::lerp((r.left() + 11.0)..=(r.right() - 11.0), t);
+    p.circle_filled(egui::pos2(x, r.center().y), 7.0, MUTED.lerp_to_gamma(GOLD_LIGHT, t));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// Page tab: Cinzel label and a count; the active tab is gold over an ornamental rule.
 pub(crate) fn tab(ui: &mut egui::Ui, label: &str, n: Option<usize>, on: bool, size: f32) -> egui::Response {
     let mut job = egui::text::LayoutJob::default();

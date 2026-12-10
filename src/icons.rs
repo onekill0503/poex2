@@ -34,6 +34,8 @@ type Want = Vec<(String, String)>;
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 static TX: OnceLock<Sender<Want>> = OnceLock::new();
 static LAST: Mutex<Weak<PriceSnapshot>> = Mutex::new(Weak::new());
+/// Art wanted besides the snapshot's (unique art for Ritual), as (name, URL).
+static EXTRA: Mutex<Want> = Mutex::new(Vec::new());
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -61,6 +63,15 @@ pub fn set_progress(p: Progress) {
     state().progress = p;
 }
 
+/// Also caches `more`; the first call wins. Picked up by the next `sync`.
+pub fn add(more: Want) {
+    let mut extra = EXTRA.lock().unwrap_or_else(|e| e.into_inner());
+    if extra.is_empty() && !more.is_empty() {
+        *extra = more;
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Weak::new();
+    }
+}
+
 /// Starts the download thread; `repaint` runs whenever an icon lands or the progress changes.
 pub fn start(ua: String, repaint: impl Fn() + Send + 'static) {
     let Some(dir) = dir() else { return };
@@ -85,6 +96,7 @@ pub fn sync(snap: &Arc<PriceSnapshot>) {
         .entries
         .iter()
         .filter_map(|e| Some((e.name.clone(), e.icon.clone()?)))
+        .chain(EXTRA.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned())
         .filter(|(n, u)| poex2_types::icon_url_ok(u) && !crate::theme::embedded(n) && seen.insert(n.clone()))
         .collect();
     match TX.get() {

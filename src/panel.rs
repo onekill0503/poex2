@@ -53,7 +53,7 @@ pub use poex2_net::{ListedItem, ListedMod, ListedProperty, Listing};
 pub enum Search {
     Idle,
     Searching,
-    Done { total: u32, rows: Vec<Listing> },
+    Done { total: u32, rows: Vec<Listing>, id: String },
     RateLimited(u32),
     Failed(String),
 }
@@ -115,6 +115,8 @@ pub struct PanelState {
     ilvl_min: String,
     pub corrupted: Tri,
     pub search: Search,
+    /// Open the trade site once the pending search returns its id.
+    pub open_trade: bool,
     /// Listing row whose details are shown regardless of hover (screenshots).
     pub pinned_listing: Option<usize>,
     /// Unique picked from an unidentified item's candidates; searched by name.
@@ -292,6 +294,7 @@ impl PanelState {
             ilvl_min,
             corrupted: Tri::Any,
             search: Search::Idle,
+            open_trade: false,
             pinned_listing: None,
             guess: None,
             lookup: Lookup::default(),
@@ -1052,7 +1055,7 @@ fn disclosure(ui: &mut egui::Ui, id: Id, label: &str, add: impl FnOnce(&mut egui
     cs.show_body_unindented(ui, add);
 }
 
-/// Mods, item-level / corruption filters and the search action. Returns true on Search.
+/// Mods, item-level / corruption filters and the search actions. Returns true on Search or Trade.
 fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) -> bool {
     let base = ui.make_persistent_id("mods");
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -1122,6 +1125,10 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
             clicked = button(ui, &label, Btn::Primary, searchable && !busy, 112.0)
                 .on_hover_text(format!("Search trade with {n} mod{}", plural(n)))
                 .clicked();
+            if button(ui, "Trade", Btn::Secondary, searchable && !busy, 0.0).on_hover_text("Open this search on the trade site").clicked() {
+                st.open_trade = true;
+                clicked = true;
+            }
         });
     });
     clicked
@@ -1176,7 +1183,7 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f
         }
         Search::RateLimited(n) => status(ui, AMBER, &format!("Rate limited \u{2014} retry in {n}s")),
         Search::Failed(e) => status(ui, RED, e),
-        Search::Done { total, rows } => {
+        Search::Done { total, rows, .. } => {
             ui.add_space(6.0);
             let r = ui.available_rect_before_wrap();
             ornament_rule(ui.painter(), r.x_range(), r.top(), BRONZE.gamma_multiply(0.6));
@@ -1625,6 +1632,17 @@ mod tests {
         });
         // Accuracy has a local and a global id, so it becomes a "count >= 1" group (as EE2).
         assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"},"mirrored":{"option":"false"},"sanctified":{"option":"false"}}},"type_filters":{"filters":{"ilvl":{"min":80},"rarity":{"option":"nonunique"}}}},"stats":[{"filters":[{"id":"explicit.stat_3336890334","value":{"min":39.0}},{"id":"explicit.stat_709508406","value":{"min":28.0}},{"id":"explicit.stat_1037193709","value":{"min":10.0}},{"id":"explicit.stat_1263695895","value":{"min":14.0}}],"type":"and"},{"filters":[{"id":"explicit.stat_691932474","value":{"min":51.0}},{"id":"explicit.stat_803737631","value":{"min":51.0}}],"type":"count","value":{"min":1}}],"status":{"option":"online"},"type":"Rider Bow"},"sort":{"price":"asc"}}"#);
+    }
+
+    #[test]
+    fn helmet_query_shares_one_count_group() {
+        // Four local/global stats in separate count groups: trade2 said "Query is too complex"; merged it accepted.
+        let helm = "Item Class: Helmets\nRarity: Rare\nGrim Visage\nHeavy Crown\n--------\nArmour: 250 (augmented)\nEnergy Shield: 90 (augmented)\n--------\nItem Level: 81\n--------\n+45 to Armour\n+20 to maximum Energy Shield\n+120 to Accuracy Rating\n18% increased Rarity of Items found\n+80 to maximum Life\n+30% to Fire Resistance\n+25% to Cold Resistance\n+15 to Strength\n";
+        let q: serde_json::Value = serde_json::from_str(&query(helm, |_| {})).unwrap();
+        let stats = q["query"]["stats"].as_array().unwrap();
+        assert_eq!(stats.len(), 2, "{q}");
+        assert_eq!((stats[0]["filters"].as_array().unwrap().len(), stats[1]["filters"].as_array().unwrap().len()), (4, 8));
+        assert_eq!(stats[1]["value"]["min"], 4);
     }
 
     const RES_RING: &str = "Item Class: Rings\nRarity: Rare\nGale Loop\nRuby Ring\n--------\nItem Level: 75\n--------\n+25% to Fire Resistance (implicit)\n--------\n+12% to all Elemental Resistances\n+30% to Cold Resistance\n+17% to Chaos Resistance\n+40 to maximum Life\n+10 to Strength\n+5 to all Attributes\n";

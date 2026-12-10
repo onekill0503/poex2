@@ -1,5 +1,5 @@
 //! Trade site client (`/api/trade2`): search, then fetch the cheapest listings. Follows EE2's
-//! flow: requests only on a user's Search click, header-driven rate limits, refuse rather than
+//! flow: requests only on a price check or Search click, header-driven rate limits, refuse rather than
 //! queue, and a 5-minute result cache.
 use crate::limit::{MAX_WAIT, Policy};
 use crate::{ListedItem, ListedMod, ListedProperty, Listing};
@@ -32,7 +32,7 @@ pub struct Query {
     pub unique: bool,
 }
 
-/// One stat filter. Several ids become a "count at least 1" group (any of them matches).
+/// One stat filter. Several ids (any of them matches) go into a shared "count" group.
 #[derive(Clone, Debug)]
 pub struct StatQuery {
     pub ids: Vec<String>,
@@ -43,8 +43,7 @@ pub struct StatQuery {
 impl Query {
     /// The search request body.
     pub fn to_json(&self) -> Value {
-        let mut and = Vec::new();
-        let mut stats = Vec::new();
+        let (mut and, mut any, mut n) = (Vec::new(), Vec::new(), 0);
         for s in &self.stats {
             let mut value = Map::new();
             if let Some(v) = s.min {
@@ -62,10 +61,17 @@ impl Query {
             };
             match s.ids.as_slice() {
                 [id] => and.push(filter(id)),
-                ids => stats.push(json!({ "type": "count", "value": { "min": 1 }, "filters": ids.iter().map(filter).collect::<Vec<_>>() })),
+                ids => {
+                    any.extend(ids.iter().map(filter));
+                    n += 1;
+                }
             }
         }
-        stats.insert(0, json!({ "type": "and", "filters": and }));
+        // One count group per stat makes trade2 refuse 4 of them as "too complex"; one shared group does not.
+        let mut stats = vec![json!({ "type": "and", "filters": and })];
+        if n > 0 {
+            stats.push(json!({ "type": "count", "value": { "min": n }, "filters": any }));
+        }
 
         let mut type_f = Map::new();
         if self.non_unique {
@@ -116,7 +122,7 @@ pub enum TradeError {
 struct State {
     search: Policy,
     fetch: Policy,
-    cache: HashMap<u64, (Instant, u32, Vec<Listing>)>,
+    cache: HashMap<u64, (Instant, String, u32, Vec<Listing>)>,
     /// Display currency the cached values were converted to.
     currency: String,
     /// Cookies the site set (Cloudflare's `__cf_bm` and the like), sent back as-is.
@@ -156,8 +162,8 @@ impl Trade {
 
     /// Searches `league` and fetches the cheapest listings. `rates` maps a trade currency id
     /// (e.g. "divine") to its value in `display_currency`; changing that currency drops the
-    /// cache.
-    pub fn search(&self, q: &Query, league: &str, display_currency: &str, rates: &HashMap<String, f64>) -> Result<(u32, Vec<Listing>), TradeError> {
+    /// cache. Returns the search id with the total and listings.
+    pub fn search(&self, q: &Query, league: &str, display_currency: &str, rates: &HashMap<String, f64>) -> Result<(String, u32, Vec<Listing>), TradeError> {
         let body = q.to_json().to_string();
         let mut h = DefaultHasher::new();
         (&body, league).hash(&mut h);
@@ -170,8 +176,8 @@ impl Trade {
         }
         let now = Instant::now();
         st.cache.retain(|_, (t, ..)| *t + CACHE_TTL > now);
-        if let Some((_, total, rows)) = st.cache.get(&key) {
-            return Ok((*total, rows.clone()));
+        if let Some((_, id, total, rows)) = st.cache.get(&key) {
+            return Ok((id.clone(), *total, rows.clone()));
         }
 
         // Refuse up front if either step would have to wait (EE2's preventQueueCreation).
@@ -186,8 +192,8 @@ impl Trade {
         let text = finish(req.send(&body), &mut st.search, &mut st.cookies)?;
         let found: SearchResult = serde_json::from_str(&text).map_err(|e| TradeError::Failed(format!("Unexpected search response: {e}")))?;
         if found.result.is_empty() {
-            st.cache.insert(key, (now, found.total, Vec::new()));
-            return Ok((found.total, Vec::new()));
+            st.cache.insert(key, (now, found.id.clone(), found.total, Vec::new()));
+            return Ok((found.id, found.total, Vec::new()));
         }
 
         let wait = st.fetch.wait(Instant::now());
@@ -200,9 +206,14 @@ impl Trade {
         let url = format!("{BASE}/api/trade2/fetch/{ids}?query={}&realm=poe2", crate::encode(&found.id));
         let text = finish(with_cookies(self.agent.get(&url), &st.cookies).call(), &mut st.fetch, &mut st.cookies)?;
         let rows = listings(&text, unix_now(), rates).map_err(TradeError::Failed)?;
-        st.cache.insert(key, (now, found.total, rows.clone()));
-        Ok((found.total, rows))
+        st.cache.insert(key, (now, found.id.clone(), found.total, rows.clone()));
+        Ok((found.id, found.total, rows))
     }
+}
+
+/// The trade site page for a search id.
+pub fn site_url(league: &str, id: &str) -> String {
+    format!("{BASE}/trade2/search/poe2/{}/{id}", crate::encode(league))
 }
 
 fn secs(d: Duration) -> u32 {
@@ -462,6 +473,12 @@ fn unix(s: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trade_site_url() {
+        assert_eq!(site_url("Fate of the Vaal", "abc123"), "https://www.pathofexile.com/trade2/search/poe2/Fate%20of%20the%20Vaal/abc123");
+        assert_eq!(site_url("HC Fate of the Vaal (PL1)", "x"), "https://www.pathofexile.com/trade2/search/poe2/HC%20Fate%20of%20the%20Vaal%20%28PL1%29/x");
+    }
 
     #[test]
     fn query_json() {

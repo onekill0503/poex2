@@ -6,6 +6,7 @@ use crate::reveal;
 use eframe::egui::{self, Align2, Color32, Id, Margin, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use poex2_types::{PriceEntry, PriceSnapshot};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::Mutex;
 use std::sync::mpsc::Sender;
 
 /// One recognised text line; `rect` is in capture pixels (game client area).
@@ -18,11 +19,24 @@ pub struct OcrLine {
 pub type Outcome = Result<Found, String>;
 
 pub enum Found {
+    /// Sent when a check starts, before the capture is read.
+    Reading,
     Lines(Vec<OcrLine>),
-    Ritual(Vec<Hit>, String),
+    Ritual(Vec<Hit>, Favours),
 }
 
-/// A line that named a priced item. `value` is in `cur` ("ex" or "div") for the whole quantity.
+/// Ritual Favours: the grid (capture pixels), footprints not recognised and the total.
+pub struct Favours {
+    pub grid: Rect,
+    pub missed: usize,
+    pub total: (f64, &'static str),
+}
+
+/// The last Favours grid: the next check shows its card there while reading.
+static LAST_GRID: Mutex<Option<Rect>> = Mutex::new(None);
+
+/// A line that named a priced item. `value` is in `cur` ("ex" or "div") for the whole quantity;
+/// 0 for a recognised unique with no price.
 pub struct Hit {
     pub rect: Rect,
     pub name: String,
@@ -31,7 +45,7 @@ pub struct Hit {
     pub cur: &'static str,
     /// Priced from the fallback source: shown as approximate.
     pub fallback: bool,
-    pub on_item: bool,
+    pub is_unique: bool,
 }
 
 pub const FALLBACK_TIP: &str = "poe.ninja has no price for this item; this one is from poe2scout and rests on few trades, so it may be far off.";
@@ -41,28 +55,36 @@ pub struct View {
     pub status: (Color32, String),
     /// Set instead of prices when the screen is a desecrated reveal.
     pub reveal: Option<reveal::Reveal>,
+    pub favours: Option<Favours>,
 }
 
 impl View {
     /// `item` is the last price-checked item, for reveal chances.
     pub fn new(outcome: Outcome, snap: Option<&PriceSnapshot>, item: Option<reveal::Item>) -> Self {
-        if let Ok(Found::Ritual(hits, note)) = outcome {
-            let status = match hits.len() {
-                0 => (AMBER, format!("Ritual: nothing recognised; hover gear and press the price check key ({note})")),
-                n => (ACCENT, format!("Ritual: {n} priced \u{b7} hover gear and press the price check key")),
-            };
-            return Self { hits, status, reveal: None };
+        let mut last = LAST_GRID.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(Found::Ritual(hits, f)) = outcome {
+            *last = Some(f.grid);
+            return Self { hits, status: (ACCENT, String::new()), reveal: None, favours: Some(f) };
         }
+        if let Ok(Found::Reading) = outcome {
+            let favours = last.map(|grid| Favours { grid, missed: 0, total: (0.0, "ex") });
+            let text = if favours.is_some() { "Reading Favours\u{2026}" } else { "Reading screen\u{2026}" };
+            return Self { hits: Vec::new(), status: (theme::MUTED, text.into()), reveal: None, favours };
+        }
+        if outcome.is_ok() {
+            *last = None;
+        }
+        drop(last);
         let outcome = outcome.map(|f| match f {
             Found::Lines(l) => l,
-            Found::Ritual(..) => unreachable!(),
+            Found::Reading | Found::Ritual(..) => unreachable!(),
         });
         if let Ok(lines) = &outcome
             && let Ok(db) = reveal::db()
             && let Some(cards) = reveal::detect(db, lines, item.as_ref(), &reveal::Omens::default())
         {
             let reveal = reveal::Reveal { cards, item, omens: Default::default() };
-            return Self { hits: Vec::new(), status: (ACCENT, String::new()), reveal: Some(reveal) };
+            return Self { hits: Vec::new(), status: (ACCENT, String::new()), reveal: Some(reveal), favours: None };
         }
         let (hits, status) = match (outcome, snap) {
             (Err(e), _) => (Vec::new(), (RED, e)),
@@ -77,7 +99,7 @@ impl View {
                 (hits, status)
             }
         };
-        Self { hits, status, reveal: None }
+        Self { hits, status, reveal: None, favours: None }
     }
 }
 
@@ -234,7 +256,7 @@ pub fn price_lines(lines: &[OcrLine], snap: &PriceSnapshot) -> Vec<Hit> {
             let (qty, name) = parse_line(&l.text);
             let e = *best_match(name, &names)?;
             let (value, cur) = priced(e, qty, snap);
-            Some(Hit { rect: l.rect, name: e.name.clone(), qty, value, cur, fallback: e.fallback, on_item: false })
+            Some(Hit { rect: l.rect, name: e.name.clone(), qty, value, cur, fallback: e.fallback, is_unique: false })
         })
         .collect()
 }
@@ -259,20 +281,22 @@ pub fn chip_anchor(line: Rect) -> Pos2 {
     pos2(line.right() + 10.0, line.center().y)
 }
 
-/// Chips beside each hit (or the reveal cards) and the status pill at the top of `screen`.
+/// Chips beside each hit (or the reveal cards, or the Favours card) and the status pill at the top of `screen`.
 /// Returns the rects that take the mouse (chips and pill); a click elsewhere closes the overlay.
 pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, scale: f32) -> Vec<Rect> {
     if let Some(r) = &mut view.reveal {
         return reveal::draw(ctx, r, screen, origin, scale);
     }
+    if view.favours.is_some() {
+        return favours(ctx, view, screen, origin, scale);
+    }
     let mut hot = Vec::new();
     for (i, h) in view.hits.iter().enumerate() {
         let r = to_points(h.rect, origin, scale);
-        let (at, pivot) = if h.on_item { (r.center_bottom() - vec2(0.0, 3.0), Align2::CENTER_BOTTOM) } else { (chip_anchor(r), Align2::LEFT_CENTER) };
         let chip = egui::Area::new(Id::unique(("screen_chip", i)))
             .order(egui::Order::Tooltip)
-            .fixed_pos(at)
-            .pivot(pivot)
+            .fixed_pos(chip_anchor(r))
+            .pivot(Align2::LEFT_CENTER)
             .constrain_to(screen)
             .fade_in(false)
             .show(ctx, |ui| {
@@ -301,13 +325,127 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
         .fade_in(false)
         .show(ctx, |ui| {
             banner(ui, "Screen check", |ui| {
+                if BUSY.load(SeqCst) {
+                    ui.add(egui::Spinner::new().size(12.0).color(theme::MUTED));
+                }
                 ui.add(egui::Label::new(theme::txt(text, 12.5, *color)).wrap());
+                if art_loading() {
+                    sep(ui);
+                    ui.label(theme::txt("Loading item pictures\u{2026}", 12.5, theme::MUTED));
+                }
                 sep(ui);
                 ui.label(theme::txt("Esc to close", 12.5, theme::MUTED));
             });
         });
     hot.push(pill.response.rect);
     hot
+}
+
+/// One card beside the Favours window, dearest first; hovering a row outlines its item on the grid.
+fn favours(ctx: &egui::Context, view: &View, screen: Rect, origin: Pos2, scale: f32) -> Vec<Rect> {
+    use crate::market::{icon, price_cell, row_bg};
+    const ROW_H: f32 = 34.0;
+    let Some(f) = &view.favours else { return Vec::new() };
+    let grid = to_points(f.grid, origin, scale);
+    // The window reaches about a cell past the grid.
+    let (w, gap) = (316.0, grid.width() / 12.0 * 1.2);
+    let (x, pivot) = if grid.right() + gap + w + 24.0 <= screen.right() { (grid.right() + gap, Align2::LEFT_TOP) } else { (grid.left() - gap, Align2::RIGHT_TOP) };
+    let mut lit = None;
+    let card = egui::Area::new(Id::unique("favours_card"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(pos2(x, grid.top()))
+        .pivot(pivot)
+        .constrain_to(screen)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            let shadow = ui.painter().add(egui::Shape::Noop);
+            let r = theme::plated(ui, Margin { left: 12, right: 12, top: 10, bottom: 10 }, |ui| {
+                ui.set_width(w);
+                ui.style_mut().interaction.selectable_labels = false;
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(theme::disp("Favours", 15.0, ACCENT));
+                        let n = view.hits.len();
+                        let sub = match f.missed {
+                            _ if !view.status.1.is_empty() => String::new(),
+                            0 => format!("{n} item{}", if n == 1 { "" } else { "s" }),
+                            m => format!("{n} of {} items recognised", n + m),
+                        };
+                        ui.label(theme::txt(sub, 12.0, theme::MUTED));
+                    });
+                    if f.total.0 > 0.0 {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| theme::amount(ui, theme::bold(crate::market::compact(f.total.0), 24.0, ACCENT), f.total.1, 22.0).on_hover_text("Total of the priced items"));
+                    }
+                });
+                ui.add_space(4.0);
+                let y = ui.cursor().top();
+                theme::ornament_rule(ui.painter(), ui.max_rect().x_range(), y, theme::LINE_HI);
+                ui.add_space(6.0);
+                if !view.status.1.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(14.0).color(theme::MUTED));
+                        ui.label(theme::txt(&view.status.1, 12.5, view.status.0));
+                    });
+                } else if view.hits.is_empty() {
+                    ui.label(theme::txt("No items recognised", 12.5, theme::MUTED));
+                }
+                // The Area offers only last frame's height; without the floor the list stays as short as the reading card.
+                let max_h = (screen.height() * 0.6).min(ROW_H * 12.0);
+                egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (i, h) in view.hits.iter().enumerate() {
+                        let id = Id::unique(("favours_row", i));
+                        let hov = theme::row_hover(ui, id);
+                        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+                        ui.ctx().data_mut(|d| d.insert_temp(id, r));
+                        let p = ui.painter();
+                        if i % 2 == 1 {
+                            p.rect_filled(r, 0, Color32::from_white_alpha(3));
+                        }
+                        row_bg(p, r, false, hov);
+                        let y = r.center().y;
+                        icon(p, pos2(r.left() + 16.0, y), 28.0, &h.name);
+                        let price_w = 84.0;
+                        let mut job = egui::text::LayoutJob::default();
+                        job.append(&h.name, 0.0, egui::TextFormat::simple(egui::FontId::proportional(13.0), if h.is_unique { theme::UNIQUE } else { theme::TEXT }));
+                        if h.qty > 1 {
+                            job.append(&format!("\u{d7}{}", h.qty), 6.0, egui::TextFormat::simple(egui::FontId::proportional(12.0), theme::MUTED));
+                        }
+                        let name_w = r.width() - 38.0 - price_w;
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(name_w);
+                        let name = ui.fonts_mut(|f| f.layout_job(job));
+                        let p = ui.painter();
+                        p.galley(pos2(r.left() + 38.0, y - name.size().y / 2.0), name, theme::TEXT);
+                        let right = r.right() - 4.0;
+                        if h.value > 0.0 {
+                            price_cell(p, right, y, (h.value, h.cur), theme::semi(13.5), if h.fallback { AMBER } else { ACCENT });
+                        } else {
+                            p.text(pos2(right - 8.0, y), Align2::CENTER_CENTER, "\u{2014}", egui::FontId::proportional(13.0), theme::FAINT);
+                        }
+                        let tip = if h.value <= 0.0 { format!("{}\nNo poe.ninja price", h.name) } else if h.fallback { format!("{}\n{FALLBACK_TIP}", h.name) } else { h.name.clone() };
+                        resp.on_hover_text(tip);
+                        if hov > 0.5 {
+                            lit = Some(h.rect);
+                        }
+                    }
+                });
+                if !view.hits.is_empty() && art_loading() {
+                    ui.add_space(6.0);
+                    ui.label(theme::txt("Loading item pictures\u{2026}", 11.5, theme::FAINT)).on_hover_text("Some uniques can't be recognised until their pictures arrive");
+                }
+            });
+            ui.painter().set(shadow, egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(r.response.rect, 2));
+        });
+    if let Some(r) = lit {
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("favours_lit"))).rect_stroke(to_points(r, origin, scale), 2, Stroke::new(1.5, ACCENT), egui::StrokeKind::Inside);
+    }
+    vec![card.response.rect]
+}
+
+fn art_loading() -> bool {
+    let p = crate::icons::progress();
+    p.finished.is_none() && p.total > 0
 }
 
 pub(crate) fn banner(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
@@ -345,10 +483,12 @@ pub fn on_hotkey(tx: Sender<Outcome>, ctx: egui::Context) {
         return;
     }
     let snap = PRICES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let _ = tx.send(Ok(Found::Reading));
+    ctx.request_repaint_of(egui::ViewportId::ROOT);
     std::thread::spawn(move || {
         let _busy = crate::copy::Busy(&BUSY);
         let found = ocr::read().and_then(|(lines, shot)| match crate::ritual::ENABLED.then(|| crate::ritual::check(&lines, &shot, snap.as_ref())).flatten() {
-            Some(r) => r.map(|(hits, note)| Found::Ritual(hits, note)),
+            Some(r) => r.map(|(hits, f)| Found::Ritual(hits, f)),
             None => Ok(Found::Lines(lines)),
         });
         let _ = tx.send(found);
@@ -560,6 +700,49 @@ mod tests {
         assert_eq!((hits[0].qty, hits[0].cur), (6, "ex"));
         assert!((hits[0].value - scrap.value_exalted.unwrap() * 6.0).abs() < 1e-9);
         assert_eq!((hits[1].name.as_str(), hits[1].cur), ("Mirror of Kalandra", "div"));
+    }
+
+    #[test]
+    fn favours_card_beside_the_grid() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0));
+        let hit = || Hit { rect: Rect::from_min_size(pos2(300.0, 270.0), vec2(105.0, 105.0)), name: "Divine Orb".into(), qty: 2, value: 2.0, cur: "div", fallback: false, is_unique: false };
+        for (x, right) in [(300.0, true), (1300.0, false)] {
+            let grid = Rect::from_min_size(pos2(x, 266.0), vec2(632.0, 527.0));
+            let f = Favours { grid, missed: 3, total: (2.0, "div") };
+            let mut v = View { hits: vec![hit()], status: (ACCENT, String::new()), reveal: None, favours: Some(f) };
+            let mut hot = Vec::new();
+            for _ in 0..3 {
+                ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| hot = draw(ui.ctx(), &mut v, screen, Pos2::ZERO, 1.0)).textures_delta.clear();
+            }
+            let card = hot[0];
+            assert!(screen.contains_rect(card), "{card:?}");
+            assert!(if right { card.left() > grid.right() } else { card.right() < grid.left() }, "{card:?}");
+        }
+    }
+
+    #[test]
+    fn favours_card_lists_every_hit() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0));
+        let grid = Rect::from_min_size(pos2(306.0, 266.0), vec2(632.0, 527.0));
+        let hit = |n: &str, v: f64| Hit { rect: Rect::from_min_size(pos2(306.0, 266.0), vec2(105.0, 105.0)), name: n.into(), qty: 1, value: v, cur: "ex", fallback: false, is_unique: v == 0.0 };
+        let run = |v: &mut View| {
+            let mut hot = Vec::new();
+            for _ in 0..3 {
+                ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| hot = draw(ui.ctx(), v, screen, Pos2::ZERO, 1.0)).textures_delta.clear();
+            }
+            hot[0]
+        };
+        // As in game: the card shows while reading, then fills in.
+        run(&mut View { hits: Vec::new(), status: (theme::MUTED, "Reading Favours\u{2026}".into()), reveal: None, favours: Some(Favours { grid, missed: 0, total: (0.0, "ex") }) });
+        let hits = vec![hit("Omen of Bartering", 884.0), hit("Divine Orb", 300.0), hit("Rondel de Ezo", 0.0), hit("Blood Price", 0.0)];
+        let n = hits.len();
+        let mut v = View { hits, status: (ACCENT, String::new()), reveal: None, favours: Some(Favours { grid, missed: 3, total: (1184.0, "ex") }) };
+        let card = run(&mut v);
+        let rows: Vec<Rect> = (0..n).filter_map(|i| ctx.data(|d| d.get_temp(Id::unique(("favours_row", i))))).collect();
+        assert_eq!(rows.len(), n);
+        assert!(rows.iter().all(|r| card.contains_rect(*r)), "{card:?} {rows:?}");
     }
 
     #[test]

@@ -304,7 +304,15 @@ impl eframe::App for App {
             {
                 self.last_item = Some(i);
             }
-            self.panel = Some(Panel { state, cursor: c.cursor, advanced: c.advanced, result: Default::default() });
+            let mut panel = Panel { state, cursor: c.cursor, advanced: c.advanced, result: Default::default() };
+            if let Ok(d) = &self.data
+                && let Ok(query) = panel.state.trade_query(d)
+            {
+                let league = lock(&self.main).config.league.clone();
+                panel.state.search = panel::Search::Searching;
+                trade_search(&self.trade, query, league, panel::exalted_rates(self.prices.snapshot().as_deref(), d), panel.result.clone(), ctx);
+            }
+            self.panel = Some(panel);
         }
         while let Ok(o) = self.screen_rx.try_recv() {
             self.opening();
@@ -317,6 +325,12 @@ impl eframe::App for App {
         if let Some(p) = &mut self.panel
             && let Some(s) = p.result.lock().unwrap_or_else(|e| e.into_inner()).take()
         {
+            if let panel::Search::Done { id, .. } = &s
+                && p.state.open_trade
+            {
+                ctx.open_url(egui::OpenUrl::new_tab(poex2_net::site_url(&lock(&self.main).config.league, id)));
+            }
+            p.state.open_trade = false;
             p.state.search = s;
         }
         let (league, hk, chat, app, service) = {
@@ -385,6 +399,11 @@ impl eframe::App for App {
             self.passthrough = want;
             win::set_passthrough(ctx, want);
         }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(windows)]
+        win::unhook();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -466,20 +485,13 @@ impl eframe::App for App {
         let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), ex.as_deref(), &league, panel.advanced);
         if search {
             match self.data.as_ref().map_err(Clone::clone).and_then(|d| Ok((panel.state.trade_query(d)?, d))) {
-                Err(e) => panel.state.search = panel::Search::Failed(e),
+                Err(e) => {
+                    panel.state.open_trade = false;
+                    panel.state.search = panel::Search::Failed(e);
+                }
                 Ok((query, data)) => {
                     panel.state.search = panel::Search::Searching;
-                    let rates = panel::exalted_rates(snap.as_deref(), data);
-                    let (trade, slot, ctx) = (self.trade.clone(), panel.result.clone(), ctx.clone());
-                    std::thread::spawn(move || {
-                        let s = match trade.search(&query, &league, "exalted", &rates) {
-                            Ok((total, rows)) => panel::Search::Done { total, rows },
-                            Err(TradeError::RateLimited(n)) => panel::Search::RateLimited(n),
-                            Err(TradeError::Failed(e)) => panel::Search::Failed(e),
-                        };
-                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
-                        ctx.request_repaint_of(egui::ViewportId::ROOT);
-                    });
+                    trade_search(&self.trade, query, league, panel::exalted_rates(snap.as_deref(), data), panel.result.clone(), &ctx);
                 }
             }
         }
@@ -595,6 +607,20 @@ fn refresh_main(m: &mut main_ui::MainUi, prices: &Prices, exchange: &Exchange) {
     }
 }
 
+/// One trade search on a worker thread; the outcome lands in `slot`.
+fn trade_search(trade: &Arc<Trade>, query: poex2_net::Query, league: String, rates: std::collections::HashMap<String, f64>, slot: Arc<Mutex<Option<panel::Search>>>, ctx: &egui::Context) {
+    let (trade, ctx) = (trade.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let s = match trade.search(&query, &league, "exalted", &rates) {
+            Ok((id, total, rows)) => panel::Search::Done { total, rows, id },
+            Err(TradeError::RateLimited(n)) => panel::Search::RateLimited(n),
+            Err(TradeError::Failed(e)) => panel::Search::Failed(e),
+        };
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+    });
+}
+
 /// Overlay boxes drawn last frame (take the mouse); near-fullscreen rects are background.
 fn shown_rects(ctx: &egui::Context) -> Vec<egui::Rect> {
     let screen = ctx.content_rect().area();
@@ -642,6 +668,7 @@ fn main() -> eframe::Result {
         let data = load_data();
         if let Ok(d) = &data {
             theme::init_tags(d);
+            ritual::init(d);
         }
         std::thread::spawn(|| reveal::db().map(|_| ()));
         data

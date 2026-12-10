@@ -3,7 +3,9 @@
 #[cfg(windows)]
 mod imp {
     use std::sync::OnceLock;
-    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+    use std::time::Duration;
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering::Relaxed};
+    use std::sync::mpsc::{Sender, channel};
     use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
@@ -99,9 +101,75 @@ mod imp {
         matches!(vk, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0xA0..=0xA5) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN)
     }
 
-    fn queue_key(k: &KBDLLHOOKSTRUCT, pressed: bool, repeat: bool) {
+    /// Hook procs must return fast: past LowLevelHooksTimeout Windows passes the key on and may drop the hook.
+    /// So they only post a job; this thread does the work.
+    enum Job {
+        Hotkey(u32),
+        Key(KBDLLHOOKSTRUCT, bool, bool, eframe::egui::Modifiers, bool),
+    }
+    static JOBS: OnceLock<Sender<Job>> = OnceLock::new();
+    /// Clicks run on their own thread, so a stuck SendInput can never hold up hotkeys.
+    static CLICKS: OnceLock<Sender<()>> = OnceLock::new();
+    /// Click timing in ms; the game may need these tuned. Ticks queued beyond MAX_PENDING are dropped.
+    const CLICK_HOLD_MS: u64 = 15;
+    const CLICK_GAP_MS: u64 = 35;
+    const MAX_PENDING: usize = 3;
+    static PENDING: AtomicUsize = AtomicUsize::new(0);
+
+    fn post(j: Job) {
+        if let Some(tx) = JOBS.get() {
+            let _ = tx.send(j);
+        }
+    }
+
+    fn run(j: Job) {
+        match j {
+            Job::Hotkey(id) => {
+                if let Some(f) = HANDLER.get() {
+                    f(id);
+                }
+            }
+            Job::Key(k, pressed, repeat, modifiers, caps) => queue_key(&k, pressed, repeat, modifiers, caps),
+        }
+    }
+
+    /// Runs `f`, logging a panic instead of letting it end the thread.
+    fn guarded(what: &str, f: impl FnOnce()) {
+        if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+            let msg = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_default();
+            eprintln!("poex2: {what} panicked: {msg}");
+        }
+    }
+
+    fn click() {
+        let click = |flags| INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: flags,
+                    dwExtraInfo: OURS,
+                    ..Default::default()
+                },
+            },
+        };
+        // The user's own Ctrl is already down, so only the button is sent.
+        unsafe {
+            let size = std::mem::size_of::<INPUT>() as i32;
+            SendInput(&[click(MOUSEEVENTF_LEFTDOWN)], size);
+            std::thread::sleep(Duration::from_millis(CLICK_HOLD_MS));
+            SendInput(&[click(MOUSEEVENTF_LEFTUP)], size);
+            std::thread::sleep(Duration::from_millis(CLICK_GAP_MS));
+        }
+    }
+
+    /// Key state is read in the hook, where it matches the event.
+    fn post_key(k: &KBDLLHOOKSTRUCT, pressed: bool, repeat: bool) {
+        let caps = unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 != 0;
+        post(Job::Key(*k, pressed, repeat, egui_mods(), caps));
+    }
+
+    fn queue_key(k: &KBDLLHOOKSTRUCT, pressed: bool, repeat: bool, modifiers: eframe::egui::Modifiers, caps: bool) {
         use eframe::egui::Event;
-        let modifiers = egui_mods();
         let mut out = Vec::new();
         if let Some(key) = super::egui_key(k.vkCode) {
             out.push(Event::Key { key, physical_key: None, pressed, repeat, modifiers });
@@ -118,7 +186,7 @@ mod imp {
             if modifiers.shift {
                 state[VK_SHIFT.0 as usize] = 0x80;
             }
-            state[VK_CAPITAL.0 as usize] = (unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1) as u8;
+            state[VK_CAPITAL.0 as usize] = caps as u8;
             let mut buf = [0u16; 8];
             let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)) };
             let n = unsafe { ToUnicodeEx(k.vkCode, k.scanCode, &state, &mut buf, 0, Some(layout)) };
@@ -207,6 +275,9 @@ mod imp {
                     f(game_fg);
                 }
             });
+        }
+        if game_fg && !was {
+            rehook();
         }
         if (game_fg && !was) || !show {
             CLOSE_PANEL.store(true, Relaxed);
@@ -309,11 +380,11 @@ mod imp {
         if code == HC_ACTION as i32 {
             let k = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
             let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-            if k.flags.0 & LLKHF_INJECTED.0 == 0 && k.vkCode < 256 {
+            if k.dwExtraInfo != OURS && k.vkCode < 256 {
                 let taken = &TAKEN[k.vkCode as usize];
                 if !down && taken.swap(false, Relaxed) {
                     if CAPTURE.load(Relaxed) {
-                        queue_key(k, false, false);
+                        post_key(k, false, false);
                     }
                     return LRESULT(1);
                 }
@@ -321,16 +392,14 @@ mod imp {
                     let mods = mods_held();
                     let id = GRABBED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|g| g.0 == k.vkCode && g.1 == mods).map(|g| g.2);
                     if let Some(id) = id {
-                        if !taken.swap(true, Relaxed)
-                            && let Some(f) = HANDLER.get()
-                        {
-                            f(id);
+                        if !taken.swap(true, Relaxed) {
+                            post(Job::Hotkey(id));
                         }
                         return LRESULT(1);
                     }
                     if CAPTURE.load(Relaxed) && !passes(k.vkCode) {
                         let repeat = taken.swap(true, Relaxed);
-                        queue_key(k, true, repeat);
+                        post_key(k, true, repeat);
                         return LRESULT(1);
                     }
                 }
@@ -340,41 +409,30 @@ mod imp {
     }
 
     static SCROLL_CLICK: AtomicBool = AtomicBool::new(false);
-    /// Overlay ignores the mouse (cursor is over the game, not our UI).
-    static PASSTHROUGH: AtomicBool = AtomicBool::new(false);
+    /// Overlay ignores the mouse (cursor is over the game, not our UI); starts that way.
+    static PASSTHROUGH: AtomicBool = AtomicBool::new(true);
 
     pub fn set_scroll_click(on: bool) {
         SCROLL_CLICK.store(on, Relaxed);
     }
 
-    /// Ctrl + wheel tick becomes exactly one click; the wheel is swallowed. Injected events are skipped, so the click cannot loop.
+    /// Ctrl + wheel tick becomes exactly one click; the wheel is swallowed.
     unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 && wp.0 as u32 == WM_MOUSEWHEEL {
             let m = unsafe { &*(lp.0 as *const MSLLHOOKSTRUCT) };
-            if m.flags & LLMHF_INJECTED == 0
+            let gate = m.dwExtraInfo != OURS
                 && super::scroll_gate(
                     SCROLL_CLICK.load(Relaxed),
                     held(VK_CONTROL),
                     held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN),
                     GAME_FG.load(Relaxed),
                     PASSTHROUGH.load(Relaxed),
-                )
-            {
-                let click = |flags| INPUT {
-                    r#type: INPUT_MOUSE,
-                    Anonymous: INPUT_0 {
-                        mi: MOUSEINPUT {
-                            dwFlags: flags,
-                            ..Default::default()
-                        },
-                    },
-                };
-                unsafe {
-                    SendInput(
-                        &[click(MOUSEEVENTF_LEFTDOWN), click(MOUSEEVENTF_LEFTUP)],
-                        std::mem::size_of::<INPUT>() as i32,
-                    )
-                };
+                );
+            if gate {
+                let queued = PENDING.fetch_add(1, Relaxed) < MAX_PENDING && CLICKS.get().is_some_and(|tx| tx.send(()).is_ok());
+                if !queued {
+                    PENDING.fetch_sub(1, Relaxed);
+                }
                 return LRESULT(1);
             }
         }
@@ -384,16 +442,39 @@ mod imp {
     /// Must run on the thread that pumps messages (the UI thread).
     pub fn install(ctx: eframe::egui::Context) {
         let _ = CTX.set(ctx);
+        let (tx, rx) = channel();
+        let _ = JOBS.set(tx);
+        std::thread::spawn(move || rx.into_iter().for_each(|j| guarded("job", || run(j))));
+        let (tx, rx) = channel();
+        let _ = CLICKS.set(tx);
+        std::thread::spawn(move || {
+            rx.into_iter().for_each(|()| {
+                guarded("click", click);
+                PENDING.fetch_sub(1, Relaxed);
+            })
+        });
         std::thread::spawn(|| unsafe {
-            if let Err(e) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), None, 0) {
+            let set = || (SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), None, 0), SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), None, 0));
+            let (mut kb, mut ms) = set();
+            if let Err(e) = &kb {
                 eprintln!("poex2: no keyboard hook, hotkeys also reach the game: {e}");
-                return;
             }
-            if let Err(e) = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), None, 0) {
+            if let Err(e) = &ms {
                 eprintln!("poex2: no mouse hook, scroll click is off: {e}");
             }
+            HOOK_THREAD.store(windows::Win32::System::Threading::GetCurrentThreadId(), Relaxed);
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.message == WM_APP {
+                    for hk in [kb, ms].into_iter().flatten() {
+                        let _ = UnhookWindowsHookEx(hk);
+                    }
+                    (kb, ms) = set();
+                }
+            }
+            for hk in [kb, ms].into_iter().flatten() {
+                let _ = UnhookWindowsHookEx(hk);
+            }
         });
         unsafe {
             for ev in [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_LOCATIONCHANGE] {
@@ -401,6 +482,25 @@ mod imp {
             }
         }
         refresh();
+    }
+
+    static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
+
+    fn post_hook_thread(msg: u32) {
+        let t = HOOK_THREAD.load(Relaxed);
+        if t != 0 {
+            let _ = unsafe { PostThreadMessageW(t, msg, WPARAM(0), LPARAM(0)) };
+        }
+    }
+
+    /// Windows silently drops a hook that once timed out; a fresh one costs nothing.
+    fn rehook() {
+        post_hook_thread(WM_APP);
+    }
+
+    /// Removes the keyboard and mouse hooks; on quit.
+    pub fn unhook() {
+        post_hook_thread(WM_QUIT);
     }
 
     pub fn game_foreground() -> bool {
@@ -489,6 +589,10 @@ mod imp {
         }
     }
 
+    /// Tags our own SendInput events; only those are skipped by the hooks. LLKHF_INJECTED is not
+    /// used: mouse/keyboard vendor software marks real presses as injected.
+    const OURS: usize = 0x504F_4558;
+
     fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
         INPUT {
             r#type: INPUT_KEYBOARD,
@@ -496,6 +600,7 @@ mod imp {
                 ki: KEYBDINPUT {
                     wVk: vk,
                     dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                    dwExtraInfo: OURS,
                     ..Default::default()
                 },
             },

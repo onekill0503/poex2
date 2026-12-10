@@ -45,8 +45,19 @@ tested much with the game yet, so expect things not to work. Reports from Mac pl
 - Allow PoEx2 under System Settings > Privacy & Security > **Accessibility**; it needs this to
   copy the hovered item. You may need to allow it again after an update.
 - It sits in the menu bar instead of the Dock.
-- Not on macOS yet: screen check (Runeshape panel, desecrated reveal), one-click updates (the
+- Not on macOS yet: screen check (Runeshape panel, desecrated reveal, Ritual Favours), scroll click, one-click updates (the
   update banner opens the download page instead), and keeping hotkey keys from reaching the game.
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Price check on a rare amulet](assets/screenshots/price-check.jpg) | ![Currency check with exchange rates](assets/screenshots/currency-check.jpg) |
+| **Price check** (Ctrl+D): mods to search by, pseudo totals and the cheapest listings. | **Currency check**: stack value, trend and Currency Exchange rates. |
+| ![Runeshape combinations priced](assets/screenshots/runeshape.jpg) | ![Desecrated reveal options](assets/screenshots/desecrated-reveal.jpg) |
+| **Runeshape**: a price next to every combination (Ctrl+Shift+D). | **Desecrated reveal**: tier, lord and roll quality of each option. |
+| ![Ritual Favours card](assets/screenshots/ritual.jpg) | |
+| **Ritual Favours**: the items you can offer, priced. | |
 
 ## Features
 
@@ -56,20 +67,28 @@ Hover any item in your inventory or stash and press **Ctrl+D**. A card opens bes
 
 - **The price** in Exalted Orbs, or in Divine Orbs once it's worth one or more, with the
   7-day trend.
-- **Trade search for rares and uniques**: tick the mods you care about and search the official
-  trade site from the card. The cheapest listings show right there.
+- **Automatic trade search**: the search runs as soon as the card opens and the cheapest
+  listings show right there. Tick or untick mods and search again to refine it; the **Trade**
+  button opens the official trade site with the same filters.
+- **Pseudo totals** for rare and magic gear (total resistances, life and so on), which you can
+  toggle into the search.
+- **Unique variants**: stats that tell copies apart, such as Mageblood's "Legacy of ..." or
+  "Allocates ...", are searched by default; duplicates count as x2.
 - **Currency rates**: what a stack is worth and the current exchange rates.
 - **Item info**: DPS and defences at a glance, plus quick links to poe2db and the wiki.
 - **Unidentified uniques**: a list of the uniques it could be, with their prices.
 - Item art and descriptions for currency and uniques.
 
-**Ctrl+Alt+D** does the same with the game's advanced item text (mod tiers).
+**Ctrl+Alt+D** does the same with the game's advanced item text (mod tiers) and also searches
+the trade site.
 
 ### Screen check (Ctrl+Shift+D)
 
-For lists you can't copy with Ctrl+C, such as the **Runeshape Combinations** panel. One key
-press reads the screen once and puts a price next to every item it recognises. With the
-Runeshape panel open, only the panel is read, so loot on the ground is ignored.
+For lists you can't copy with Ctrl+C: the **Runeshape Combinations** panel, the desecrated
+reveal and the Ritual **Favours** card. One key press reads the screen once and puts a price
+next to every item it recognises. Currency, omens and uniques are matched from their icons and
+priced from poe.ninja; gear without unique art isn't recognised, so hover it and press Ctrl+D.
+With the Runeshape panel open, only the panel is read, so loot on the ground is ignored.
 
 Prices marked **~** in amber come from a thin market with few trades: treat them as a rough
 guide.
@@ -99,6 +118,13 @@ as danger, warning or good for you on the **Waystones** page.
 - **Regex**: build stash and vendor search strings by clicking mods (waystones, vendors,
   tablets, relics), then paste them into the game's search box.
 
+### Timer and scroll click
+
+- **Timer** (Ctrl+Alt+T): a stopwatch pill at the top of the game. Left-click to start/pause,
+  right-click to reset.
+- **Scroll click** (Windows): hold Ctrl and turn the mouse wheel for one Ctrl+click per wheel
+  step, to move items to and from the stash fast. Turn it off in Settings > Hotkeys.
+
 ### Chat hotkeys
 
 Bind keys to chat messages, such as **F5** for `/hideout` (set up by default), or a quick
@@ -116,12 +142,12 @@ checks it isn't corrupted, and restarts into the new version.
 | --- | --- |
 | Ctrl+D | Price check the item under the cursor |
 | Ctrl+Alt+D | Price check with the advanced item text |
-| Ctrl+Shift+D | Screen check (Runeshape panel, desecrated reveal) |
+| Ctrl+Shift+D | Screen check (Runeshape panel, desecrated reveal, Ritual Favours) |
 | Ctrl+Alt+W | Waystone check |
 | Ctrl+Alt+T | Start/pause the timer pill at the top of the game; click it to start/pause, right-click to reset |
 | Shift+Space | Open PoEx2 inside the overlay, over the game (Windowed Fullscreen); Shift+Space again, Esc or a click on the game closes it |
 | Ctrl+Shift+R | Open the Regex page |
-| Ctrl+Scroll | Windows: each wheel tick over the game is one Ctrl+click (move items to/from stash fast); toggle in Settings |
+| Ctrl+Scroll | Windows: each wheel step is one Ctrl+click (move items to/from stash fast); toggle in Settings > Hotkeys |
 | F5 | `/hideout` |
 | Esc or click elsewhere | Close the card |
 

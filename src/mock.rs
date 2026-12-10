@@ -446,7 +446,7 @@ fn listings(n: usize, sample: usize) -> Search {
         })
         .collect();
     rows.sort_by(|a, b| a.value_exalted.unwrap_or(0.0).total_cmp(&b.value_exalted.unwrap_or(0.0)));
-    Search::Done { total: 137, rows }
+    Search::Done { total: 137, rows, id: String::new() }
 }
 
 pub struct MockApp {
@@ -552,6 +552,7 @@ impl MockApp {
         let data = crate::load_data();
         if let Ok(d) = &data {
             theme::init_tags(d);
+            crate::ritual::init(d);
         }
         let shot = std::env::var("POEX2_SCREENSHOT").ok().map(|path| Shot { path, frame: 0, asked: false });
         let stale = std::env::var("POEX2_STALE").is_ok();
@@ -652,6 +653,17 @@ impl MockApp {
         let price = view == "price" || (view.is_empty() && sample.is_some());
         if price {
             app.select(sample.unwrap_or(0));
+        }
+        // The Favours card for a 1920x1080 capture in POEX2_SCREEN_BG, recognised as in game.
+        if view == "favours"
+            && let Some((size, rgba)) = std::env::var("POEX2_SCREEN_BG").ok().and_then(|p| theme::decode_png(&std::fs::read(p).ok()?))
+        {
+            let shot = crate::ritual::Shot { w: size[0], h: size[1], bgra: rgba.as_chunks::<4>().0.iter().flat_map(|[r, g, b, a]| [*b, *g, *r, *a]).collect() };
+            let title = OcrLine { text: "Favours".into(), rect: egui::Rect::from_min_max(egui::pos2(575.0, 143.0), egui::pos2(670.0, 165.0)) };
+            let found = crate::ritual::check(&[title], &shot, app.main.snapshot.as_ref()).unwrap_or(Err("No Favours grid".into()));
+            let bg = ctx.load_texture("screen_bg", egui::ColorImage::from_rgba_unmultiplied(size, &rgba), egui::TextureOptions::LINEAR);
+            let size = egui::vec2(size[0] as f32, size[1] as f32);
+            app.screen = Some((screen::View::new(found.map(|(h, f)| screen::Found::Ritual(h, f)), None, None), Some(bg), size));
         }
         if app.shot.is_some()
             && let Some(s) = &mut app.state

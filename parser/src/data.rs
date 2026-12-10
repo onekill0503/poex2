@@ -30,6 +30,9 @@ pub struct Item {
     pub category: Option<Box<str>>,
     pub unique_base: Option<Box<str>>,
     pub trade_tag: Option<Box<str>>,
+    pub icon: Option<Box<str>>,
+    /// Inventory cells (w, h).
+    pub size: Option<(u8, u8)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,6 +121,9 @@ struct RawItem {
     unique: Option<RawUnique>,
     #[serde(rename = "tradeTag")]
     trade_tag: Option<String>,
+    icon: Option<String>,
+    w: Option<u8>,
+    h: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -235,6 +241,8 @@ impl Data {
             category: raw.craftable.map(|c| c.category.into()),
             unique_base: raw.unique.map(|u| u.base.into()),
             trade_tag: raw.trade_tag.map(Into::into),
+            icon: raw.icon.map(Into::into),
+            size: raw.w.zip(raw.h),
         });
     }
 
@@ -288,6 +296,11 @@ impl Data {
 
     pub fn item(&self, ns: Ns, name: &str) -> Option<&Item> {
         self.items(ns, name).next()
+    }
+
+    /// Every record in a namespace.
+    pub fn all(&self, ns: Ns) -> impl Iterator<Item = &Item> {
+        self.items.iter().filter(move |i| i.ns == ns)
     }
 
     pub fn stat(&self, id: StatId) -> &Stat {
