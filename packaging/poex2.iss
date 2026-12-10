@@ -19,8 +19,7 @@ UninstallDisplayIcon={app}\poex2.exe
 LicenseFile=..\NOTICE
 OutputDir=..\dist
 OutputBaseFilename=poex2-{#AppVersion}-setup
-Compression=lzma2
-SolidCompression=yes
+Compression=none
 WizardStyle=modern
 
 [Tasks]
