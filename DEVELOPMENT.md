@@ -154,7 +154,8 @@ the MSVC build links the C runtime statically (`.cargo/config.toml`).
   `build.rs` through `windres`; set `WINDRES=<path to x86_64-w64-mingw32-windres>` if it is not on `PATH`.
 - After a game patch, files placed in `data/` next to the exe (`items.ndjson`, `stats.ndjson`,
   `mods.json`, `bases.json`, `descriptions.json`) override the embedded copies, file by file; missing ones fall back to
-  the embedded data.
+  the embedded data. `python3 -I tools/build_data.py --out <dir> --expect <news.txt>` regenerates
+  `items.ndjson` and `stats.ndjson` (default out: `parser/data`) and prints a diff against the current files.
 
 macOS: `packaging/package-mac.sh` builds `dist/PoEx2.app` (Apple Silicon + Intel, ad-hoc signed,
 not notarized) and `dist/poex2-<version>-macos.zip`; `TARGETS=aarch64-apple-darwin` builds one
