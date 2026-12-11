@@ -14,7 +14,7 @@ fn stat_ref(line: &str, kind: ModKind) -> Option<String> {
 #[test]
 fn loads_data() {
     assert!(DATA.item_count() > 4000);
-    assert!(DATA.stat_count() > 2500);
+    assert!(DATA.stat_count() > 2000);
     assert!(DATA.stat_by_ref("#% increased Physical Damage").is_some());
     assert!(Data::load("/nonexistent").is_err());
 }

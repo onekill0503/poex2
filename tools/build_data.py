@@ -1,12 +1,12 @@
 """Regenerate parser/data/items.ndjson and stats.ndjson from public sources.
 
-Usage: python3 -I tools/build_data.py [--out DIR] [--previous DIR] [--cache DIR] [--refresh] [--expect FILE]
+Usage: python3 -I tools/build_data.py [--out DIR] [--previous DIR] [--cache DIR] [--refresh] [--expect FILE] [--ninja-league NAME]
 
 Sources: GGG trade API (/api/trade2/data/items, stats, static) for current names, trade stat ids,
 pseudo stats and currency icons; RePoE-fork PoE2 export (base_items, item_classes and
 stat_translations) for item classes, sizes and the in-game wording of stats.
---previous (default: parser/data) is compared against and supplies unique icon URLs, which no
-public source exposes. --expect checks names from an item filter news post (raw page text).
+Unique icon URLs come from poe.ninja (first league with data, then older leagues for gaps) and
+--previous (default: parser/data), which is also compared against. --expect checks names from an item filter news post (raw page text).
 Stdlib only.
 """
 import argparse
@@ -17,12 +17,19 @@ import re
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 TRADE = "https://www.pathofexile.com/api/trade2/data/"
 REPOE = "https://repoe-fork.github.io/poe2/"
 UA = "poex2-data/1.0"
 MAX_AGE = 12 * 3600
+NINJA = "https://poe.ninja/poe2/api/economy/"
+NINJA_TYPES = ["UniqueWeapons", "UniqueArmours", "UniqueAccessories", "UniqueFlasks",
+               "UniqueCharms", "UniqueJewels", "UniqueSanctumRelics", "UniqueTablets"]
+# poe.ninja only lists current leagues; these older ones still serve their unique prices.
+NINJA_OLD_LEAGUES = ["Runes of Aldur", "Forbidden Rites", "Fate of the Vaal"]
+ICON_HOST = "https://web.poecdn.com"
 
 TRANSLATIONS = [
     "stat_descriptions", "map_stat_descriptions", "endgame_map_stat_descriptions",
@@ -72,6 +79,62 @@ def fetch(cache, refresh):
             time.sleep(2)
 
 
+def cached_json(cache, name, url, refresh):
+    path = os.path.join(cache, name)
+    if not refresh and os.path.exists(path) and time.time() - os.path.getmtime(path) < MAX_AGE:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    time.sleep(2)
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        body = r.read()
+    data = json.loads(body)
+    with open(path + ".tmp", "wb") as f:
+        f.write(body)
+    os.replace(path + ".tmp", path)
+    print(f"fetched {url} ({len(body)} bytes)", file=sys.stderr)
+    return data
+
+
+def ninja_icon(icon):
+    if not icon:
+        return None
+    if icon.startswith("/"):
+        icon = ICON_HOST + icon
+    icon = re.sub(r"^(https://web\.poecdn\.com)/+", r"\1/", icon)
+    return icon if icon.startswith(ICON_HOST + "/") else None
+
+
+def fetch_ninja(cache, refresh, league=None):
+    """[(league, {(name, base): icon})] for the first league with unique data, then older ones."""
+    try:
+        listed = cached_json(cache, "ninja_leagues.json", NINJA + "leagues", refresh)
+        current = [l["name"] for l in listed if not re.match(r"(HC |Hardcore|Standard)", l["name"])]
+    except OSError as e:
+        print(f"poe.ninja leagues: {e}", file=sys.stderr)
+        current = []
+    candidates = list(dict.fromkeys(([league] if league else []) + current + NINJA_OLD_LEAGUES))
+    out = []
+    for name in candidates:
+        icons = {}
+        for t in NINJA_TYPES:
+            q = urllib.parse.urlencode({"league": name, "type": t})
+            fname = "ninja_" + re.sub(r"\W+", "_", name) + f"_{t}.json"
+            try:
+                data = cached_json(cache, fname, NINJA + "stash/current/item/overview?" + q, refresh)
+            except OSError as e:
+                print(f"poe.ninja {name}/{t}: {e}", file=sys.stderr)
+                continue
+            for line in data.get("lines", []):
+                icon = ninja_icon(line.get("icon"))
+                if icon and line.get("name"):
+                    icons.setdefault((line["name"], line.get("baseType")), icon)
+        print(f"poe.ninja {name}: {len(icons)} unique icons", file=sys.stderr)
+        if icons:
+            out.append((name, icons))
+    return out
+
+
 def load(cache, name):
     with open(os.path.join(cache, name), encoding="utf-8") as f:
         return json.load(f)
@@ -101,7 +164,7 @@ def last_word_classes(bases):
     return {w: next(iter(c)) for w, c in by_word.items() if len(c) == 1}
 
 
-def build_items(src, prev):
+def build_items(src, prev, ninja=()):
     classes = src["item_classes.json"]
     category = lambda cls: classes.get(cls, {}).get("category_id") or cls
     repoe = {}
@@ -124,12 +187,21 @@ def build_items(src, prev):
                  for p in prev if p.get("icon", "").startswith("https://")}
     prev_icon_by_name = {(ns, n): i for (ns, n, _), i in prev_icon.items()}
     words = last_word_classes(repoe)
+    # Current poe.ninja league wins, then the previous data, then older leagues for the rest.
+    ninja_icon_for = [{}, {}]
+    for n, (_, icons) in enumerate(ninja):
+        for (name, base), icon in icons.items():
+            ninja_icon_for[n > 0].setdefault((name, base), icon)
+            ninja_icon_for[n > 0].setdefault((name, None), icon)
 
     out = []
 
     def add(ns, name, cls=None, base=None):
         rec = {"name": name, "namespace": ns}
         icon = prev_icon.get((ns, name, base)) or prev_icon_by_name.get((ns, name))
+        if ns == "UNIQUE":
+            icon = (ninja_icon_for[0].get((name, base)) or icon
+                    or ninja_icon_for[1].get((name, base)) or ninja_icon_for[1].get((name, None)))
         st = static.get(name) if ns == "ITEM" else None
         if st and st.get("image"):
             icon = "https://web.poecdn.com" + st["image"]
@@ -478,15 +550,20 @@ def main():
     ap.add_argument("--cache", default=os.path.join(tempfile.gettempdir(), "poex2-data-cache"))
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--expect")
+    ap.add_argument("--ninja-league")
     args = ap.parse_args()
 
     fetch(args.cache, args.refresh)
     src = {name: load(args.cache, name) for name in SOURCES}
     old_items = read_ndjson(os.path.join(args.previous, "items.ndjson"))
     old_stats = read_ndjson(os.path.join(args.previous, "stats.ndjson"))
-    items = build_items(src, old_items)
+    ninja = fetch_ninja(args.cache, args.refresh, args.ninja_league)
+    items = build_items(src, old_items, ninja)
     stats = build_stats(src)
     compare(old_items, items, old_stats, stats)
+    uniques = [i for i in items if i["namespace"] == "UNIQUE"]
+    bare = [f"{i['name']} ({i['unique']['base']})" for i in uniques if "icon" not in i]
+    print(f"unique icons: {len(uniques) - len(bare)}/{len(uniques)}, missing {len(bare)}: {bare}")
     if args.expect:
         check_expect(args.expect, items)
     os.makedirs(args.out, exist_ok=True)

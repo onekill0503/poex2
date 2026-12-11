@@ -162,7 +162,7 @@ fn meta_gem_has_no_item_class() {
     let i = item(META_SKILL_GEM);
     assert_eq!(i.rarity, Rarity::Gem);
     assert_eq!(i.item_class, None);
-    assert_eq!(base_name(&i), "Mirage Archer");
+    assert_eq!(base_name(&i), "Projected Mirage");
     assert_eq!(i.gem_level, Some(14));
     assert_eq!(i.sockets, Some(4));
 }

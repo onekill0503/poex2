@@ -116,7 +116,7 @@ Right Click to engrave a Skill Gem.
 "##;
 
 pub const META_SKILL_GEM: &str = r##"Rarity: Gem
-Mirage Archer
+Projected Mirage
 --------
 Buff, Persistent, Trigger, Duration, Meta
 Level: 14
