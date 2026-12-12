@@ -1572,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "poex2"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "arboard",
  "eframe",

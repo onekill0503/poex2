@@ -4,7 +4,8 @@ Usage: python3 -I tools/build_data.py [--out DIR] [--previous DIR] [--cache DIR]
 
 Sources: GGG trade API (/api/trade2/data/items, stats, static) for current names, trade stat ids,
 pseudo stats and currency icons; RePoE-fork PoE2 export (base_items, item_classes and
-stat_translations) for item classes, sizes and the in-game wording of stats.
+stat_translations) for item classes, sizes and the in-game wording of stats; entries the
+current export ships without English text fall back to a pinned older export (REPOE_TEXT).
 Unique icon URLs come from poe.ninja (first league with data, then older leagues for gaps) and
 --previous (default: parser/data), which is also compared against. --expect checks names from an item filter news post (raw page text).
 Stdlib only.
@@ -22,6 +23,8 @@ import urllib.request
 
 TRADE = "https://www.pathofexile.com/api/trade2/data/"
 REPOE = "https://repoe-fork.github.io/poe2/"
+# Last export (0.5.5.10) whose stat_translations carry English text; 1.0.0.2.4 ships them empty.
+REPOE_TEXT = "https://raw.githubusercontent.com/repoe-fork/poe2/4eb0262760c83dde068921479bfa689bb9d576cd/data/stat_translations/"
 UA = "poex2-data/1.0"
 MAX_AGE = 12 * 3600
 NINJA = "https://poe.ninja/poe2/api/economy/"
@@ -79,9 +82,9 @@ def fetch(cache, refresh):
             time.sleep(2)
 
 
-def cached_json(cache, name, url, refresh):
+def cached_json(cache, name, url, refresh, max_age=MAX_AGE):
     path = os.path.join(cache, name)
-    if not refresh and os.path.exists(path) and time.time() - os.path.getmtime(path) < MAX_AGE:
+    if not refresh and os.path.exists(path) and time.time() - os.path.getmtime(path) < max_age:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
     time.sleep(2)
@@ -133,6 +136,24 @@ def fetch_ninja(cache, refresh, league=None):
         if icons:
             out.append((name, icons))
     return out
+
+
+def restore_translations(src, cache, refresh):
+    """Entries with no English text take it (and trade_stats) from REPOE_TEXT; stats gone since stay out."""
+    for t in TRANSLATIONS:
+        cur = src[f"{t}.json"]
+        empty = [e for e in cur if not e.get("English")]
+        if not empty:
+            continue
+        old = cached_json(cache, f"text_{t}.json", f"{REPOE_TEXT}{t}.json", refresh, float("inf"))
+        by_ids = {tuple(e["ids"]): e for e in old if e.get("English")}
+        restored = 0
+        for e in empty:
+            o = by_ids.get(tuple(e["ids"]))
+            if o:
+                e["English"], e["trade_stats"] = o["English"], o.get("trade_stats") or []
+                restored += 1
+        print(f"{t}: {len(empty)}/{len(cur)} entries without English, {restored} restored", file=sys.stderr)
 
 
 def load(cache, name):
@@ -220,8 +241,9 @@ def build_items(src, prev, ninja=()):
 
     names = {n for n, g in trade_types.items() if g != "gem"} | set(static)
     gear_classes = {repoe[n]["item_class"] for n in names if n in repoe}
-    # Gear bases the trade site no longer lists can still be on Standard items.
-    names |= {n for n, b in repoe.items() if b["item_class"] in gear_classes and b["domain"] == "item"}
+    # Gear bases the trade site no longer (or not yet) lists, plus flasks and runes it lags on.
+    names |= {n for n, b in repoe.items() if b["item_class"] in gear_classes
+              and (b["domain"] in ("item", "flask") or b["item_class"] == "SoulCore")}
     hidden = lambda n: not n or n.startswith("[") or "{" in n
     for name in sorted(n for n in names if not hidden(n)):
         b = repoe.get(name)
@@ -235,6 +257,9 @@ def build_items(src, prev, ninja=()):
         add("GEM", name, b["item_class"] if b and b["item_class"] in GEM_CLASSES else None)
     for name, base in sorted(uniques):
         add("UNIQUE", name, base=base)
+    # Bases dropped from both sources can still be on Standard items; keep their previous record.
+    have = {r["name"] for r in out}
+    out += [p for p in prev if p["namespace"] == "ITEM" and p.get("name") and p["name"] not in have]
     return out
 
 
@@ -555,6 +580,7 @@ def main():
 
     fetch(args.cache, args.refresh)
     src = {name: load(args.cache, name) for name in SOURCES}
+    restore_translations(src, args.cache, args.refresh)
     old_items = read_ndjson(os.path.join(args.previous, "items.ndjson"))
     old_stats = read_ndjson(os.path.join(args.previous, "stats.ndjson"))
     ninja = fetch_ninja(args.cache, args.refresh, args.ninja_league)
