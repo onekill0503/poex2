@@ -2,7 +2,7 @@
 //! where either comes from.
 use crate::theme::{
     ACCENT, AMBER, BRONZE, Btn, FAINT, GREEN, LINE, LINE_HI, MUTED, RED, SURFACE, TEXT, UNIQUE, WELL, ago, amount, bold,
-    button, caps, cinzel_b, currency, gradient, icon_tex, num, ornament_rule, plated, plated_in, row_hover, semi,
+    button, caps, T_CAPTION, cinzel_b, currency, gradient, icon_tex, num, ornament_rule, plated, plated_in, row_hover, semi,
     socket, spark, status, tag, txt, value_chip, wash,
 };
 use eframe::egui::{
@@ -98,6 +98,12 @@ pub struct StatFilter {
     quality: Option<f32>,
     /// A trade-site pseudo total; `stat` is the pseudo stat.
     pseudo: bool,
+    /// Index of the multi-stat (hybrid) mod this line belongs to; its lines toggle together.
+    hybrid: Option<usize>,
+    /// Hybrid mod name and tier, e.g. `"Fortified" T3`.
+    hybrid_label: String,
+    /// Pseudo filters this line adds into.
+    feeds: Vec<usize>,
 }
 
 impl StatFilter {
@@ -115,8 +121,8 @@ pub struct PanelState {
     ilvl_min: String,
     pub corrupted: Tri,
     pub search: Search,
-    /// Open the trade site once the pending search returns its id.
-    pub open_trade: bool,
+    /// Magic and rare items: search the exact base instead of the category.
+    by_base: bool,
     /// Listing row whose details are shown regardless of hover (screenshots).
     pub pinned_listing: Option<usize>,
     /// Unique picked from an unidentified item's candidates; searched by name.
@@ -183,7 +189,9 @@ impl PanelState {
         let mut ilvl_min = String::new();
         if let Ok(it) = &item {
             ilvl_min = it.item_level.map(|l| l.to_string()).unwrap_or_default();
-            for m in &it.mods {
+            for (mi, m) in it.mods.iter().enumerate() {
+                let hybrid = (it.advanced && m.stats.len() > 1).then_some(mi);
+                let hybrid_label = [m.name.as_ref().map(|n| format!("\"{n}\"")), m.tier.map(|t| format!("T{t}"))].into_iter().flatten().collect::<Vec<_>>().join(" ");
                 for s in &m.stats {
                     let unique = it.rarity == Rarity::Unique;
                     let scalable = match &s.roll {
@@ -199,8 +207,7 @@ impl PanelState {
                     let (min, has_roll) = match &s.roll {
                         // Uniques: the roll itself is the point.
                         Some(r) if unique => (if scalable { fmt(r.value, r.dp) } else { String::new() }, scalable),
-                        // Default min is 90% of the roll (110% for negative values).
-                        Some(r) => (fmt(r.value * if r.value >= 0.0 { 0.9 } else { 1.1 }, r.dp), true),
+                        Some(r) => (loosen(r.value, r.dp), true),
                         None => (String::new(), false),
                     };
                     let mut options = vec![MatchAs::Kind(m.kind)];
@@ -252,6 +259,9 @@ impl PanelState {
                         has_roll,
                         show_max: false,
                         pseudo: false,
+                        hybrid,
+                        hybrid_label: hybrid_label.clone(),
+                        feeds: Vec::new(),
                     });
                 }
             }
@@ -271,7 +281,7 @@ impl PanelState {
                         match_as: MatchAs::Kind(ModKind::Explicit),
                         options: vec![MatchAs::Kind(ModKind::Explicit)],
                         info: String::new(),
-                        min: fmt(v * if v >= 0.0 { 0.9 } else { 1.1 }, false),
+                        min: loosen(v, false),
                         max: String::new(),
                         stat,
                         option: None,
@@ -282,24 +292,136 @@ impl PanelState {
                         caption: String::new(),
                         quality: None,
                         pseudo: true,
+                        hybrid: None,
+                        hybrid_label: String::new(),
+                        feeds: Vec::new(),
                     });
                 }
+                link_pseudo(&mut filters, d);
+                rare_defaults(&mut filters, d);
             }
         }
+        // As EE2: an uncorrupted item is priced against uncorrupted ones.
+        let corrupted = match &item {
+            Ok(it) if !it.corrupted && !it.unmodifiable => Tri::No,
+            _ => Tri::Any,
+        };
         Self {
             raw,
             item,
             filters,
             ilvl_on: false,
             ilvl_min,
-            corrupted: Tri::Any,
+            corrupted,
             search: Search::Idle,
-            open_trade: false,
+            by_base: false,
             pinned_listing: None,
             guess: None,
             lookup: Lookup::default(),
         }
     }
+}
+
+/// The roll less 10%, rounded down: EE2's default stat range.
+fn loosen(v: f64, dp: bool) -> String {
+    let s = if dp { 10.0 } else { 1.0 };
+    fmt(((v - v.abs() * 0.1) * s + 1e-9).floor() / s, dp)
+}
+
+/// Pseudo totals on by default (as EE2), and the single stats that stand in for them.
+const DEFAULT_PSEUDO: [&str; 3] = ["#% total Elemental Resistance", "#% total to Chaos Resistance", "+# total maximum Life"];
+const DEFAULT_STATS: [&str; 3] = ["base_chaos_damage_resistance_%", "base_maximum_life", "base_movement_velocity_+%"];
+
+/// EE2's defaults for magic and rare items: resistance and life totals and movement speed on,
+/// every other mod off, so a first search finds listings.
+fn rare_defaults(filters: &mut [StatFilter], data: &Data) {
+    let on = |f: &StatFilter| f.pseudo && DEFAULT_PSEUDO.contains(&&*data.stat(f.stat).ref_name);
+    let fed: Vec<&str> = PSEUDO
+        .iter()
+        .filter(|(p, _)| filters.iter().any(|f| on(f) && *data.stat(f.stat).ref_name == **p))
+        .flat_map(|(_, parts)| parts.iter().map(|x| x.0))
+        .collect();
+    for f in filters.iter_mut() {
+        let id = data.stat(f.stat).id.as_deref();
+        f.enabled = on(f) || (!f.pseudo && f.kind.is_explicit_like() && (f.option.is_some() || id.is_some_and(|i| DEFAULT_STATS.contains(&i) && !fed.contains(&i))));
+    }
+}
+
+/// Records on each line the pseudo filters it adds into.
+fn link_pseudo(filters: &mut [StatFilter], data: &Data) {
+    for p in 0..filters.len() {
+        if !filters[p].pseudo {
+            continue;
+        }
+        let Some((_, parts)) = PSEUDO.iter().find(|(r, _)| *data.stat(filters[p].stat).ref_name == **r) else { continue };
+        for f in filters.iter_mut().filter(|f| !f.pseudo) {
+            if data.stat(f.stat).id.as_deref().is_some_and(|i| parts.iter().any(|x| x.0 == i)) {
+                f.feeds.push(p);
+            }
+        }
+    }
+}
+
+impl PanelState {
+    /// Toggles row `i`, with the rest of its hybrid mod. Lines already counted by an enabled
+    /// pseudo total stay off unless clicked themselves.
+    fn toggle(&mut self, i: usize) {
+        let on = !self.filters[i].enabled;
+        let Some(g) = self.filters[i].hybrid else {
+            self.filters[i].enabled = on;
+            return;
+        };
+        for j in 0..self.filters.len() {
+            if self.filters[j].hybrid == Some(g) {
+                let covered = self.filters[j].feeds.iter().any(|&p| self.filters[p].enabled);
+                self.filters[j].enabled = on && (j == i || !covered);
+            }
+        }
+    }
+}
+
+/// Trade category of an equipment category from the data.
+fn trade_category(c: &str) -> Option<&'static str> {
+    Some(match c {
+        "Body Armour" => "armour.chest",
+        "Helmet" => "armour.helmet",
+        "Gloves" => "armour.gloves",
+        "Boots" => "armour.boots",
+        "Shield" | "Targe" | "CrestShield" => "armour.shield",
+        "Buckler" => "armour.buckler",
+        "Focus" => "armour.focus",
+        "Quiver" => "armour.quiver",
+        "Amulet" => "accessory.amulet",
+        "Ring" => "accessory.ring",
+        "Belt" => "accessory.belt",
+        "Jewel" => "jewel",
+        "Bow" => "weapon.bow",
+        "Crossbow" => "weapon.crossbow",
+        "Dagger" => "weapon.dagger",
+        "Flail" => "weapon.flail",
+        "One Hand Axe" => "weapon.oneaxe",
+        "One Hand Mace" => "weapon.onemace",
+        "One Hand Sword" => "weapon.onesword",
+        "Sceptre" => "weapon.sceptre",
+        "Spear" => "weapon.spear",
+        "Staff" => "weapon.staff",
+        "Talisman" => "weapon.talisman",
+        "TrapTool" => "weapon.trap",
+        "Two Hand Axe" => "weapon.twoaxe",
+        "Two Hand Mace" => "weapon.twomace",
+        "Two Hand Sword" => "weapon.twosword",
+        "Wand" => "weapon.wand",
+        "Warstaff" => "weapon.warstaff",
+        _ => return None,
+    })
+}
+
+/// The trade category a magic or rare item searches by default (as EE2; normal items keep their base).
+fn relaxed_category(it: &ParsedItem) -> Option<&'static str> {
+    if !matches!(it.rarity, Rarity::Magic | Rarity::Rare) || it.unidentified {
+        return None;
+    }
+    it.category().and_then(trade_category)
 }
 
 /// Trade pseudo stats (by ref) and the stats that add to them, with multipliers.
@@ -414,10 +536,12 @@ fn pseudo_totals(it: &ParsedItem, data: &Data) -> Vec<(StatId, f64)> {
             .filter_map(|(id, v)| parts.iter().find(|p| p.0 == *id).map(|p| p.1 * v))
             .collect();
         let total: f64 = hits.iter().sum();
+        // Total elemental is on by default, so it stands in even for a single resistance (as EE2).
+        let need = if *pseudo == "#% total Elemental Resistance" { 1 } else { 2 };
         // Total resistance equal to total elemental adds nothing.
         let dup = *pseudo == "#% total Resistance" && out.first().is_some_and(|o| o.1 == total);
         if let (true, false, Some(stat)) = (
-            hits.len() >= 2 && total != 0.0,
+            hits.len() >= need && total != 0.0,
             dup,
             data.stat_by_ref(pseudo),
         ) {
@@ -554,7 +678,10 @@ impl PanelState {
                 q.base = it.base.as_ref().map(|b| b.name.to_string()).or(it.base_line.clone());
             }
             Rarity::Normal | Rarity::Magic | Rarity::Rare => {
-                q.base = it.info.as_ref().map(|b| b.name.to_string()).or(it.base_line.clone());
+                q.category = relaxed_category(it).filter(|_| !self.by_base);
+                if q.category.is_none() {
+                    q.base = it.info.as_ref().map(|b| b.name.to_string()).or(it.base_line.clone());
+                }
                 q.non_unique = true;
                 q.ilvl_min = self.ilvl_on.then(|| self.ilvl_min.trim().parse().ok()).flatten();
             }
@@ -939,7 +1066,7 @@ fn match_label(m: MatchAs) -> (&'static str, Color32) {
 }
 
 /// One mod. The whole row toggles it; the value chip edits the minimum.
-fn mod_row(ui: &mut egui::Ui, f: &mut StatFilter, id: Id) {
+fn mod_row(ui: &mut egui::Ui, f: &mut StatFilter, id: Id) -> bool {
     let ctx = ui.ctx().clone();
     let on = ctx.animate_bool_with_time(id.with("on"), f.enabled, 0.12);
     let hov = row_hover(ui, id);
@@ -978,9 +1105,6 @@ fn mod_row(ui: &mut egui::Ui, f: &mut StatFilter, id: Id) {
         })
         .response
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if resp.clicked() {
-        f.enabled = !f.enabled;
-    }
     let rect = resp.rect;
     ctx.data_mut(|d| d.insert_temp(id, rect));
     let bar = Rect::from_min_max(pos2(rect.left() + 3.0, rect.top() + 6.0), pos2(rect.left() + 5.0, rect.bottom() - 6.0));
@@ -991,6 +1115,43 @@ fn mod_row(ui: &mut egui::Ui, f: &mut StatFilter, id: Id) {
             Shape::rect_filled(bar, 0, ACCENT.gamma_multiply(0.75 * on)),
         ]),
     );
+    resp.clicked()
+}
+
+/// Mod rows `rows` (indices into `filters`); lines of one hybrid mod form a bracketed block.
+/// Returns the clicked row.
+fn mod_rows(ui: &mut egui::Ui, filters: &mut [StatFilter], rows: &[usize], base: Id) -> Option<usize> {
+    let mut hit = None;
+    let mut top = 0.0;
+    for (p, &i) in rows.iter().enumerate() {
+        let g = filters[i].hybrid;
+        if g.is_some() && (p == 0 || filters[rows[p - 1]].hybrid != g) {
+            top = ui.cursor().top();
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.spacing_mut().item_spacing.x = 6.0;
+                tag(ui, "hybrid", MUTED, 0.6, false).on_hover_text("One mod with several lines; they toggle together");
+                ui.label(txt(&filters[i].hybrid_label, T_CAPTION, FAINT));
+            });
+        }
+        if mod_row(ui, &mut filters[i], base.with(i)) {
+            hit = Some(i);
+        }
+        if g.is_some() && rows.get(p + 1).is_none_or(|&n| filters[n].hybrid != g) {
+            let on = filters.iter().filter(|f| f.hybrid == g && f.enabled).count();
+            if on > 0 && on < filters.iter().filter(|f| f.hybrid == g).count() {
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(txt("Also matches the pure mod", T_CAPTION, AMBER.gamma_multiply(0.8)));
+                });
+            }
+            ui.add_space(4.0);
+            let x = ui.max_rect().left() + 0.5;
+            ui.painter().vline(x, top + 6.0..=ui.cursor().top() - 4.0, Stroke::new(1.0, LINE_HI));
+        }
+    }
+    hit
 }
 
 fn values(ui: &mut egui::Ui, f: &mut StatFilter, id: Id, on: f32, hov: f32) {
@@ -1069,9 +1230,8 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
         ui.add_space(4.0);
         ui.label(txt("No variable rolls on this item.", 12.5, MUTED));
     }
-    for (i, f) in st.filters.iter_mut().enumerate().filter(|(_, f)| !unique || f.variable()) {
-        mod_row(ui, f, base.with(i));
-    }
+    let rows: Vec<usize> = (0..st.filters.len()).filter(|&i| !unique || st.filters[i].variable()).collect();
+    let mut hit = mod_rows(ui, &mut st.filters, &rows, base);
     ui.spacing_mut().item_spacing.y = 6.0;
     if fixed > 0 {
         ui.add_space(4.0);
@@ -1080,12 +1240,14 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
             ui.vertical(|ui| {
                 disclosure(ui, base.with("fixed"), &format!("{fixed} fixed mod{}", plural(fixed)), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    for (i, f) in st.filters.iter_mut().enumerate().filter(|(_, f)| !f.variable()) {
-                        mod_row(ui, f, base.with(i));
-                    }
+                    let rows: Vec<usize> = (0..st.filters.len()).filter(|&i| !st.filters[i].variable()).collect();
+                    hit = hit.or(mod_rows(ui, &mut st.filters, &rows, base));
                 });
             });
         });
+    }
+    if let Some(i) = hit {
+        st.toggle(i);
     }
     unknown_lines(ui, st);
     ui.add_space(6.0);
@@ -1103,6 +1265,14 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
             let r = value_chip(ui, &mut st.ilvl_min, base.with("ilvl"), "", on);
             if r.gained_focus() || r.changed() {
                 st.ilvl_on = true;
+            }
+            ui.add_space(6.0);
+        }
+        if let Some(c) = st.item.as_ref().ok().and_then(|it| it.category().filter(|_| relaxed_category(it).is_some())) {
+            let label = if st.by_base { base_name(st.item.as_ref().unwrap()) } else { format!("any {c}") };
+            let b = egui::Button::new(txt(label, 12.0, MUTED)).frame(false);
+            if ui.add(b).on_hover_text("Click to search the exact base or any item of the category").clicked() {
+                st.by_base = !st.by_base;
             }
             ui.add_space(6.0);
         }
@@ -1125,10 +1295,6 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
             clicked = button(ui, &label, Btn::Primary, searchable && !busy, 112.0)
                 .on_hover_text(format!("Search trade with {n} mod{}", plural(n)))
                 .clicked();
-            if button(ui, "Trade", Btn::Secondary, searchable && !busy, 0.0).on_hover_text("Open this search on the trade site").clicked() {
-                st.open_trade = true;
-                clicked = true;
-            }
         });
     });
     clicked
@@ -1169,7 +1335,7 @@ fn ex_or_div(x: f64, div_rate: Option<f64>) -> (f64, &'static str) {
     }
 }
 
-fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f64>) {
+fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f64>, league: &str) {
     let search = &st.search;
     let wanted: Vec<(ModKind, String)> = st.filters.iter().filter(|f| f.enabled).map(|f| (f.kind, shape(&f.text))).collect();
     match search {
@@ -1183,7 +1349,7 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f
         }
         Search::RateLimited(n) => status(ui, AMBER, &format!("Rate limited \u{2014} retry in {n}s")),
         Search::Failed(e) => status(ui, RED, e),
-        Search::Done { total, rows, .. } => {
+        Search::Done { total, rows, id } => {
             ui.add_space(6.0);
             let r = ui.available_rect_before_wrap();
             ornament_rule(ui.painter(), r.x_range(), r.top(), BRONZE.gamma_multiply(0.6));
@@ -1219,6 +1385,13 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f
             egui::ScrollArea::vertical().id_salt("listings").max_height(h).auto_shrink([false, true]).show(ui, |ui| {
                 for (i, r) in rows.iter().enumerate() {
                     listing(ui, r, base.with(i), st.pinned_listing == Some(i), &wanted);
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                if button(ui, "Trade", Btn::Secondary, true, 0.0).on_hover_text("Open this search on the trade site").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(poex2_net::site_url(league, id)));
                 }
             });
         }
@@ -1524,7 +1697,7 @@ pub fn show(
     {
         ui.add_space(2.0);
         search |= mods(ui, st, searchable, r == Rarity::Unique);
-        results(ui, st, r == Rarity::Unique, snap.and_then(|s| s.divine_in_exalted));
+        results(ui, st, r == Rarity::Unique, snap.and_then(|s| s.divine_in_exalted), league);
     } else {
         unknown_lines(ui, st);
     }
@@ -1628,21 +1801,35 @@ mod tests {
     fn rare_query() {
         let q = query(fixtures::RARE_ITEM, |st| {
             st.ilvl_on = true;
-            st.corrupted = super::Tri::No;
+            st.by_base = true;
+            st.filters.iter_mut().filter(|f| !f.pseudo).for_each(|f| f.enabled = true);
         });
         // Accuracy has a local and a global id, so it becomes a "count >= 1" group (as EE2).
-        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"},"mirrored":{"option":"false"},"sanctified":{"option":"false"}}},"type_filters":{"filters":{"ilvl":{"min":80},"rarity":{"option":"nonunique"}}}},"stats":[{"filters":[{"id":"explicit.stat_3336890334","value":{"min":39.0}},{"id":"explicit.stat_709508406","value":{"min":28.0}},{"id":"explicit.stat_1037193709","value":{"min":10.0}},{"id":"explicit.stat_1263695895","value":{"min":14.0}}],"type":"and"},{"filters":[{"id":"explicit.stat_691932474","value":{"min":51.0}},{"id":"explicit.stat_803737631","value":{"min":51.0}}],"type":"count","value":{"min":1}}],"status":{"option":"online"},"type":"Rider Bow"},"sort":{"price":"asc"}}"#);
+        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"},"mirrored":{"option":"false"},"sanctified":{"option":"false"}}},"type_filters":{"filters":{"ilvl":{"min":80},"rarity":{"option":"nonunique"}}}},"stats":[{"filters":[{"id":"explicit.stat_3336890334","value":{"min":39.0}},{"id":"explicit.stat_709508406","value":{"min":28.0}},{"id":"explicit.stat_1037193709","value":{"min":9.0}},{"id":"explicit.stat_1263695895","value":{"min":13.0}}],"type":"and"},{"filters":[{"id":"explicit.stat_691932474","value":{"min":51.0}},{"id":"explicit.stat_803737631","value":{"min":51.0}}],"type":"count","value":{"min":1}}],"status":{"option":"online"},"type":"Rider Bow"},"sort":{"price":"asc"}}"#);
     }
 
     #[test]
     fn helmet_query_shares_one_count_group() {
         // Four local/global stats in separate count groups: trade2 said "Query is too complex"; merged it accepted.
         let helm = "Item Class: Helmets\nRarity: Rare\nGrim Visage\nHeavy Crown\n--------\nArmour: 250 (augmented)\nEnergy Shield: 90 (augmented)\n--------\nItem Level: 81\n--------\n+45 to Armour\n+20 to maximum Energy Shield\n+120 to Accuracy Rating\n18% increased Rarity of Items found\n+80 to maximum Life\n+30% to Fire Resistance\n+25% to Cold Resistance\n+15 to Strength\n";
-        let q: serde_json::Value = serde_json::from_str(&query(helm, |_| {})).unwrap();
+        let q: serde_json::Value = serde_json::from_str(&query(helm, |st| st.filters.iter_mut().for_each(|f| f.enabled = !f.pseudo))).unwrap();
         let stats = q["query"]["stats"].as_array().unwrap();
         assert_eq!(stats.len(), 2, "{q}");
         assert_eq!((stats[0]["filters"].as_array().unwrap().len(), stats[1]["filters"].as_array().unwrap().len()), (4, 8));
         assert_eq!(stats[1]["value"]["min"], 4);
+    }
+
+    #[test]
+    fn rare_defaults_search_category_with_res_and_life() {
+        // As EE2: any helmet, not this base; only total elemental resistance and life on, 10% under the roll.
+        let helm = "Item Class: Helmets\nRarity: Rare\nGrim Visage\nHeavy Crown\n--------\nItem Level: 81\n--------\n+45 to Armour\n+80 to maximum Life\n+30% to Fire Resistance\n+25% to Cold Resistance\n+15 to Strength\n";
+        let q = query(helm, |_| {});
+        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"},"mirrored":{"option":"false"},"sanctified":{"option":"false"}}},"type_filters":{"filters":{"category":{"option":"armour.helmet"},"rarity":{"option":"nonunique"}}}},"stats":[{"filters":[{"id":"explicit.stat_3299347043","value":{"min":72.0}},{"id":"pseudo.pseudo_total_elemental_resistance","value":{"min":49.0}}],"type":"and"}],"status":{"option":"online"}},"sort":{"price":"asc"}}"#);
+        let q = query(helm, |st| st.by_base = true);
+        assert!(q.contains(r#""type":"Heavy Crown""#) && !q.contains("category"), "{q}");
+        // A single resistance still searches as total elemental.
+        let q = query("Item Class: Rings\nRarity: Rare\nGale Loop\nRuby Ring\n--------\nItem Level: 75\n--------\n+30% to Cold Resistance\n", |_| {});
+        assert!(q.contains(r#"{"id":"pseudo.pseudo_total_elemental_resistance","value":{"min":27.0}}"#), "{q}");
     }
 
     const RES_RING: &str = "Item Class: Rings\nRarity: Rare\nGale Loop\nRuby Ring\n--------\nItem Level: 75\n--------\n+25% to Fire Resistance (implicit)\n--------\n+12% to all Elemental Resistances\n+30% to Cold Resistance\n+17% to Chaos Resistance\n+40 to maximum Life\n+10 to Strength\n+5 to all Attributes\n";
@@ -1660,15 +1847,16 @@ mod tests {
         assert_eq!(
             rows,
             [
-                ("+91% total Elemental Resistance", "82"),
+                ("+91% total Elemental Resistance", "81"),
                 ("+108% total Resistance", "97"),
                 ("+37% total to Fire Resistance", "33"),
-                ("+42% total to Cold Resistance", "38"),
-                ("+25 total to Attributes", "23"),
-                ("+15 total to Strength", "14"),
+                ("+42% total to Cold Resistance", "37"),
+                ("+25 total to Attributes", "22"),
+                ("+15 total to Strength", "13"),
             ]
         );
-        assert!(st.filters.iter().filter(|f| f.pseudo).all(|f| !f.enabled));
+        let on: Vec<&str> = st.filters.iter().filter(|f| f.enabled).map(|f| f.text.as_str()).collect();
+        assert_eq!(on, ["+17% to Chaos Resistance", "+40 to maximum Life", "+91% total Elemental Resistance"]);
     }
 
     #[test]
@@ -1688,7 +1876,69 @@ mod tests {
     fn unique_query() {
         // Only the variable rolls are on by default; fixed unique mods add nothing to a search.
         let q = query(fixtures::UNIQUE_ITEM, |_| {});
-        assert_eq!(q, r#"{"query":{"filters":{},"name":"The Eternal Spark","stats":[{"filters":[{"id":"explicit.stat_4015621042","value":{"min":56.0}},{"id":"explicit.stat_1671376347","value":{"min":26.0}}],"type":"and"}],"status":{"option":"online"},"type":"Crystal Focus"},"sort":{"price":"asc"}}"#);
+        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"}}}},"name":"The Eternal Spark","stats":[{"filters":[{"id":"explicit.stat_4015621042","value":{"min":56.0}},{"id":"explicit.stat_1671376347","value":{"min":26.0}}],"type":"and"}],"status":{"option":"online"},"type":"Crystal Focus"},"sort":{"price":"asc"}}"#);
+    }
+
+    #[test]
+    fn hybrid_lines_toggle_together() {
+        let data = crate::load_data().unwrap();
+        let mut st = super::PanelState::from_text(fixtures::RARE_ITEM.into(), &data);
+        st.filters.iter_mut().for_each(|f| f.enabled = false);
+        let g: Vec<usize> = (0..st.filters.len()).filter(|&i| st.filters[i].hybrid.is_some()).collect();
+        assert_eq!(g.len(), 2);
+        assert_eq!(st.filters[g[0]].hybrid, st.filters[g[1]].hybrid);
+        assert_eq!(st.filters[g[0]].hybrid_label, "\"of Radiance\" T1");
+        st.toggle(g[1]);
+        assert!(st.filters[g[0]].enabled && st.filters[g[1]].enabled);
+        let q = st.trade_query(&data).unwrap().to_json().to_string();
+        assert!(q.contains(r#""stats":[{"filters":[{"id":"explicit.stat_1263695895","value":{"min":13.0}}],"type":"and"},{"filters":[{"id":"explicit.stat_691932474""#), "{q}");
+        st.toggle(g[0]);
+        assert!(!st.filters[g[0]].enabled && !st.filters[g[1]].enabled);
+        // A line already counted by the enabled total elemental pseudo stays off.
+        let ring = "Item Class: Rings\nRarity: Rare\nGale Loop\nRuby Ring\n--------\nItem Level: 75\n--------\n{ Prefix Modifier \"Test\" (Tier: 2) — Life }\n+40(30-49) to maximum Life\n+30(26-30)% to Cold Resistance\n";
+        let mut st = super::PanelState::from_text(ring.into(), &data);
+        let on: Vec<(&str, bool)> = st.filters.iter().map(|f| (f.text.as_str(), f.enabled)).collect();
+        assert_eq!(on, [("+40 to maximum Life", true), ("+30% to Cold Resistance", false), ("+30% total Elemental Resistance", true)]);
+        st.toggle(0);
+        st.toggle(0);
+        assert!(st.filters[0].enabled && !st.filters[1].enabled);
+    }
+
+    #[test]
+    fn hybrid_block_text_never_overlaps() {
+        use eframe::egui;
+        let data = crate::load_data().unwrap();
+        let mut st = super::PanelState::from_text(fixtures::RARE_ITEM.into(), &data);
+        let g: Vec<usize> = (0..st.filters.len()).filter(|&i| st.filters[i].hybrid.is_some()).collect();
+        st.filters[g[0]].enabled = true;
+        st.filters[g[1]].enabled = false;
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420.0, 1400.0));
+        let mut out = None;
+        for _ in 0..3 {
+            let mut o = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
+                super::show(ui, &mut st, None, None, "Standard", true);
+            });
+            o.textures_delta.clear();
+            out = Some(o);
+        }
+        let texts: Vec<(egui::Rect, String)> = out
+            .unwrap()
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((s.shape.visual_bounding_rect().intersect(s.clip_rect), t.galley.text().to_string())),
+                _ => None,
+            })
+            .filter(|(r, _)| r.is_positive())
+            .collect();
+        assert!(texts.iter().any(|t| t.1 == "Also matches the pure mod") && texts.iter().any(|t| t.1 == "\"of Radiance\" T1"));
+        for (i, a) in texts.iter().enumerate() {
+            for b in &texts[i + 1..] {
+                let o = a.0.intersect(b.0);
+                assert!(o.width() < 1.0 || o.height() < 3.0, "text overlap {a:?} {b:?}");
+            }
+        }
     }
 
     const MAGEBLOOD: &str = "Item Class: Belts\nRarity: Unique\nMageblood\nUtility Belt\n--------\nRequires: Level 55\n--------\nItem Level: 82\n--------\nHas 3 Charm Slots (implicit)\n20% of Flask Recovery applied Instantly (implicit)\n--------\nLegacy of Topaz\nLegacy of Basalt\nLegacy of Topaz\nLegacy of Gold\nAll Mage's Legacies have 35% increased effect per duplicate Mage's Legacy you have\n--------\nThe blood of the Mages runs thick\n";
@@ -1702,7 +1952,7 @@ mod tests {
         assert_eq!(rows[2..5], [("Legacy of Topaz \u{d7}2", true, Some(14.0)), ("Legacy of Basalt", true, Some(2.0)), ("Legacy of Gold", true, Some(5.0))]);
         assert!(!rows[0].1 && !rows[1].1, "implicits stay off");
         let q = query(MAGEBLOOD, |_| {});
-        assert_eq!(q, r#"{"query":{"filters":{},"name":"Mageblood","stats":[{"filters":[{"id":"explicit.stat_264262054|14","value":{"min":2.0}},{"id":"explicit.stat_264262054|2"},{"id":"explicit.stat_264262054|5"},{"id":"explicit.stat_3874491706","value":{"min":35.0}}],"type":"and"}],"status":{"option":"online"},"type":"Utility Belt"},"sort":{"price":"asc"}}"#);
+        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"}}}},"name":"Mageblood","stats":[{"filters":[{"id":"explicit.stat_264262054|14","value":{"min":2.0}},{"id":"explicit.stat_264262054|2"},{"id":"explicit.stat_264262054|5"},{"id":"explicit.stat_3874491706","value":{"min":35.0}}],"type":"and"}],"status":{"option":"online"},"type":"Utility Belt"},"sort":{"price":"asc"}}"#);
     }
 
     #[test]

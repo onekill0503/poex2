@@ -37,6 +37,33 @@ static LAST: Mutex<Weak<PriceSnapshot>> = Mutex::new(Weak::new());
 /// Art wanted besides the snapshot's (unique art for Ritual), as (name, URL).
 static EXTRA: Mutex<Want> = Mutex::new(Vec::new());
 
+/// Item data art by name, used when the snapshot's icon is missing or not a PNG on the CDN.
+static FALLBACK: OnceLock<HashMap<String, String>> = OnceLock::new();
+
+pub fn init_fallback(data: &poex2_parser::Data) {
+    use poex2_parser::Ns;
+    FALLBACK.get_or_init(|| {
+        let mut m = HashMap::new();
+        for ns in [Ns::Gem, Ns::Item] {
+            for i in data.all(ns) {
+                if let Some(u) = i.icon.as_deref().filter(|u| png_ok(u)) {
+                    m.entry(i.name.to_string()).or_insert_with(|| u.to_string());
+                }
+            }
+        }
+        m
+    });
+}
+
+fn png_ok(u: &str) -> bool {
+    poex2_types::icon_url_ok(u) && u.starts_with("https://web.poecdn.com/") && u.to_ascii_lowercase().ends_with(".png")
+}
+
+/// The entry's own icon when usable, else the item data's.
+fn pick(icon: Option<&str>, fallback: Option<&String>) -> Option<String> {
+    icon.filter(|u| png_ok(u)).map(str::to_string).or_else(|| fallback.cloned())
+}
+
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -95,7 +122,7 @@ pub fn sync(snap: &Arc<PriceSnapshot>) {
     let want: Want = snap
         .entries
         .iter()
-        .filter_map(|e| Some((e.name.clone(), e.icon.clone()?)))
+        .filter_map(|e| Some((e.name.clone(), pick(e.icon.as_deref(), FALLBACK.get().and_then(|m| m.get(&e.name)))?)))
         .chain(EXTRA.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned())
         .filter(|(n, u)| poex2_types::icon_url_ok(u) && !crate::theme::embedded(n) && seen.insert(n.clone()))
         .collect();
@@ -207,6 +234,17 @@ fn fetch(url: &str, path: &Path, ua: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_fallback_icon() {
+        let own = "https://web.poecdn.com/gen/image/a/Own.png";
+        let data = "https://web.poecdn.com/gen/image/b/LineageTul.png".to_string();
+        assert_eq!(pick(None, Some(&data)), Some(data.clone()));
+        assert_eq!(pick(Some(own), Some(&data)).as_deref(), Some(own));
+        assert_eq!(pick(Some("https://assets.poe.ninja/poe2/items/x.webp"), Some(&data)), Some(data.clone()));
+        assert_eq!(pick(Some("https://web.poecdn.com/x.webp"), Some(&data)), Some(data));
+        assert_eq!(pick(None, None), None);
+    }
 
     #[test]
     fn file_names_are_stable() {

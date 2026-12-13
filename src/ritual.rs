@@ -374,6 +374,7 @@ pub fn scan(shot: &Shot, g: Grid, feet: &[(usize, usize, usize, usize)], arts: &
 static UNIQUES: OnceLock<Vec<(String, String, String)>> = OnceLock::new();
 
 pub fn init(data: &Data) {
+    crate::icons::init_fallback(data);
     UNIQUES.get_or_init(|| {
         let mut seen = std::collections::HashSet::new();
         data.all(Ns::Unique)

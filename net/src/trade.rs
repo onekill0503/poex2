@@ -23,6 +23,8 @@ pub struct Query {
     pub name: Option<String>,
     /// Base type.
     pub base: Option<String>,
+    /// Trade category such as "weapon.bow", searched instead of a base.
+    pub category: Option<&'static str>,
     pub stats: Vec<StatQuery>,
     pub ilvl_min: Option<u32>,
     pub corrupted: Option<bool>,
@@ -78,6 +80,9 @@ impl Query {
             type_f.insert("rarity".into(), json!({ "option": "nonunique" }));
         } else if self.unique {
             type_f.insert("rarity".into(), json!({ "option": "unique" }));
+        }
+        if let Some(c) = self.category {
+            type_f.insert("category".into(), json!({ "option": c }));
         }
         if let Some(l) = self.ilvl_min {
             type_f.insert("ilvl".into(), json!({ "min": l }));
