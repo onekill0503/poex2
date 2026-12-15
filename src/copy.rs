@@ -40,7 +40,8 @@ pub fn on_hotkey(advanced: bool, waystone: bool, tx: Sender<Copied>, ctx: eframe
     let cursor = win::cursor_in_game().unwrap_or((0, 0));
     std::thread::spawn(move || {
         let _busy = Busy(&BUSY);
-        if let Some(text) = run(advanced) {
+        // Always the advanced copy: only its mod headers tell hybrid lines, tiers and mod kinds apart.
+        if let Some(text) = run(true) {
             let _ = tx.send(Copied { text, cursor, advanced, waystone });
             ctx.request_repaint_of(eframe::egui::ViewportId::ROOT);
         }

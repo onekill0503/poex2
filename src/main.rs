@@ -479,7 +479,7 @@ impl eframe::App for App {
         let ex = self.exchange.snapshot();
         let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), ex.as_deref(), &league, panel.advanced);
         // The overlay never takes focus, so typed values reach it through the keyboard hook.
-        win::capture_keys(ctx.egui_wants_keyboard_input());
+        win::capture_keys(true);
         if search {
             match self.data.as_ref().map_err(Clone::clone).and_then(|d| Ok((panel.state.trade_query(d)?, d))) {
                 Err(e) => {

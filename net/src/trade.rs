@@ -26,6 +26,8 @@ pub struct Query {
     /// Trade category such as "weapon.bow", searched instead of a base.
     pub category: Option<&'static str>,
     pub stats: Vec<StatQuery>,
+    /// `equipment_filters` ranges by key, e.g. ("dps", Some(280.0), None).
+    pub equipment: Vec<(&'static str, Option<f64>, Option<f64>)>,
     pub ilvl_min: Option<u32>,
     pub corrupted: Option<bool>,
     /// Normal, magic and rare items: only non-unique, not mirrored, not sanctified (as EE2).
@@ -97,7 +99,23 @@ impl Query {
                 misc.insert("sanctified".into(), json!({ "option": "false" }));
             }
         }
+        let mut equip = Map::new();
+        for (k, min, max) in &self.equipment {
+            let mut r = Map::new();
+            if let Some(v) = min {
+                r.insert("min".into(), json!(v));
+            }
+            if let Some(v) = max {
+                r.insert("max".into(), json!(v));
+            }
+            if !r.is_empty() {
+                equip.insert((*k).into(), Value::Object(r));
+            }
+        }
         let mut filters = Map::new();
+        if !equip.is_empty() {
+            filters.insert("equipment_filters".into(), json!({ "filters": equip }));
+        }
         if !type_f.is_empty() {
             filters.insert("type_filters".into(), json!({ "filters": type_f }));
         }
@@ -105,7 +123,7 @@ impl Query {
             filters.insert("misc_filters".into(), json!({ "filters": misc }));
         }
 
-        let mut q = json!({ "status": { "option": "online" }, "stats": stats, "filters": filters });
+        let mut q = json!({ "status": { "option": "available" }, "stats": stats, "filters": filters });
         if let Some(n) = &self.name {
             q["name"] = json!(n);
         }
@@ -494,6 +512,7 @@ mod tests {
                 StatQuery { ids: vec!["explicit.b".into(), "fractured.b".into()], min: Some(10.0), max: Some(20.0) },
                 StatQuery { ids: vec!["explicit.c|2".into()], min: None, max: None },
             ],
+            equipment: vec![("dps", Some(280.0), None), ("ar", Some(100.0), Some(200.0)), ("es", None, None)],
             ilvl_min: Some(80),
             corrupted: Some(false),
             non_unique: true,
@@ -501,7 +520,7 @@ mod tests {
         };
         let want = json!({
             "query": {
-                "status": { "option": "online" },
+                "status": { "option": "available" },
                 "type": "Rider Bow",
                 "stats": [
                     { "type": "and", "filters": [{ "id": "explicit.a", "value": { "min": 51.3 } }, { "id": "explicit.c|2" }] },
@@ -511,6 +530,7 @@ mod tests {
                     ] }
                 ],
                 "filters": {
+                    "equipment_filters": { "filters": { "dps": { "min": 280.0 }, "ar": { "min": 100.0, "max": 200.0 } } },
                     "type_filters": { "filters": { "rarity": { "option": "nonunique" }, "ilvl": { "min": 80 } } },
                     "misc_filters": { "filters": { "corrupted": { "option": "false" }, "mirrored": { "option": "false" }, "sanctified": { "option": "false" } } }
                 }
