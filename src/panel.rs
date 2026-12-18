@@ -2361,7 +2361,7 @@ mod tests {
         let before = st.filters[i].min.clone();
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(396.0, 1600.0));
-        let mut frame = |st: &mut super::PanelState, events: Vec<egui::Event>, focused: bool| {
+        let frame = |st: &mut super::PanelState, events: Vec<egui::Event>, focused: bool| {
             let mut o = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), events, focused, ..Default::default() }, |ui| {
                 ui.set_width(372.0);
                 super::show(ui, st, None, None, "Standard", true);
