@@ -32,6 +32,8 @@ pub struct Query {
     pub corrupted: Option<bool>,
     /// Normal, magic and rare items: only non-unique, not mirrored, not sanctified (as EE2).
     pub non_unique: bool,
+    /// Exact rarity ("normal", "magic") in place of any non-unique: a craft base.
+    pub rarity: Option<&'static str>,
     /// Uniques of `base` whatever their name (an unidentified unique).
     pub unique: bool,
 }
@@ -78,7 +80,9 @@ impl Query {
         }
 
         let mut type_f = Map::new();
-        if self.non_unique {
+        if let Some(r) = self.rarity {
+            type_f.insert("rarity".into(), json!({ "option": r }));
+        } else if self.non_unique {
             type_f.insert("rarity".into(), json!({ "option": "nonunique" }));
         } else if self.unique {
             type_f.insert("rarity".into(), json!({ "option": "unique" }));

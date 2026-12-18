@@ -46,7 +46,7 @@ pub fn init_fallback(data: &poex2_parser::Data) {
         let mut m = HashMap::new();
         for ns in [Ns::Gem, Ns::Item] {
             for i in data.all(ns) {
-                if let Some(u) = i.icon.as_deref().filter(|u| png_ok(u)) {
+                if let Some(u) = i.icon.as_deref().filter(|u| icon_ok(u)) {
                     m.entry(i.name.to_string()).or_insert_with(|| u.to_string());
                 }
             }
@@ -55,13 +55,17 @@ pub fn init_fallback(data: &poex2_parser::Data) {
     });
 }
 
-fn png_ok(u: &str) -> bool {
-    poex2_types::icon_url_ok(u) && u.starts_with("https://web.poecdn.com/") && u.to_ascii_lowercase().ends_with(".png")
+/// GGG's PNG art, or poe.ninja's WebP art for items GGG does not list yet.
+fn icon_ok(u: &str) -> bool {
+    let l = u.to_ascii_lowercase();
+    poex2_types::icon_url_ok(u)
+        && ((l.starts_with("https://web.poecdn.com/") && l.ends_with(".png")) || (l.starts_with("https://assets.poe.ninja/") && l.ends_with(".webp")))
 }
 
-/// The entry's own icon when usable, else the item data's.
+/// The entry's own GGG art, else the item data's, else poe.ninja's.
 fn pick(icon: Option<&str>, fallback: Option<&String>) -> Option<String> {
-    icon.filter(|u| png_ok(u)).map(str::to_string).or_else(|| fallback.cloned())
+    let icon = icon.filter(|u| icon_ok(u));
+    icon.filter(|u| u.starts_with("https://web.poecdn.com/")).or(fallback.map(String::as_str)).or(icon).map(str::to_string)
 }
 
 fn state() -> MutexGuard<'static, State> {
@@ -216,10 +220,30 @@ fn run(rx: &Receiver<Want>, dir: &Path, ua: &str, repaint: &dyn Fn()) {
     }
 }
 
+/// Icons are cached as PNG, the one format the rest of the app reads.
+fn webp_to_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut d = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let (w, h) = d.dimensions();
+    if w > 2048 || h > 2048 {
+        return Err("icon too large".into());
+    }
+    let mut buf = vec![0; d.output_buffer_size().ok_or("bad WebP")?];
+    d.read_image(&mut buf).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, w, h);
+    e.set_color(if d.has_alpha() { png::ColorType::Rgba } else { png::ColorType::Rgb });
+    e.set_depth(png::BitDepth::Eight);
+    e.write_header().and_then(|mut wr| wr.write_image_data(&buf)).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 /// Downloads, checks it decodes as a PNG, then writes via a temp file so a partial file is never
 /// taken for an icon.
 fn fetch(url: &str, path: &Path, ua: &str) -> Result<(), String> {
-    let bytes = poex2_net::fetch_icon(url, ua)?;
+    let mut bytes = poex2_net::fetch_icon(url, ua)?;
+    if bytes.starts_with(b"RIFF") {
+        bytes = webp_to_png(&bytes)?;
+    }
     crate::theme::decode_png(&bytes).ok_or("not a PNG")?;
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -236,6 +260,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn webp_becomes_png() {
+        let rgba: Vec<u8> = (0..16).map(|i| i * 16).collect();
+        let mut webp = Vec::new();
+        image_webp::WebPEncoder::new(&mut webp).encode(&rgba, 2, 2, image_webp::ColorType::Rgba8).unwrap();
+        let png = super::webp_to_png(&webp).unwrap();
+        assert_eq!(crate::theme::decode_png(&png).unwrap(), ([2, 2], rgba));
+        if let Ok(p) = std::env::var("POEX2_WEBP") {
+            let png = super::webp_to_png(&std::fs::read(p).unwrap()).unwrap();
+            assert!(crate::theme::decode_png(&png).is_some());
+        }
+    }
+
+    #[test]
     fn picks_fallback_icon() {
         let own = "https://web.poecdn.com/gen/image/a/Own.png";
         let data = "https://web.poecdn.com/gen/image/b/LineageTul.png".to_string();
@@ -244,6 +281,8 @@ mod tests {
         assert_eq!(pick(Some("https://assets.poe.ninja/poe2/items/x.webp"), Some(&data)), Some(data.clone()));
         assert_eq!(pick(Some("https://web.poecdn.com/x.webp"), Some(&data)), Some(data));
         assert_eq!(pick(None, None), None);
+        let ninja = "https://assets.poe.ninja/poe2/items/stackablecurrency/bloodmooncurrencyitem.webp";
+        assert_eq!(pick(Some(ninja), None).as_deref(), Some(ninja));
     }
 
     #[test]

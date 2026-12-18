@@ -500,7 +500,10 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        win::feed_keys(raw_input);
+        // eframe runs this hook for every viewport; captured keys belong to the overlay only.
+        if raw_input.viewport_id == egui::ViewportId::ROOT {
+            win::feed_keys(raw_input);
+        }
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -639,6 +642,26 @@ fn parse(s: &str, fallback: &str) -> HotKey {
     })
 }
 
+/// Two copies would both hook the keyboard, and the one in front takes keys meant for the other's card.
+/// After an update the old copy may still be closing, so the new one waits for it.
+#[cfg(windows)]
+fn first_instance(wait: bool) -> bool {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    for _ in 0..if wait { 50 } else { 1 } {
+        // Held until the process exits.
+        let held = unsafe { CreateMutexW(None, true, windows::core::w!("Local\\poex2-single-instance")) };
+        if held.is_ok() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+            return true;
+        }
+        if let Ok(h) = held {
+            let _ = unsafe { windows::Win32::Foundation::CloseHandle(h) };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    false
+}
+
 fn main() -> eframe::Result {
     if std::env::args().any(|a| a == "--mock") || !cfg!(any(windows, target_os = "macos")) {
         let mut viewport = main_window("PoEx2 (mock)");
@@ -658,7 +681,12 @@ fn main() -> eframe::Result {
             }),
         );
     }
-    update::clean_up(std::env::args().any(|a| a == update::UPDATED_ARG));
+    let updated = std::env::args().any(|a| a == update::UPDATED_ARG);
+    #[cfg(windows)]
+    if !first_instance(updated) {
+        return Ok(());
+    }
+    update::clean_up(updated);
     // Parsed while the window and GL context come up; the reveal data is warmed for the first check.
     let data = std::thread::spawn(|| {
         let data = load_data();

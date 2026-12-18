@@ -246,6 +246,10 @@ mod imp {
             let _ = unsafe { SetForegroundWindow(poe) };
             return;
         }
+        if fg.0.is_null() && !poe.0.is_null() && CAPTURE.load(Relaxed) {
+            // A click on the card can leave no active window; `keep_game_active` hands it back.
+            return;
+        }
         let game_fg = !poe.0.is_null() && fg == poe && !unsafe { IsIconic(poe) }.as_bool();
         let show = game_fg || (!ov.0.is_null() && fg == ov);
         if !ov.0.is_null() {
@@ -439,9 +443,23 @@ mod imp {
         unsafe { CallNextHookEx(None, code, wp, lp) }
     }
 
+    /// A click on the card can deactivate the game without activating anything, and with no
+    /// active window Windows sends typed keys nowhere, not even to the keyboard hook.
+    /// Nothing is active then, so taking the game back is allowed.
+    fn keep_game_active() {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_millis(30));
+            let poe = h(&POE);
+            if CAPTURE.load(Relaxed) && !poe.0.is_null() && unsafe { GetForegroundWindow() }.0.is_null() {
+                let _ = unsafe { SetForegroundWindow(poe) };
+            }
+        });
+    }
+
     /// Must run on the thread that pumps messages (the UI thread).
     pub fn install(ctx: eframe::egui::Context) {
         let _ = CTX.set(ctx);
+        keep_game_active();
         let (tx, rx) = channel();
         let _ = JOBS.set(tx);
         std::thread::spawn(move || rx.into_iter().for_each(|j| guarded("job", || run(j))));

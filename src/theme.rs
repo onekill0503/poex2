@@ -713,17 +713,55 @@ pub(crate) fn value_chip(ui: &mut egui::Ui, s: &mut String, id: Id, hint: &str, 
         .stroke(Stroke::new(1.0, stroke))
         .corner_radius(2)
         .inner_margin(Margin::symmetric(6, 2));
-    ui.add(
+    let mut r = ui.add(
         egui::TextEdit::singleline(s)
             .id(id)
             .frame(frame)
             .font(semi(13.0))
             .text_color(FAINT.lerp_to_gamma(TEXT, on))
             .hint_text(txt(hint, 12.0, FAINT))
-            .desired_width(34.0)
+            .desired_width(40.0)
             .align(Align2::RIGHT_CENTER),
     )
-    .on_hover_cursor(egui::CursorIcon::Text)
+    .on_hover_cursor(egui::CursorIcon::Text);
+    // The wheel steps the value: the mouse always reaches the overlay, typed keys may not.
+    if r.hovered() {
+        let (dy, big) = ui.input_mut(|i| {
+            i.smooth_scroll_delta = egui::Vec2::ZERO;
+            let dy: f32 = i.events.iter().filter_map(|e| if let egui::Event::MouseWheel { delta, .. } = e { Some(delta.y) } else { None }).sum();
+            (dy, i.modifiers.shift)
+        });
+        if dy != 0.0
+            && let Some(v) = nudge(s, dy > 0.0, big)
+        {
+            *s = v;
+            r.mark_changed();
+        }
+    }
+    r
+}
+
+/// `s` one step up or down: 1, or 0.1 for decimals; ten times that with `big`. Empty counts as 0.
+fn nudge(s: &str, up: bool, big: bool) -> Option<String> {
+    let t = s.trim();
+    let v: f64 = if t.is_empty() { 0.0 } else { t.parse().ok()? };
+    let dec = t.contains('.');
+    let step = if dec { 0.1 } else { 1.0 } * if big { 10.0 } else { 1.0 } * if up { 1.0 } else { -1.0 };
+    let n = v + step;
+    Some(if dec { format!("{n:.1}") } else { format!("{}", n.round() as i64) })
+}
+
+#[cfg(test)]
+mod nudge_tests {
+    #[test]
+    fn steps() {
+        use super::nudge;
+        assert_eq!(nudge("39", true, false).as_deref(), Some("40"));
+        assert_eq!(nudge("39", false, true).as_deref(), Some("29"));
+        assert_eq!(nudge("1.5", true, false).as_deref(), Some("1.6"));
+        assert_eq!(nudge("", true, false).as_deref(), Some("1"));
+        assert_eq!(nudge("abc", true, false), None);
+    }
 }
 
 /// Small uppercase tag; clickable when `cycle` (cycles how the mod is matched).

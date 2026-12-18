@@ -109,6 +109,8 @@ pub struct StatFilter {
     prop: Option<Prop>,
     /// Has a trade stat to search (false rows make the search fail when on).
     tradable: bool,
+    /// Mod tier from the advanced copy; 1 is the best.
+    tier: Option<u32>,
 }
 
 impl StatFilter {
@@ -135,6 +137,10 @@ pub struct PanelState {
     lookup: Lookup,
     /// Each filter's initial (enabled, min, max, match), restored by reset.
     defaults: Vec<(bool, String, String, MatchAs)>,
+    /// Which filters the craft-base check turns on; `None` when the item is no craft base.
+    base_on: Option<Vec<bool>>,
+    /// Pricing the item as a craft base: exact base, rarity and item level, best mods only.
+    base_mode: bool,
 }
 
 /// What the popup shows from the snapshots, built once per snapshot pair rather than per frame.
@@ -271,6 +277,7 @@ impl PanelState {
                         feeds: Vec::new(),
                         prop: None,
                         tradable: data.is_some_and(|d| !d.stat(s.stat).trade_ids(m.kind).is_empty()),
+                        tier: m.tier,
                     });
                 }
             }
@@ -306,10 +313,10 @@ impl PanelState {
                         feeds: Vec::new(),
                         prop: None,
                         tradable: true,
+                        tier: None,
                     });
                 }
                 link_pseudo(&mut filters, d);
-                rare_defaults(&mut filters, d);
             }
             let props = props(it);
             // As EE2's removeUsedStats: the weapon's local damage, speed and crit lines are in its DPS.
@@ -346,7 +353,13 @@ impl PanelState {
                 feeds: Vec::new(),
                 prop: Some(p.prop),
                 tradable: true,
+                tier: None,
             }));
+            if matches!(it.rarity, Rarity::Magic | Rarity::Rare)
+                && let Some(d) = data
+            {
+                rare_defaults(&mut filters, d);
+            }
         }
         // As EE2: an uncorrupted item is priced against uncorrupted ones.
         let corrupted = match &item {
@@ -365,9 +378,63 @@ impl PanelState {
             guess: None,
             lookup: Lookup::default(),
             defaults: filters.iter().map(|f| (f.enabled, f.min.clone(), f.max.clone(), f.match_as)).collect(),
+            base_on: None,
+            base_mode: false,
             filters,
         }
+        .with_base_check()
     }
+
+    /// EE2's base item preset for normal and magic gear; normal items open with it.
+    fn with_base_check(mut self) -> Self {
+        let Ok(it) = &self.item else { return self };
+        let base = matches!(it.rarity, Rarity::Normal | Rarity::Magic)
+            && !it.unidentified
+            && !it.corrupted
+            && !it.unmodifiable
+            && it.item_level.is_some()
+            && it.category().and_then(trade_category).is_some();
+        if base {
+            self.base_on = Some(self.filters.iter().map(base_default).collect());
+            if it.rarity == Rarity::Normal {
+                self.set_mode(true);
+            }
+        }
+        self
+    }
+
+    /// Switches between the mod check and the craft-base check, each with its own defaults.
+    fn set_mode(&mut self, base: bool) {
+        self.base_mode = base && self.base_on.is_some();
+        self.reset();
+    }
+
+    /// The default on/off of each row in the current mode; rows off by default are folded away.
+    fn default_on(&self, i: usize) -> bool {
+        match &self.base_on {
+            Some(b) if self.base_mode => b[i],
+            _ => self.defaults[i].0,
+        }
+    }
+}
+
+/// EE2's exact filters: explicit tier 1 and 2 mods and the base's own lines (implicits, runes,
+/// enchants); crafted, desecrated, pseudo and property rows off.
+fn base_default(f: &StatFilter) -> bool {
+    f.tradable
+        && !f.pseudo
+        && f.prop.is_none()
+        && match f.kind {
+            ModKind::Explicit => f.tier.is_some_and(|t| t <= 2),
+            ModKind::Crafted | ModKind::Desecrated | ModKind::Fractured => false,
+            _ => true,
+        }
+}
+
+/// Item level past which a base gains nothing (EE2's maxUsefulItemLevel).
+fn useful_ilvl(it: &ParsedItem) -> u32 {
+    let cap = if matches!(it.category(), Some("Wand" | "Staff")) { 81 } else { 82 };
+    it.item_level.unwrap_or(0).min(cap)
 }
 
 /// The roll less 10%, rounded down: EE2's default stat range.
@@ -516,8 +583,8 @@ pub(crate) fn props(it: &ParsedItem) -> Vec<PropRoll> {
 const DEFAULT_PSEUDO: [&str; 3] = ["#% total Elemental Resistance", "#% total to Chaos Resistance", "+# total maximum Life"];
 const DEFAULT_STATS: [&str; 3] = ["base_chaos_damage_resistance_%", "base_maximum_life", "base_movement_velocity_+%"];
 
-/// EE2's defaults for magic and rare items: resistance and life totals and movement speed on,
-/// every other mod off, so a first search finds listings.
+/// EE2's defaults for magic and rare items: resistance and life totals, movement speed and
+/// tier 1-2 explicits on; the rest off, so a first search still finds listings.
 fn rare_defaults(filters: &mut [StatFilter], data: &Data) {
     let rf = |f: &StatFilter| f.stat.map_or("", |s| &*data.stat(s).ref_name);
     let on = |f: &StatFilter| f.pseudo && DEFAULT_PSEUDO.contains(&rf(f));
@@ -526,9 +593,13 @@ fn rare_defaults(filters: &mut [StatFilter], data: &Data) {
         .filter(|(p, _)| filters.iter().any(|f| on(f) && rf(f) == *p))
         .flat_map(|(_, parts)| parts.iter().map(|x| x.0))
         .collect();
+    let weapon = filters.iter().any(|f| f.prop.is_some_and(|p| p.weapon()));
     for f in filters.iter_mut().filter(|f| f.prop.is_none()) {
         let id = f.stat.and_then(|s| data.stat(s).id.as_deref());
-        f.enabled = on(f) || (!f.pseudo && f.kind.is_explicit_like() && (f.option.is_some() || id.is_some_and(|i| DEFAULT_STATS.contains(&i) && !fed.contains(&i))));
+        let counted = id.is_some_and(|i| fed.contains(&i) || (weapon && WEAPON_LOCAL.contains(&i)));
+        // Tier 1 and 2 explicits are what the item is worth; pseudo totals and DPS cover the rest.
+        let top = f.kind == ModKind::Explicit && f.tier.is_some_and(|t| t <= 2) && !counted;
+        f.enabled = on(f) || (!f.pseudo && f.kind.is_explicit_like() && (top || f.option.is_some() || id.is_some_and(|i| DEFAULT_STATS.contains(&i) && !counted)));
     }
 }
 
@@ -574,10 +645,19 @@ impl PanelState {
 
     /// Back to the defaults the panel opened with.
     fn reset(&mut self) {
-        for (f, (on, min, max, m)) in self.filters.iter_mut().zip(&self.defaults) {
-            (f.enabled, f.match_as, f.show_max) = (*on, *m, false);
+        for i in 0..self.filters.len() {
+            let on = self.default_on(i);
+            let (_, min, max, m) = &self.defaults[i];
+            let f = &mut self.filters[i];
+            (f.enabled, f.match_as, f.show_max) = (on, *m, false);
             f.min.clone_from(min);
             f.max.clone_from(max);
+        }
+        self.by_base = self.base_mode;
+        self.ilvl_on = self.base_mode;
+        if let Ok(it) = &self.item {
+            let l = if self.base_mode { Some(useful_ilvl(it)) } else { it.item_level };
+            self.ilvl_min = l.map(|l| l.to_string()).unwrap_or_default();
         }
     }
 }
@@ -885,6 +965,9 @@ impl PanelState {
                     q.base = it.info.as_ref().map(|b| b.name.to_string()).or(it.base_line.clone());
                 }
                 q.non_unique = true;
+                if self.base_mode {
+                    q.rarity = Some(if it.rarity == Rarity::Normal { "normal" } else { "magic" });
+                }
                 q.ilvl_min = self.ilvl_on.then(|| self.ilvl_min.trim().parse().ok()).flatten();
             }
             _ => return Err("Trade search covers gear only.".into()),
@@ -1368,7 +1451,7 @@ fn mod_rows(ui: &mut egui::Ui, filters: &mut [StatFilter], rows: &[usize], base:
 }
 
 /// `value_chip`'s width (its desired width includes the frame margin).
-const CHIP_W: f32 = 34.0;
+const CHIP_W: f32 = 40.0;
 const SEP_W: f32 = 10.0;
 /// Min chip, max chip and their separators; the item spacing inside is 2.
 const VALUES_W: f32 = CHIP_W * 2.0 + SEP_W * 2.0 + 6.0;
@@ -1468,7 +1551,24 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
             continue;
         }
         section(ui, label, group.iter().filter(|&&i| st.filters[i].enabled).count(), group.len());
-        hit = hit.or(mod_rows(ui, &mut st.filters, &group, base));
+        // As EE2: rows off by default fold away, one click from being added.
+        let (shown, folded): (Vec<usize>, Vec<usize>) = group.iter().partition(|&&i| unique || st.default_on(i));
+        hit = hit.or(mod_rows(ui, &mut st.filters, &shown, base));
+        if !folded.is_empty() {
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    let n = folded.len();
+                    let on = folded.iter().filter(|&&i| st.filters[i].enabled).count();
+                    let label = if on > 0 { format!("{n} more \u{b7} {on} on") } else { format!("{n} more") };
+                    disclosure(ui, base.with(("more", s, st.base_mode)), &label, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        hit = hit.or(mod_rows(ui, &mut st.filters, &folded, base));
+                    });
+                });
+            });
+        }
     }
     ui.spacing_mut().item_spacing.y = 6.0;
     if fixed > 0 {
@@ -1564,6 +1664,25 @@ fn section(ui: &mut egui::Ui, label: &str, on: usize, n: usize) {
 /// "3 of 9 on" with the all / none / reset quick actions.
 fn filter_head(ui: &mut egui::Ui, st: &mut PanelState, n: usize) {
     let on = st.filters.iter().filter(|f| f.enabled).count();
+    if st.base_on.is_some() {
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (base, label, tip) in [(false, "Mods", "Price the item by its mods"), (true, "Craft base", "Price it as a base to craft on: exact base, rarity and item level, tier 1-2 mods")] {
+                let sel = st.base_mode == base;
+                let c = if sel { ACCENT } else { FAINT };
+                let b = egui::Button::new(txt(label, 11.5, c))
+                    .fill(if sel { ACCENT.gamma_multiply(0.10) } else { Color32::TRANSPARENT })
+                    .stroke(if sel { Stroke::new(1.0, ACCENT.gamma_multiply(0.35)) } else { Stroke::NONE })
+                    .corner_radius(2);
+                if ui.add(b).on_hover_text(tip).clicked() && !sel {
+                    st.set_mode(base);
+                    st.search = Search::Idle;
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
     ui.horizontal(|ui| {
         ui.add_space(10.0);
         ui.label(txt(format!("{on} of {n} on"), 11.0, if on == 0 { AMBER } else { FAINT }));
@@ -2080,6 +2199,27 @@ mod tests {
     }
 
     #[test]
+    fn craft_base_check() {
+        let data = crate::load_data().unwrap();
+        let q: serde_json::Value = serde_json::from_str(&query(fixtures::NORMAL_ITEM, |st| assert!(st.base_mode))).unwrap();
+        let f = &q["query"]["filters"]["type_filters"]["filters"];
+        assert_eq!(f["rarity"]["option"], "normal");
+        assert_eq!(f["ilvl"]["min"], 81);
+        assert!(f.get("category").is_none());
+        assert_eq!(q["query"]["type"], "Divine Crown");
+        // Magic opens on the mod check and switches to the base check and back.
+        let mut st = super::PanelState::from_text(fixtures::MAGIC_ITEM.into(), &data);
+        assert!(st.base_on.is_some() && !st.base_mode);
+        st.set_mode(true);
+        let q = st.trade_query(&data).unwrap().to_json();
+        assert_eq!(q["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "magic");
+        assert!(st.filters.iter().all(|f| !f.enabled || (f.prop.is_none() && !f.pseudo)));
+        st.set_mode(false);
+        assert!(!st.by_base && !st.ilvl_on);
+        assert!(super::PanelState::from_text(fixtures::RARE_ITEM.into(), &data).base_on.is_none());
+    }
+
+    #[test]
     fn rare_query() {
         let q = query(fixtures::RARE_ITEM, |st| {
             st.ilvl_on = true;
@@ -2212,6 +2352,49 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn typing_into_min_chip() {
+        use eframe::egui;
+        let data = crate::load_data().unwrap();
+        let mut st = super::PanelState::from_text(fixtures::RARE_ITEM.into(), &data);
+        let i = (0..st.filters.len()).find(|&i| st.default_on(i) && st.filters[i].prop.is_none() && st.filters[i].has_roll).unwrap();
+        let before = st.filters[i].min.clone();
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(396.0, 1600.0));
+        let mut frame = |st: &mut super::PanelState, events: Vec<egui::Event>, focused: bool| {
+            let mut o = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), events, focused, ..Default::default() }, |ui| {
+                ui.set_width(372.0);
+                super::show(ui, st, None, None, "Standard", true);
+            });
+            o.textures_delta.clear();
+            o
+        };
+        let mut chip = None;
+        for _ in 0..3 {
+            let o = frame(&mut st, vec![], false);
+            chip = o.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == before && s.shape.visual_bounding_rect().left() > 200.0 => Some(s.shape.visual_bounding_rect().center()),
+                _ => None,
+            });
+        }
+        let p = chip.expect("min chip drawn");
+        let press = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(&mut st, vec![egui::Event::PointerMoved(p)], false);
+        frame(&mut st, vec![press(true)], false);
+        frame(&mut st, vec![press(false)], false);
+        eprintln!("focus after click: {:?}", ctx.memory(|m| m.focused()));
+        let key = |k, pressed| egui::Event::Key { key: k, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        let mut ev = vec![key(egui::Key::End, true), key(egui::Key::End, false)];
+        for _ in 0..6 {
+            ev.push(key(egui::Key::Backspace, true));
+            ev.push(key(egui::Key::Backspace, false));
+        }
+        frame(&mut st, ev, true);
+        frame(&mut st, vec![egui::Event::Text("7".into())], true);
+        frame(&mut st, vec![], true);
+        assert_eq!(st.filters[i].min, "7", "was {before}");
+    }
+
     fn assert_no_overlap(texts: &[(eframe::egui::Rect, String)]) {
         for (i, a) in texts.iter().enumerate() {
             for b in &texts[i + 1..] {
@@ -2312,7 +2495,7 @@ mod tests {
         let mut st = super::PanelState::from_text(fixtures::RARE_ITEM.into(), &data);
         let on = |st: &super::PanelState| st.filters.iter().filter(|f| f.enabled).map(|f| f.text.clone()).collect::<Vec<_>>();
         let defaults = on(&st);
-        assert_eq!(defaults, ["Total DPS: 173", "Elemental DPS: 103"]);
+        assert_eq!(defaults, ["+57 to Accuracy Rating", "15% increased Light Radius", "Total DPS: 173", "Elemental DPS: 103"]);
         st.set_all(true);
         assert_eq!(on(&st).len(), st.filters.len());
         st.set_all(false);
