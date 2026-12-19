@@ -480,6 +480,8 @@ impl eframe::App for App {
         let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), ex.as_deref(), &league, panel.advanced);
         // The overlay never takes focus, so typed values reach it through the keyboard hook.
         win::capture_keys(true);
+        // Typed keys come from the hook, so the overlay never asks Windows for an input method.
+        ctx.output_mut(|o| o.ime = None);
         if search {
             match self.data.as_ref().map_err(Clone::clone).and_then(|d| Ok((panel.state.trade_query(d)?, d))) {
                 Err(e) => {

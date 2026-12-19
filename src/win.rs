@@ -540,7 +540,7 @@ mod imp {
         Some((p.x - x, p.y - y))
     }
 
-    /// Toggles only WS_EX_TRANSPARENT; winit's switch drops WS_EX_LAYERED, which flickers and blackens the overlay.
+    /// Toggles only WS_EX_TRANSPARENT (and keeps WS_EX_NOACTIVATE); winit's switch drops WS_EX_LAYERED, which flickers and blackens the overlay.
     pub fn set_passthrough(_ctx: &eframe::egui::Context, on: bool) {
         PASSTHROUGH.store(on, Relaxed);
         let ov = overlay();
@@ -550,7 +550,9 @@ mod imp {
         let (layered, transparent) = (WS_EX_LAYERED.0 as isize, WS_EX_TRANSPARENT.0 as isize);
         unsafe {
             let ex = GetWindowLongPtrW(ov, GWL_EXSTYLE);
-            let want = (ex | layered) & !transparent | if on { transparent } else { 0 };
+            // NOACTIVATE: a click on the card must not take activation from the game, which
+            // would close the game's item tooltip and leave no window to send typed keys to.
+            let want = (ex | layered | WS_EX_NOACTIVATE.0 as isize) & !transparent | if on { transparent } else { 0 };
             if want != ex {
                 SetWindowLongPtrW(ov, GWL_EXSTYLE, want);
             }
@@ -639,8 +641,13 @@ mod imp {
         let mut seq: Vec<INPUT> = mods.iter().map(|m| key(*m, false)).collect();
         seq.push(key(VIRTUAL_KEY(0x43), false));
         seq.push(key(VIRTUAL_KEY(0x43), true));
-        seq.extend(mods.iter().rev().map(|m| key(*m, true)));
-        unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
+        let size = std::mem::size_of::<INPUT>() as i32;
+        unsafe { SendInput(&seq, size) };
+        // The game drops modifier releases sent in the same batch (EE2 waits too); a lost Alt
+        // release leaves the advanced tooltip pinned.
+        std::thread::sleep(Duration::from_millis(20));
+        let up: Vec<INPUT> = mods.iter().rev().map(|m| key(*m, true)).collect();
+        unsafe { SendInput(&up, size) };
     }
 
     fn tap(vk: VIRTUAL_KEY, ctrl: bool) {
