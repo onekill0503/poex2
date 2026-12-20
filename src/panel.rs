@@ -120,6 +120,9 @@ impl StatFilter {
     }
 }
 
+/// An optional minimum filter: (on, value).
+type Minimum = (bool, String);
+
 pub struct PanelState {
     pub raw: String,
     pub item: Result<ParsedItem, String>,
@@ -141,6 +144,9 @@ pub struct PanelState {
     base_on: Option<Vec<bool>>,
     /// Pricing the item as a craft base: exact base, rarity and item level, best mods only.
     base_mode: bool,
+    /// Quality and rune socket minimums, shown when the item has them.
+    quality: Option<Minimum>,
+    sockets: Option<Minimum>,
 }
 
 /// What the popup shows from the snapshots, built once per snapshot pair rather than per frame.
@@ -380,6 +386,8 @@ impl PanelState {
             defaults: filters.iter().map(|f| (f.enabled, f.min.clone(), f.max.clone(), f.match_as)).collect(),
             base_on: None,
             base_mode: false,
+            quality: None,
+            sockets: None,
             filters,
         }
         .with_base_check()
@@ -388,6 +396,7 @@ impl PanelState {
     /// EE2's base item preset for normal and magic gear; normal items open with it.
     fn with_base_check(mut self) -> Self {
         let Ok(it) = &self.item else { return self };
+        (self.quality, self.sockets) = quality_sockets(it);
         let base = matches!(it.rarity, Rarity::Normal | Rarity::Magic)
             && !it.unidentified
             && !it.corrupted
@@ -429,6 +438,16 @@ fn base_default(f: &StatFilter) -> bool {
             ModKind::Crafted | ModKind::Desecrated | ModKind::Fractured => false,
             _ => true,
         }
+}
+
+/// EE2's quality and socket filters for gear: quality on past 20% (not for rares, whose craft is
+/// mostly done), sockets on past the base's own count or when corrupted.
+fn quality_sockets(it: &ParsedItem) -> (Option<Minimum>, Option<Minimum>) {
+    let gear = it.category().and_then(trade_category).is_some_and(|c| c.starts_with("armour") || c.starts_with("weapon"));
+    let quality = it.quality.filter(|q| gear && *q > 0).map(|q| (q > 20 && it.rarity != Rarity::Rare, q.to_string()));
+    let normal = if matches!(it.category(), Some("Body Armour" | "Two Hand Axe" | "Two Hand Mace" | "Two Hand Sword" | "Crossbow" | "Bow" | "Warstaff" | "Staff" | "Talisman" | "TrapTool")) { 2 } else { 1 };
+    let sockets = it.sockets.filter(|n| gear && *n > 0).map(|n| (n > normal || it.corrupted, n.to_string()));
+    (quality, sockets)
 }
 
 /// Item level past which a base gains nothing (EE2's maxUsefulItemLevel).
@@ -567,9 +586,12 @@ pub(crate) fn props(it: &ParsedItem) -> Vec<PropRoll> {
         }
     } else if trade.starts_with("armour.") && trade != "armour.quiver" && it.rarity != Rarity::Unique {
         // EE2 drops defences of uniques (fixed by the unique itself).
-        for (prop, v) in [(Prop::Armour, p.armour), (Prop::Evasion, p.evasion), (Prop::EnergyShield, p.energy_shield)] {
+        let defences = [(Prop::Armour, p.armour), (Prop::Evasion, p.evasion), (Prop::EnergyShield, p.energy_shield)];
+        // As EE2's isSingleAttrArmour: a hybrid base's defences are each only part of its worth.
+        let single = defences.iter().filter(|d| d.1.is_some()).count() == 1;
+        for (prop, v) in defences {
             if let Some(v) = v {
-                push(prop, q20(f64::from(v)), true, raise);
+                push(prop, q20(f64::from(v)), single, raise);
             }
         }
         if let Some(v) = p.block_chance {
@@ -583,8 +605,8 @@ pub(crate) fn props(it: &ParsedItem) -> Vec<PropRoll> {
 const DEFAULT_PSEUDO: [&str; 3] = ["#% total Elemental Resistance", "#% total to Chaos Resistance", "+# total maximum Life"];
 const DEFAULT_STATS: [&str; 3] = ["base_chaos_damage_resistance_%", "base_maximum_life", "base_movement_velocity_+%"];
 
-/// EE2's defaults for magic and rare items: resistance and life totals, movement speed and
-/// tier 1-2 explicits on; the rest off, so a first search still finds listings.
+/// EE2's defaults for magic and rare items: resistance and life totals and movement speed on,
+/// every other mod off, so a first search finds listings.
 fn rare_defaults(filters: &mut [StatFilter], data: &Data) {
     let rf = |f: &StatFilter| f.stat.map_or("", |s| &*data.stat(s).ref_name);
     let on = |f: &StatFilter| f.pseudo && DEFAULT_PSEUDO.contains(&rf(f));
@@ -597,9 +619,7 @@ fn rare_defaults(filters: &mut [StatFilter], data: &Data) {
     for f in filters.iter_mut().filter(|f| f.prop.is_none()) {
         let id = f.stat.and_then(|s| data.stat(s).id.as_deref());
         let counted = id.is_some_and(|i| fed.contains(&i) || (weapon && WEAPON_LOCAL.contains(&i)));
-        // Tier 1 and 2 explicits are what the item is worth; pseudo totals and DPS cover the rest.
-        let top = f.kind == ModKind::Explicit && f.tier.is_some_and(|t| t <= 2) && !counted;
-        f.enabled = on(f) || (!f.pseudo && f.kind.is_explicit_like() && (top || f.option.is_some() || id.is_some_and(|i| DEFAULT_STATS.contains(&i) && !counted)));
+        f.enabled = on(f) || (!f.pseudo && f.kind.is_explicit_like() && (f.option.is_some() || id.is_some_and(|i| DEFAULT_STATS.contains(&i) && !counted)));
     }
 }
 
@@ -658,6 +678,7 @@ impl PanelState {
         if let Ok(it) = &self.item {
             let l = if self.base_mode { Some(useful_ilvl(it)) } else { it.item_level };
             self.ilvl_min = l.map(|l| l.to_string()).unwrap_or_default();
+            (self.quality, self.sockets) = quality_sockets(it);
         }
     }
 }
@@ -1003,6 +1024,9 @@ impl PanelState {
             }
             q.stats.push(StatQuery { ids, min, max });
         }
+        let min = |f: &Option<Minimum>| f.as_ref().filter(|f| f.0).and_then(|f| f.1.trim().parse().ok());
+        q.quality_min = min(&self.quality);
+        q.sockets_min = min(&self.sockets);
         q.corrupted = match self.corrupted {
             Tri::Any => None,
             Tri::Yes => Some(true),
@@ -1589,6 +1613,26 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
     }
     unknown_lines(ui, st);
     ui.add_space(6.0);
+    if st.quality.is_some() || st.sockets.is_some() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (name, tip, key, f) in [("Quality", "Filter by quality", "quality", &mut st.quality), ("Sockets", "Filter by rune sockets", "sockets", &mut st.sockets)] {
+                let Some((on, v)) = f else { continue };
+                let b = egui::Button::new(txt(name, 12.0, if *on { TEXT } else { FAINT })).frame(false);
+                if ui.add(b).on_hover_text(tip).clicked() {
+                    *on = !*on;
+                }
+                ui.label(txt("\u{2265}", 12.0, FAINT));
+                let a = ui.ctx().animate_bool_with_time(base.with((key, "on")), *on, 0.12);
+                let r = value_chip(ui, v, base.with(key), "", a);
+                if r.gained_focus() || r.changed() {
+                    *on = true;
+                }
+                ui.add_space(6.0);
+            }
+        });
+        ui.add_space(4.0);
+    }
     let mut clicked = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
@@ -2199,6 +2243,20 @@ mod tests {
     }
 
     #[test]
+    fn quality_and_sockets() {
+        // Three sockets on a body armour (two by default): on. Quality 20 on a rare: shown, off.
+        let q: serde_json::Value = serde_json::from_str(&query(fixtures::ARMOUR_HIGH_VALUE_RARE_ITEM, |st| {
+            assert_eq!(st.sockets, Some((true, "3".into())));
+            assert_eq!(st.quality, Some((false, "20".into())));
+        }))
+        .unwrap();
+        assert_eq!(q["query"]["filters"]["equipment_filters"]["filters"]["rune_sockets"]["min"], 3);
+        assert!(q["query"]["filters"]["type_filters"]["filters"].get("quality").is_none());
+        let q: serde_json::Value = serde_json::from_str(&query(fixtures::ARMOUR_HIGH_VALUE_RARE_ITEM, |st| st.quality.as_mut().unwrap().0 = true)).unwrap();
+        assert_eq!(q["query"]["filters"]["type_filters"]["filters"]["quality"]["min"], 20);
+    }
+
+    #[test]
     fn craft_base_check() {
         let data = crate::load_data().unwrap();
         let q: serde_json::Value = serde_json::from_str(&query(fixtures::NORMAL_ITEM, |st| assert!(st.base_mode))).unwrap();
@@ -2330,6 +2388,8 @@ mod tests {
     /// Text shapes of the panel after a few frames at overlay-like width.
     fn panel_texts(st: &mut super::PanelState) -> Vec<(eframe::egui::Rect, String)> {
         use eframe::egui;
+        // Layout checks cover every row, so none is folded away.
+        st.defaults.iter_mut().for_each(|d| d.0 = true);
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(396.0, 1600.0));
         let mut out = None;
@@ -2357,7 +2417,8 @@ mod tests {
         use eframe::egui;
         let data = crate::load_data().unwrap();
         let mut st = super::PanelState::from_text(fixtures::RARE_ITEM.into(), &data);
-        let i = (0..st.filters.len()).find(|&i| st.default_on(i) && st.filters[i].prop.is_none() && st.filters[i].has_roll).unwrap();
+        st.defaults.iter_mut().for_each(|d| d.0 = true);
+        let i = st.filters.iter().position(|f| f.prop.is_none() && f.has_roll && !f.min.is_empty()).unwrap();
         let before = st.filters[i].min.clone();
         let ctx = egui::Context::default();
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(396.0, 1600.0));
@@ -2470,7 +2531,8 @@ mod tests {
     fn defences_at_20_quality() {
         use super::Prop::*;
         let helm = "Item Class: Helmets\nRarity: Rare\nGrim Visage\nHeavy Crown\n--------\nArmour: 250 (augmented)\nEnergy Shield: 90 (augmented)\n--------\nItem Level: 81\n";
-        assert_eq!(props(helm), [(Armour, 300.0, true, true), (EnergyShield, 108.0, true, true)]);
+        // Armour and energy shield on one base: neither alone says what it is worth (EE2).
+        assert_eq!(props(helm), [(Armour, 300.0, false, true), (EnergyShield, 108.0, false, true)]);
         let shield = "Item Class: Shields\nRarity: Rare\nX\nEffigial Tower Shield\n--------\nQuality: +20%\nBlock chance: 26%\nArmour: 150\n--------\nItem Level: 81\n";
         assert_eq!(props(shield), [(Armour, 150.0, true, false), (Block, 26.0, false, false)]);
         assert!(props(fixtures::UNIQUE_ITEM).is_empty(), "EE2 leaves unique defences out");
@@ -2479,7 +2541,7 @@ mod tests {
     #[test]
     fn property_query_uses_equipment_filters() {
         let helm = "Item Class: Helmets\nRarity: Rare\nGrim Visage\nHeavy Crown\n--------\nArmour: 250 (augmented)\nEnergy Shield: 90 (augmented)\n--------\nItem Level: 81\n";
-        let q: serde_json::Value = serde_json::from_str(&query(helm, |_| {})).unwrap();
+        let q: serde_json::Value = serde_json::from_str(&query(helm, |st| st.filters.iter_mut().filter(|f| f.prop.is_some()).for_each(|f| f.enabled = true))).unwrap();
         assert_eq!(q["query"]["filters"]["equipment_filters"], serde_json::json!({ "filters": { "ar": { "min": 270.0 }, "es": { "min": 97.0 } } }));
         let q: serde_json::Value = serde_json::from_str(&query(fixtures::RARE_ITEM, |st| {
             let f = st.filters.iter_mut().find(|f| f.prop == Some(super::Prop::Dps)).unwrap();
@@ -2495,7 +2557,7 @@ mod tests {
         let mut st = super::PanelState::from_text(fixtures::RARE_ITEM.into(), &data);
         let on = |st: &super::PanelState| st.filters.iter().filter(|f| f.enabled).map(|f| f.text.clone()).collect::<Vec<_>>();
         let defaults = on(&st);
-        assert_eq!(defaults, ["+57 to Accuracy Rating", "15% increased Light Radius", "Total DPS: 173", "Elemental DPS: 103"]);
+        assert_eq!(defaults, ["Total DPS: 173", "Elemental DPS: 103"]);
         st.set_all(true);
         assert_eq!(on(&st).len(), st.filters.len());
         st.set_all(false);

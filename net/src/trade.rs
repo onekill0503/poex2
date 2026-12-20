@@ -29,6 +29,9 @@ pub struct Query {
     /// `equipment_filters` ranges by key, e.g. ("dps", Some(280.0), None).
     pub equipment: Vec<(&'static str, Option<f64>, Option<f64>)>,
     pub ilvl_min: Option<u32>,
+    pub quality_min: Option<u32>,
+    /// Rune (augment) sockets.
+    pub sockets_min: Option<u32>,
     pub corrupted: Option<bool>,
     /// Normal, magic and rare items: only non-unique, not mirrored, not sanctified (as EE2).
     pub non_unique: bool,
@@ -93,6 +96,9 @@ impl Query {
         if let Some(l) = self.ilvl_min {
             type_f.insert("ilvl".into(), json!({ "min": l }));
         }
+        if let Some(q) = self.quality_min {
+            type_f.insert("quality".into(), json!({ "min": q }));
+        }
         let mut misc = Map::new();
         if let Some(c) = self.corrupted {
             misc.insert("corrupted".into(), json!({ "option": c.to_string() }));
@@ -115,6 +121,9 @@ impl Query {
             if !r.is_empty() {
                 equip.insert((*k).into(), Value::Object(r));
             }
+        }
+        if let Some(n) = self.sockets_min {
+            equip.insert("rune_sockets".into(), json!({ "min": n }));
         }
         let mut filters = Map::new();
         if !equip.is_empty() {
