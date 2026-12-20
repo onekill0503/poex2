@@ -1,0 +1,1089 @@
+//! Craft page: browse bases and the mods each can get (regular, desecrated, corruption,
+//! bloodmark) with tier ladders and pool shares, plus the essences and augments that fit it
+//! (data from data/mods.json, data/essences.json and data/augments.json).
+use crate::reveal::{self, Base, Db, lord_tint, pretty_tag};
+use crate::theme::{self, ACCENT, BRONZE, FAINT, GOLD_LIGHT, LINE, MUTED, SP_L, SP_M, SP_S, TEXT, WELL, cinzel, cinzel_b, plated, semi, txt};
+use eframe::egui::{self, Align, Color32, FontId, Id, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
+
+const GROUPS: [(&str, &[&str]); 4] = [
+    ("Weapons", &["Claw", "Dagger", "Wand", "One Hand Sword", "One Hand Axe", "One Hand Mace", "Sceptre", "Spear", "Flail", "Talisman", "Bow", "Crossbow", "Staff", "Warstaff", "Two Hand Sword", "Two Hand Axe", "Two Hand Mace", "TrapTool"]),
+    ("Armour", &["Body Armour", "Helmet", "Gloves", "Boots"]),
+    ("Off-hand", &["Quiver", "Focus", "Buckler", "Targe", "CrestShield", "TowerShield"]),
+    ("Jewellery", &["Amulet", "Ring", "Belt"]),
+];
+const LIST_W: f32 = 264.0;
+const IMPLICIT: Color32 = Color32::from_rgb(0x9C, 0xA8, 0xE8);
+const STR: Color32 = Color32::from_rgb(0xC8, 0x5A, 0x4A);
+const DEX: Color32 = Color32::from_rgb(0x7F, 0xB8, 0x6A);
+const INT: Color32 = Color32::from_rgb(0x6A, 0x8F, 0xD8);
+const MAX_ILVL: u32 = 100;
+
+fn class_name(c: &str) -> &str {
+    match c {
+        "Warstaff" => "Quarterstaff",
+        "TowerShield" => "Tower Shield",
+        "CrestShield" => "Crest Shield",
+        "TrapTool" => "Trap",
+        c => c,
+    }
+}
+
+/// The tiers of one mod family (same domain, group, affix and text) that can spawn on a base,
+/// highest level first, with their spawn weights.
+pub struct Family {
+    pub prefix: bool,
+    pub tiers: Vec<(usize, f64)>,
+}
+
+impl Family {
+    /// Index into `tiers` of the best tier an item of `ilvl` can roll.
+    pub fn best(&self, db: &Db, ilvl: u32) -> Option<usize> {
+        self.tiers.iter().position(|(i, _)| db.mods[*i].level <= ilvl)
+    }
+
+    pub fn weight(&self, db: &Db, ilvl: u32) -> f64 {
+        self.tiers.iter().filter(|(i, _)| db.mods[*i].level <= ilvl).map(|(_, w)| w).sum()
+    }
+}
+
+pub fn families(db: &Db, tags: &[String], domain: &str) -> Vec<Family> {
+    let mut by: HashMap<_, Vec<(usize, f64)>> = HashMap::new();
+    for (i, m) in db.mods.iter().enumerate().filter(|(_, m)| m.domain == domain) {
+        let w = m.weight(tags);
+        if w > 0.0 {
+            by.entry((m.group.as_str(), m.affix.as_str(), m.text.as_str(), m.lord.as_deref())).or_default().push((i, w));
+        }
+    }
+    let mut out: Vec<Family> = by
+        .into_iter()
+        .map(|((_, affix, _, _), mut tiers)| {
+            tiers.sort_by(|a, b| db.mods[b.0].level.cmp(&db.mods[a.0].level).then(a.0.cmp(&b.0)));
+            Family { prefix: affix == "prefix", tiers }
+        })
+        .collect();
+    out.sort_by_key(|f| f.tiers[0].0);
+    out
+}
+
+/// Share of the affix pool for each family at `ilvl` (0 when it cannot roll there).
+pub fn shares(db: &Db, fams: &[Family], ilvl: u32) -> Vec<f64> {
+    let w: Vec<f64> = fams.iter().map(|f| f.weight(db, ilvl)).collect();
+    let total = |p: bool| fams.iter().zip(&w).filter(|(f, _)| f.prefix == p).map(|(_, w)| w).sum::<f64>();
+    let (tp, ts) = (total(true), total(false));
+    fams.iter().zip(&w).map(|(f, w)| { let t = if f.prefix { tp } else { ts }; if t > 0.0 { w / t } else { 0.0 } }).collect()
+}
+
+/// A "#" template with each number's range: "+# to Strength", [[5, 8]] -> "+(5–8) to Strength".
+pub fn filled(text: &str, ranges: &[[f64; 2]]) -> String {
+    let mut out = String::new();
+    let mut r = ranges.iter();
+    for ch in text.chars() {
+        match (ch, if ch == '#' { r.next() } else { None }) {
+            (_, Some([a, b])) if a == b => out.push_str(&theme::num(*a)),
+            (_, Some([a, b])) => out.push_str(&format!("({}\u{2013}{})", theme::num(a.min(*b)), theme::num(a.max(*b)))),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn ranges_only(ranges: &[[f64; 2]]) -> String {
+    ranges.iter().map(|[a, b]| if a == b { theme::num(*a) } else { format!("{}\u{2013}{}", theme::num(a.min(*b)), theme::num(a.max(*b))) }).collect::<Vec<_>>().join(" \u{b7} ")
+}
+
+#[derive(Deserialize)]
+pub struct Augment {
+    pub name: String,
+    pub kind: String,
+    #[serde(default)]
+    pub level: Option<u32>,
+    pub fx: Vec<Effect>,
+}
+
+/// What an augment does in one set of base classes.
+#[derive(Deserialize)]
+pub struct Effect {
+    pub classes: Vec<String>,
+    pub text: Vec<String>,
+    #[serde(default)]
+    pub bonded: Vec<String>,
+}
+
+pub fn augments() -> &'static [Augment] {
+    static A: OnceLock<Vec<Augment>> = OnceLock::new();
+    A.get_or_init(|| serde_json::from_slice(&crate::data_file("augments.json", include_bytes!("../data/augments.json"))).unwrap_or_else(|e| {
+        eprintln!("augments.json: {e}");
+        Vec::new()
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct Essence {
+    pub name: String,
+    pub tier: String,
+    /// What using it does, e.g. "Upgrades a Magic item to a Rare item, adding a guaranteed modifier".
+    pub action: String,
+    pub fx: Vec<Effect>,
+}
+
+pub fn essences() -> &'static [Essence] {
+    static E: OnceLock<Vec<Essence>> = OnceLock::new();
+    E.get_or_init(|| serde_json::from_slice(&crate::data_file("essences.json", include_bytes!("../data/essences.json"))).unwrap_or_else(|e| {
+        eprintln!("essences.json: {e}");
+        Vec::new()
+    }))
+}
+
+/// Tier key in essences.json and its label.
+const ESSENCE_TIERS: [(&str, &str); 6] = [("Lesser", "Lesser"), ("Essence", "Normal"), ("Greater", "Greater"), ("Perfect", "Perfect"), ("Special", "Special"), ("Alloy", "Alloy")];
+
+/// Essences that work on a base class with their effect there, in ESSENCE_TIERS order.
+pub fn essences_for<'a>(all: &'a [Essence], class: &str) -> Vec<(&'a Essence, &'a Effect)> {
+    let mut out: Vec<_> = all.iter().filter_map(|e| Some((e, e.fx.iter().find(|f| f.classes.iter().any(|c| c == class))?))).collect();
+    out.sort_by_key(|(e, _)| ESSENCE_TIERS.iter().position(|(t, _)| *t == e.tier).unwrap_or(ESSENCE_TIERS.len()));
+    out
+}
+
+/// Chance a desecrated reveal offers family `f` (any of its tiers) on an item with `tags` at
+/// `ilvl`, under `omens`; the reveal's model, with the family's tiers as one option.
+pub fn reveal_odds(db: &Db, tags: &[String], ilvl: u32, f: &Family, omens: &reveal::Omens) -> f64 {
+    let key = |i: usize| {
+        let m = &db.mods[i];
+        (m.group.as_str(), m.text.as_str(), m.lord.as_deref())
+    };
+    let me = key(f.tiers[0].0);
+    let mut opts: Vec<(_, f64)> = Vec::new();
+    for (i, w) in reveal::pool(db, &db.mods[f.tiers[0].0].affix, tags, ilvl, &[], omens) {
+        match opts.iter_mut().find(|(k, _)| *k == key(i)) {
+            Some((_, t)) => *t += w,
+            None => opts.push((key(i), w)),
+        }
+    }
+    let Some(at) = opts.iter().position(|(k, _)| *k == me) else { return 0.0 };
+    reveal::offer_chance(&opts.iter().map(|o| o.1).collect::<Vec<_>>(), at, reveal::OFFERED)
+}
+
+/// The bone that desecrates a class, and whether lord omens work there (weapons and jewellery).
+fn bone(class: &str) -> (&'static str, bool) {
+    match class {
+        "Amulet" | "Ring" | "Belt" => ("Collarbone", true),
+        c if c == "Quiver" || GROUPS[0].1.contains(&c) => ("Jawbone", true),
+        _ => ("Rib", false),
+    }
+}
+
+fn lord_omen(lord: &str) -> Option<&'static str> {
+    match lord {
+        "Ulaman" => Some("Omen of the Sovereign"),
+        "Amanamu" => Some("Omen of the Liege"),
+        "Kurgal" => Some("Omen of the Blackblooded"),
+        _ => None,
+    }
+}
+
+const KINDS: [&str; 5] = ["Rune", "Soul Core", "Idol", "Abyssal Eye", "Congealed Mist"];
+
+/// Augments that fit a base class with their effect there, in KINDS order, then level and name.
+pub fn augments_for<'a>(all: &'a [Augment], class: &str) -> Vec<(&'a Augment, &'a Effect)> {
+    let mut out: Vec<_> = all.iter().filter_map(|a| Some((a, a.fx.iter().find(|e| e.classes.iter().any(|c| c == class))?))).collect();
+    out.sort_by_key(|(a, _)| (KINDS.iter().position(|k| *k == a.kind).unwrap_or(KINDS.len()), a.level.unwrap_or(0), a.name.clone()));
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Tab {
+    #[default]
+    Regular,
+    Desecrated,
+    Essence,
+    Corrupted,
+    Bloodmark,
+    Augments,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 6] = [Tab::Regular, Tab::Desecrated, Tab::Essence, Tab::Corrupted, Tab::Bloodmark, Tab::Augments];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Regular => "Regular",
+            Tab::Desecrated => "Desecrated",
+            Tab::Essence => "Essence",
+            Tab::Corrupted => "Corrupted",
+            Tab::Bloodmark => "Bloodmark",
+            Tab::Augments => "Augments",
+        }
+    }
+
+    /// Index into `View::fams` for the tabs that list mod families.
+    fn fams(self) -> Option<usize> {
+        match self {
+            Tab::Regular => Some(0),
+            Tab::Desecrated => Some(1),
+            Tab::Corrupted => Some(2),
+            Tab::Bloodmark => Some(3),
+            _ => None,
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Tab::Regular => "Regular prefixes and suffixes, as currency like an Exalted Orb adds them",
+            Tab::Desecrated => "Mods a desecrated reveal can offer on this base",
+            Tab::Essence => "Essences that work on this base and the mod each adds here",
+            Tab::Corrupted => "Enchantments a Vaal Orb's corruption can add to this base",
+            Tab::Bloodmark => "Bloodmark suffixes (\u{201c}of Blood\u{201d}) this base can get",
+            Tab::Augments => "Runes, soul cores, idols and abyssal eyes that fit this base's sockets, and what they do here",
+        }
+    }
+}
+
+const DOMAINS: [&str; 4] = ["item", "desecrated", "corrupted", "bloodmark"];
+
+/// Everything the page lists for one base, built when the base changes.
+struct View {
+    base: String,
+    fams: [Vec<Family>; 4],
+    ess: Vec<(&'static Essence, &'static Effect)>,
+    augs: Vec<(&'static Augment, &'static Effect)>,
+}
+
+impl View {
+    fn new(db: &Db, name: &str, base: &Base) -> Self {
+        Self { base: name.to_string(), fams: DOMAINS.map(|d| families(db, &base.tags, d)), ess: essences_for(essences(), &base.class), augs: augments_for(augments(), &base.class) }
+    }
+
+    fn count(&self, tab: Tab) -> usize {
+        match tab {
+            Tab::Essence => self.ess.len(),
+            Tab::Augments => self.augs.len(),
+            t => self.fams[t.fams().unwrap()].len(),
+        }
+    }
+}
+
+pub struct Craft {
+    query: String,
+    pub base: Option<String>,
+    class: Option<String>,
+    ilvl: String,
+    filter: String,
+    pub tab: Tab,
+    tag: Option<String>,
+    pub open: HashSet<usize>,
+    view: Option<View>,
+    all_tags: bool,
+    /// Scroll the open class or picked base into view once.
+    reveal: bool,
+}
+
+impl Default for Craft {
+    fn default() -> Self {
+        Self { query: String::new(), base: None, class: None, ilvl: "82".into(), filter: String::new(), tab: Tab::Regular, tag: None, open: HashSet::new(), view: None, all_tags: false, reveal: false }
+    }
+}
+
+impl Craft {
+    fn ilvl(&self) -> u32 {
+        self.ilvl.trim().parse::<u32>().map_or(82, |v| v.clamp(1, MAX_ILVL))
+    }
+
+    pub fn select(&mut self, base: &str) {
+        self.base = Some(base.to_string());
+        self.open.clear();
+        if let Ok(db) = reveal::db() {
+            self.class = db.bases.get(base).map(|b| b.class.clone());
+            self.reveal = true;
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        let db = match reveal::db() {
+            Ok(db) => db,
+            Err(e) => return theme::status(ui, theme::RED, &format!("Mod data could not be read: {e}")),
+        };
+        let h = ui.available_height();
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.allocate_ui_with_layout(vec2(LIST_W, h), Layout::top_down(Align::Min), |ui| {
+                ui.set_min_size(vec2(LIST_W, h));
+                self.browser(ui, db);
+            });
+            let r = ui.available_rect_before_wrap();
+            ui.painter().vline(r.left() + SP_L - 0.5, r.top()..=r.top() + h, Stroke::new(1.0, LINE));
+            ui.add_space(SP_L * 2.0);
+            let w = ui.available_width();
+            ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::Min), |ui| {
+                ui.set_min_size(vec2(w, h));
+                self.detail(ui, db);
+            });
+        });
+    }
+
+    fn browser(&mut self, ui: &mut egui::Ui, db: &Db) {
+        theme::input(ui, &mut self.query, Id::unique("craft_base_search"), "Search bases", LIST_W - 22.0);
+        ui.add_space(SP_S);
+        let needle = self.query.trim().to_lowercase();
+        let mut pick = None;
+        egui::ScrollArea::vertical().id_salt("craft_bases").auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            if !needle.is_empty() {
+                let mut hits: Vec<(&String, &Base)> = db.bases.iter().filter(|(n, b)| GROUPS.iter().any(|(_, cs)| cs.contains(&b.class.as_str())) && n.to_lowercase().contains(&needle)).collect();
+                hits.sort_by(|a, b| a.1.level.cmp(&b.1.level).then(a.0.cmp(b.0)));
+                if hits.is_empty() {
+                    ui.add_space(SP_S);
+                    ui.label(txt("No base matches.", 12.0, FAINT));
+                }
+                for (n, b) in hits.into_iter().take(300) {
+                    if base_row(ui, n, b, Some(class_name(&b.class)), self.base.as_ref() == Some(n)).clicked() {
+                        pick = Some(n.clone());
+                    }
+                }
+                return;
+            }
+            for (group, classes) in GROUPS {
+                ui.add_space(SP_S);
+                theme::subheading(ui, group, 2.0);
+                ui.add_space(2.0);
+                for class in classes {
+                    let mut bases: Vec<(&String, &Base)> = db.bases.iter().filter(|(_, b)| b.class == *class).collect();
+                    if bases.is_empty() {
+                        continue;
+                    }
+                    let open = self.class.as_deref() == Some(class);
+                    let r = class_row(ui, class_name(class), bases.len(), open);
+                    if r.clicked() {
+                        self.class = if open { None } else { Some(class.to_string()) };
+                    }
+                    if open {
+                        let has_base = self.base.as_ref().is_some_and(|n| db.bases.get(n).is_some_and(|b| b.class == *class));
+                        if self.reveal && !has_base {
+                            r.scroll_to_me(Some(Align::Min));
+                            self.reveal = false;
+                        }
+                        bases.sort_by(|a, b| a.1.level.cmp(&b.1.level).then(a.0.cmp(b.0)));
+                        for (n, b) in bases {
+                            let on = self.base.as_ref() == Some(n);
+                            let r = base_row(ui, n, b, None, on);
+                            if on && self.reveal {
+                                r.scroll_to_me(Some(Align::Center));
+                                self.reveal = false;
+                            }
+                            if r.clicked() {
+                                pick = Some(n.clone());
+                            }
+                        }
+                        ui.add_space(4.0);
+                    }
+                }
+            }
+            ui.add_space(SP_M);
+        });
+        if let Some(n) = pick {
+            self.select(&n);
+            self.reveal = false;
+        }
+    }
+
+    fn detail(&mut self, ui: &mut egui::Ui, db: &'static Db) {
+        let Some((name, base)) = self.base.as_ref().and_then(|n| db.bases.get_key_value(n)) else {
+            ui.add_space(SP_L * 3.0);
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new("Pick a base").font(cinzel(theme::T_TITLE + 2.0)).color(MUTED));
+                ui.add_space(SP_S);
+                ui.label(txt("Choose an item class, then a base, to see every prefix and suffix it can roll.", 12.5, FAINT));
+            });
+            ui.add_space(SP_L * 2.0);
+            for (group, classes) in GROUPS {
+                theme::subheading(ui, group, 2.0);
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                    for class in classes {
+                        let n = db.bases.values().filter(|b| b.class == *class).count();
+                        if n > 0 && theme::chip(ui, class_name(class), Some(n), false).clicked() {
+                            self.class = Some(class.to_string());
+                            self.reveal = true;
+                        }
+                    }
+                });
+                ui.add_space(SP_M);
+            }
+            return;
+        };
+        if self.view.as_ref().is_none_or(|v| v.base != *name) {
+            self.view = Some(View::new(db, name, base));
+        }
+        let view = self.view.as_ref().unwrap();
+        if view.count(self.tab) == 0 {
+            self.tab = Tab::ALL.into_iter().find(|t| view.count(*t) > 0).unwrap_or(Tab::Regular);
+            self.open.clear();
+        }
+        let ilvl = self.ilvl();
+        header(ui, name, base);
+        ui.add_space(SP_M);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = SP_S;
+            for t in Tab::ALL {
+                let n = view.count(t);
+                if n > 0 && theme::tab(ui, t.label(), Some(n), self.tab == t, 12.5).on_hover_text(t.hint()).clicked() && self.tab != t {
+                    self.tab = t;
+                    self.tag = None;
+                    self.open.clear();
+                }
+            }
+        });
+        ui.add_space(SP_S);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = SP_S;
+            ui.set_min_height(30.0);
+            if !matches!(self.tab, Tab::Augments | Tab::Essence) {
+                ui.label(txt("Item level", 12.0, MUTED));
+                if theme::value_chip(ui, &mut self.ilvl, Id::unique("craft_ilvl"), "82", 1.0).on_hover_text("Mods need this item level; higher tiers are dimmed. Scroll to step, Shift for 10.").changed() {
+                    let v = self.ilvl.trim().parse::<u32>();
+                    if let Ok(v) = v && v > MAX_ILVL {
+                        self.ilvl = MAX_ILVL.to_string();
+                    }
+                }
+                ui.add_space(SP_L);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                theme::input(ui, &mut self.filter, Id::unique("craft_mod_filter"), match self.tab {
+                    Tab::Augments => "Filter augments",
+                    Tab::Essence => "Filter essences",
+                    _ => "Filter mods",
+                }, 200.0_f32.min(ui.available_width()));
+            });
+        });
+        let needle = self.filter.trim().to_lowercase();
+        let tab = self.tab;
+        if tab == Tab::Augments {
+            ui.add_space(SP_S);
+            return augment_list(ui, &view.augs, &needle, class_name(&base.class));
+        }
+        if tab == Tab::Essence {
+            ui.add_space(SP_S);
+            return essence_list(ui, &view.ess, &needle, &mut self.tag);
+        }
+        let Some(k) = tab.fams() else { return };
+        // The mods the tag chips and filters look at: each family's top tier.
+        let tops: Vec<usize> = view.fams[k].iter().map(|f| f.tiers[0].0).collect();
+        let mut counts: Vec<(&str, usize)> = Vec::new();
+        for i in &tops {
+            for t in &db.mods[*i].tags {
+                match counts.iter_mut().find(|(n, _)| n == t) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((t, 1)),
+                }
+            }
+        }
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        ui.add_space(SP_S);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            if theme::chip(ui, "All", Some(tops.len()), self.tag.is_none()).clicked() {
+                self.tag = None;
+            }
+            const FEW: usize = 8;
+            let more = counts.len().saturating_sub(FEW);
+            for (k, (t, n)) in counts.iter().enumerate() {
+                let on = self.tag.as_deref() == Some(t);
+                if k >= FEW && !self.all_tags && !on {
+                    continue;
+                }
+                if theme::chip(ui, &pretty_tag(t), Some(*n), on).clicked() {
+                    self.tag = if on { None } else { Some(t.to_string()) };
+                }
+            }
+            if more > 0 && theme::chip(ui, if self.all_tags { "Fewer" } else { "More" }, (!self.all_tags).then_some(more), false).clicked() {
+                self.all_tags = !self.all_tags;
+            }
+        });
+        ui.add_space(SP_S);
+        let matches = |m: &reveal::ModRec, names: &[usize]| {
+            self.tag.as_ref().is_none_or(|t| m.tags.contains(t)) && (needle.is_empty() || m.text.to_lowercase().contains(&needle) || names.iter().any(|j| db.mods[*j].name.as_deref().is_some_and(|n| n.to_lowercase().contains(&needle))))
+        };
+        let fams = &view.fams[k];
+        let shares = shares(db, fams, ilvl);
+        // Corruption has one pool; bloodmarks are all suffixes.
+        let sides: &[(&str, bool)] = match tab {
+            Tab::Corrupted => &[("Corruption", false)],
+            _ if fams.iter().all(|f| !f.prefix) => &[("Suffixes", false)],
+            _ => &[("Prefixes", true), ("Suffixes", false)],
+        };
+        let mut cols: Vec<Vec<usize>> = vec![Vec::new(); sides.len()];
+        for i in (0..fams.len()).filter(|i| matches(&db.mods[fams[*i].tiers[0].0], &fams[*i].tiers.iter().map(|t| t.0).collect::<Vec<_>>())) {
+            cols[if sides.len() == 1 { 0 } else { !fams[i].prefix as usize }].push(i);
+        }
+        for c in &mut cols {
+            c.sort_by(|a, b| shares[*b].total_cmp(&shares[*a]).then(db.mods[fams[*a].tiers.last().unwrap().0].level.cmp(&db.mods[fams[*b].tiers.last().unwrap().0].level)));
+        }
+        let open = &mut self.open;
+        egui::ScrollArea::vertical().id_salt("craft_mods").auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = SP_L * 1.5;
+            ui.columns(2, |uis| {
+                for (k, (label, prefix)) in sides.iter().enumerate() {
+                    let ui = &mut uis[k];
+                    let n = fams.iter().filter(|f| f.prefix == *prefix && f.best(db, ilvl).is_some()).count();
+                    column_head(ui, label, &format!("{n} can roll"), "Share");
+                    let max = cols[k].iter().map(|i| shares[*i]).fold(0.0, f64::max);
+                    if cols[k].is_empty() {
+                        ui.add_space(SP_S);
+                        ui.label(txt(if fams.iter().any(|f| f.prefix == *prefix) { "Nothing matches the filter." } else { "None on this base." }, 12.0, FAINT));
+                    }
+                    for i in &cols[k] {
+                        if family_row(ui, db, &fams[*i], shares[*i], max, ilvl, open.contains(i)) && !open.remove(i) {
+                            open.insert(*i);
+                        }
+                        if open.contains(i) {
+                            ladder(ui, db, &fams[*i], fams, ilvl);
+                            if tab == Tab::Desecrated {
+                                omen_odds(ui, db, base, ilvl, &fams[*i]);
+                            }
+                        }
+                    }
+                }
+            });
+            ui.add_space(SP_M);
+            let what = match tab {
+                Tab::Desecrated => "new desecrated mod",
+                Tab::Corrupted => "corruption enchantment",
+                Tab::Bloodmark => "new bloodmark suffix",
+                _ => "new regular mod",
+            };
+            ui.add(egui::Label::new(txt(format!("Share is the chance a {what} on an item level {ilvl} {name} is that family, from the base's spawn weights. Mods already on the item, omens and essences change it.{}", if tab == Tab::Desecrated { " Open a mod for its reveal odds with omens." } else { "" }), 11.0, FAINT)).wrap());
+        });
+    }
+}
+
+fn header(ui: &mut egui::Ui, name: &str, b: &Base) {
+    plated(ui, Margin { left: 16, right: 16, top: 12, bottom: 12 }, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.label(egui::RichText::new(name).font(cinzel(theme::T_TITLE + 2.0)).color(GOLD_LIGHT)).on_hover_text(format!("Tags: {}", b.tags.iter().map(|t| pretty_tag(t)).collect::<Vec<_>>().join(", ")));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(txt(class_name(&b.class), 12.0, MUTED));
+            ui.label(txt("\u{b7}", 12.0, FAINT));
+            ui.label(txt(format!("Drop level {}", b.level), 12.0, MUTED));
+            let req: Vec<(&str, Color32)> = [("str", STR), ("dex", DEX), ("int", INT)].into_iter().filter(|(k, _)| b.req.contains_key(*k)).collect();
+            if !req.is_empty() {
+                ui.label(txt("\u{b7}", 12.0, FAINT));
+                ui.label(txt("Requires", 12.0, MUTED));
+                for (k, c) in req {
+                    ui.label(theme::bold(format!("{} {}", b.req[k], k[..1].to_uppercase() + &k[1..]), 12.0, c));
+                }
+            }
+        });
+        let p = &b.props;
+        let range = |r: [u32; 2]| if r[0] == r[1] { r[0].to_string() } else { format!("{}\u{2013}{}", r[0], r[1]) };
+        let mut stats: Vec<(&str, String)> = Vec::new();
+        for (label, v) in [("Armour", p.armour), ("Evasion", p.evasion), ("Energy Shield", p.energy_shield), ("Physical Damage", p.physical)] {
+            if let Some(v) = v {
+                stats.push((label, range(v)));
+            }
+        }
+        if let Some(v) = p.crit {
+            stats.push(("Critical Hit Chance", format!("{v:.2}%")));
+        }
+        if let Some(v) = p.aps {
+            stats.push(("Attacks per Second", format!("{v:.2}")));
+        }
+        if let Some(v) = p.block {
+            stats.push(("Block", format!("{v}%")));
+        }
+        if !stats.is_empty() {
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = SP_L;
+                for (label, v) in stats {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        ui.label(txt(label, 12.0, FAINT));
+                        ui.label(theme::bold(v, 12.5, TEXT));
+                    });
+                }
+            });
+        }
+        if !b.implicits.is_empty() {
+            let r = ui.available_rect_before_wrap();
+            ui.add_space(4.0);
+            ui.painter().hline(r.x_range(), r.top() + 1.5, Stroke::new(1.0, LINE));
+            for i in &b.implicits {
+                ui.add(egui::Label::new(txt(i, 12.5, IMPLICIT)).wrap()).on_hover_text("Implicit");
+            }
+        }
+    });
+}
+
+fn column_head(ui: &mut egui::Ui, name: &str, note: &str, right: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    let p = ui.painter();
+    let g = theme::caps_galley(p, name, 12.0, theme::ENGRAVE);
+    p.galley(pos2(r.left(), r.center().y - g.size().y / 2.0), g.clone(), theme::ENGRAVE);
+    p.text(pos2(r.left() + g.size().x + 8.0, r.center().y), egui::Align2::LEFT_CENTER, note, FontId::proportional(11.0), FAINT);
+    p.text(pos2(r.right(), r.center().y), egui::Align2::RIGHT_CENTER, right, FontId::proportional(11.0), FAINT);
+    p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, theme::LINE_HI));
+}
+
+/// One line of text cut to `w` with an ellipsis.
+fn fit(p: &egui::Painter, s: &str, font: FontId, color: Color32, w: f32) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(s.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(w.max(10.0));
+    p.layout_job(job)
+}
+
+fn class_row(ui: &mut egui::Ui, label: &str, n: usize, open: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
+    let p = ui.painter();
+    if hov > 0.0 {
+        p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8));
+    }
+    let c = pos2(r.left() + 10.0, r.center().y);
+    let col = if open { ACCENT } else { FAINT.lerp_to_gamma(MUTED, hov) };
+    let pts = if open { vec![c + vec2(-3.5, -1.5), c + vec2(3.5, -1.5), c + vec2(0.0, 2.5)] } else { vec![c + vec2(-1.5, -3.5), c + vec2(2.5, 0.0), c + vec2(-1.5, 3.5)] };
+    p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
+    p.text(pos2(r.left() + 22.0, r.center().y), egui::Align2::LEFT_CENTER, label, cinzel_b(12.5), if open { GOLD_LIGHT } else { MUTED.lerp_to_gamma(TEXT, hov) });
+    p.text(pos2(r.right() - 6.0, r.center().y), egui::Align2::RIGHT_CENTER, n.to_string(), FontId::proportional(11.0), FAINT);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn base_row(ui: &mut egui::Ui, name: &str, b: &Base, class: Option<&str>, on: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if class.is_some() { 36.0 } else { 26.0 }), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
+    let p = ui.painter();
+    if on {
+        theme::wash(p, r, ACCENT.gamma_multiply(0.13));
+        p.rect_filled(Rect::from_min_max(pos2(r.left(), r.top() + 4.0), pos2(r.left() + 2.0, r.bottom() - 4.0)), 0, ACCENT);
+    } else if hov > 0.0 {
+        p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8));
+    }
+    let lvl = p.layout_no_wrap(format!("{}", b.level), FontId::proportional(11.0), FAINT);
+    let right = r.right() - 6.0;
+    p.galley(pos2(right - lvl.size().x, r.center().y - lvl.size().y / 2.0), lvl.clone(), FAINT);
+    let mut x = right - lvl.size().x - 8.0;
+    for (k, c) in [("int", INT), ("dex", DEX), ("str", STR)] {
+        if b.req.contains_key(k) {
+            theme::diamond(p, pos2(x - 3.0, r.center().y), 2.6, c.gamma_multiply(0.85));
+            x -= 8.0;
+        }
+    }
+    let left = r.left() + if class.is_some() { 10.0 } else { 22.0 };
+    let color = if on { GOLD_LIGHT } else { MUTED.lerp_to_gamma(TEXT, 0.55 + 0.45 * hov) };
+    let g = fit(p, name, FontId::proportional(12.5), color, x - left - 6.0);
+    match class {
+        Some(c) => {
+            p.galley(pos2(left, r.top() + 4.0), g, color);
+            p.text(pos2(left, r.bottom() - 4.0), egui::Align2::LEFT_BOTTOM, c, FontId::proportional(10.5), FAINT);
+        }
+        None => p.galley(pos2(left, r.center().y - g.size().y / 2.0), g, color),
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Drop level {}", b.level))
+}
+
+const TIER_W: f32 = 34.0;
+const SHARE_W: f32 = 58.0;
+
+fn family_row(ui: &mut egui::Ui, db: &Db, f: &Family, share: f64, max: f64, ilvl: u32, open: bool) -> bool {
+    let w = ui.available_width();
+    let best = f.best(db, ilvl);
+    let shown = best.unwrap_or(f.tiers.len() - 1);
+    let m = &db.mods[f.tiers[shown].0];
+    let on = best.is_some();
+    let tc = if on { TEXT } else { FAINT };
+    let text = filled(&m.text, &m.ranges);
+    let galley = ui.painter().layout(text, FontId::proportional(12.5), tc, w - TIER_W - SHARE_W - 8.0);
+    let h = galley.size().y.max(if m.lord.is_some() { 30.0 } else { 16.0 }) + 14.0;
+    let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
+    let p = ui.painter();
+    if open {
+        p.rect_filled(r, 2, theme::RAISED);
+    } else if hov > 0.0 {
+        p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8));
+    }
+    if let Some(l) = &m.lord {
+        p.rect_filled(Rect::from_min_max(pos2(r.left(), r.top() + 5.0), pos2(r.left() + 2.0, r.bottom() - 5.0)), 0, lord_tint(l).gamma_multiply(if on { 0.9 } else { 0.4 }));
+    }
+    let top = r.top() + 7.0;
+    let tier = match best {
+        Some(b) => format!("T{}", b + 1),
+        None => "\u{2014}".into(),
+    };
+    p.text(pos2(r.left() + 8.0, top), egui::Align2::LEFT_TOP, tier, semi(13.0), if on { ACCENT } else { FAINT });
+    p.galley(pos2(r.left() + TIER_W, top), galley, tc);
+    let (sv, sc) = if on { (format!("{}%", pct(share)), TEXT) } else { (format!("iLvl {}", m.level), FAINT) };
+    p.text(pos2(r.right() - 6.0, top), egui::Align2::RIGHT_TOP, sv, semi(12.5), sc);
+    if let Some(l) = &m.lord {
+        p.text(pos2(r.right() - 6.0, top + 17.0), egui::Align2::RIGHT_TOP, l, FontId::proportional(10.5), lord_tint(l).gamma_multiply(if on { 1.0 } else { 0.5 }));
+    }
+    if on && max > 0.0 {
+        let bw = (w - TIER_W - 6.0) * (share / max) as f32;
+        let y = r.bottom() - 3.0;
+        p.hline(r.left() + TIER_W..=r.right() - 6.0, y, Stroke::new(2.0, WELL));
+        p.hline(r.left() + TIER_W..=r.left() + TIER_W + bw.max(2.0), y, Stroke::new(2.0, BRONZE.lerp_to_gamma(ACCENT, (share / max) as f32)));
+    }
+    p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, LINE));
+    let tip = format!("{} tier{} \u{b7} {}\nTags: {}\nClick for the tier ladder.", f.tiers.len(), if f.tiers.len() == 1 { "" } else { "s" }, m.group, m.tags.iter().map(|t| pretty_tag(t)).collect::<Vec<_>>().join(", "));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked()
+}
+
+/// Essences for the base, filterable by tier, each with its icon and what it adds here.
+fn essence_list(ui: &mut egui::Ui, ess: &[(&Essence, &Effect)], needle: &str, tier: &mut Option<String>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        if theme::chip(ui, "All", Some(ess.len()), tier.is_none()).clicked() {
+            *tier = None;
+        }
+        for (key, label) in ESSENCE_TIERS {
+            let n = ess.iter().filter(|(e, _)| e.tier == key).count();
+            let on = tier.as_deref() == Some(key);
+            if n > 0 && theme::chip(ui, label, Some(n), on).clicked() {
+                *tier = if on { None } else { Some(key.to_string()) };
+            }
+        }
+    });
+    ui.add_space(SP_S);
+    let hit = |e: &Essence, f: &Effect| tier.as_ref().is_none_or(|t| e.tier == *t) && (needle.is_empty() || e.name.to_lowercase().contains(needle) || f.text.iter().any(|t| t.to_lowercase().contains(needle)));
+    egui::ScrollArea::vertical().id_salt("craft_essences").auto_shrink([false, false]).show(ui, |ui| {
+        let mut any = false;
+        for (key, label) in ESSENCE_TIERS {
+            let rows: Vec<&(&Essence, &Effect)> = ess.iter().filter(|(e, f)| e.tier == key && hit(e, f)).collect();
+            let Some(first) = rows.first() else { continue };
+            any = true;
+            let head = match key {
+                "Alloy" => "Alloys".to_string(),
+                _ => format!("{label} essences"),
+            };
+            column_head(ui, &head, &format!("{} fit", ess.iter().filter(|(e, _)| e.tier == key).count()), "");
+            ui.add(egui::Label::new(txt(&first.0.action, 11.0, FAINT)).wrap());
+            ui.add_space(2.0);
+            ui.spacing_mut().item_spacing.x = SP_L * 1.5;
+            let half = rows.len().div_ceil(2);
+            ui.columns(2, |uis| {
+                for (c, ui) in uis.iter_mut().enumerate() {
+                    for (e, f) in rows.iter().skip(c * half).take(half) {
+                        essence_row(ui, e, f);
+                    }
+                }
+            });
+            ui.add_space(SP_M);
+        }
+        if !any {
+            ui.add_space(SP_S);
+            ui.label(txt("Nothing matches the filter.", 12.0, FAINT));
+        }
+        ui.add(egui::Label::new(txt("Essence effects per item class from poe2db. Regular essences add that tier of the regular mod.", 11.0, FAINT)).wrap());
+    });
+}
+
+const ICON: f32 = 30.0;
+
+fn essence_row(ui: &mut egui::Ui, e: &Essence, f: &Effect) {
+    let w = ui.available_width();
+    let left = 8.0 + ICON + 10.0;
+    let p = ui.painter();
+    let name = fit(p, &e.name, semi(12.5), GOLD_LIGHT, w - left - 6.0);
+    let lines: Vec<Arc<egui::Galley>> = f.text.iter().map(|t| p.layout(t.clone(), FontId::proportional(12.0), TEXT, w - left - 6.0)).collect();
+    let body = name.size().y + 3.0 + lines.iter().map(|g| g.size().y + 2.0).sum::<f32>();
+    let (r, resp) = ui.allocate_exact_size(vec2(w, body.max(ICON) + 16.0), Sense::hover());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, 7));
+    }
+    crate::market::icon(p, pos2(r.left() + 8.0 + ICON / 2.0, r.top() + 8.0 + ICON / 2.0), ICON, &e.name);
+    let mut y = r.top() + 8.0;
+    p.galley(pos2(r.left() + left, y), name.clone(), GOLD_LIGHT);
+    y += name.size().y + 3.0;
+    for g in lines {
+        let gh = g.size().y;
+        p.galley(pos2(r.left() + left, y), g, TEXT);
+        y += gh + 2.0;
+    }
+    p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, LINE));
+    resp.on_hover_text(&e.action);
+}
+
+/// Under an open desecrated family: its reveal odds now and with each omen that helps it.
+fn omen_odds(ui: &mut egui::Ui, db: &Db, base: &Base, ilvl: u32, f: &Family) {
+    let m = &db.mods[f.tiers[0].0];
+    let (bone, lords_work) = bone(&base.class);
+    let none = reveal::Omens::default();
+    let p0 = reveal_odds(db, &base.tags, ilvl, f, &none);
+    let echo = |p: f64| 1.0 - (1.0 - p) * (1.0 - p);
+    let side = if m.affix == "prefix" { "Omen of Sinistral Necromancy" } else { "Omen of Dextral Necromancy" };
+    let to = |p: f64| format!("{}% \u{2192} {}%", pct(p0), pct(p));
+    // Icon, label, the odds or a note, and the hover text.
+    let mut rows: Vec<(Option<&str>, String, String, String)> = Vec::new();
+    if p0 <= 0.0 {
+        rows.push((None, format!("Not offered at item level {ilvl}"), String::new(), format!("Needs item level {}.", db.mods[*f.tiers.last().map(|(i, _)| i).unwrap_or(&0)].level)));
+    } else {
+        rows.push((None, "Without omens".into(), format!("{}%", pct(p0)), format!("Chance this mod is among the {} options a reveal offers.", reveal::OFFERED)));
+        match m.lord.as_deref().and_then(|l| Some((l, lord_omen(l)?))) {
+            Some((l, omen)) if lords_work => {
+                let mut o = none;
+                o.lords[reveal::LORDS.iter().position(|x| *x == l).unwrap_or(0)] = true;
+                let p1 = reveal_odds(db, &base.tags, ilvl, f, &o);
+                rows.push((Some(omen), omen.into(), to(p1), format!("Only {l} mods are offered.")));
+                rows.push((Some("Omen of Abyssal Echoes"), format!("{} + Abyssal Echoes", omen.trim_start_matches("Omen of the ")), to(echo(p1)), format!("{omen} and Omen of Abyssal Echoes together.")));
+            }
+            Some((l, omen)) => rows.push((Some(omen), omen.into(), "weapons, jewellery".into(), format!("{omen} adds a {l} mod only on weapon or jewellery desecration."))),
+            None => {}
+        }
+        rows.push((Some("Omen of Abyssal Echoes"), "Omen of Abyssal Echoes".into(), to(echo(p0)), "Reroll the offered options once.".into()));
+        rows.push((Some(side), side.into(), format!("{} only", m.affix), format!("The desecrated mod is a {}; helps when the item has room on both sides.", m.affix)));
+    }
+    const ROW: f32 = 24.0;
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(w, 22.0 + ROW * rows.len() as f32 + 6.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, 2, WELL);
+    let (x0, xr) = (r.left() + 8.0, r.right() - 8.0);
+    p.text(pos2(x0, r.top() + 12.0), egui::Align2::LEFT_CENTER, "Reveal odds", FontId::proportional(10.5), FAINT);
+    p.text(pos2(xr, r.top() + 12.0), egui::Align2::RIGHT_CENTER, format!("Desecrate with a {bone}"), FontId::proportional(10.5), FAINT);
+    for (k, (icon, label, right, tip)) in rows.iter().enumerate() {
+        let y = r.top() + 22.0 + ROW * k as f32 + ROW / 2.0;
+        p.hline(r.left() + 6.0..=r.right() - 6.0, y - ROW / 2.0, Stroke::new(1.0, LINE));
+        let mut x = x0;
+        if let Some(n) = icon {
+            crate::market::icon(p, pos2(x + 9.0, y), 18.0, n);
+            x += 24.0;
+        }
+        let odds = right.contains('%');
+        let rg = p.layout_no_wrap(right.clone(), if odds { semi(12.0) } else { FontId::proportional(11.5) }, if k == 0 { TEXT } else if odds { ACCENT } else { MUTED });
+        let lg = fit(p, label, FontId::proportional(12.0), TEXT, xr - x - rg.size().x - 12.0);
+        p.galley(pos2(x, y - lg.size().y / 2.0), lg, TEXT);
+        p.galley(pos2(xr - rg.size().x, y - rg.size().y / 2.0), rg, TEXT);
+        ui.interact(Rect::from_min_max(pos2(r.left(), y - ROW / 2.0), pos2(r.right(), y + ROW / 2.0)), Id::unique(("omen_row", f.tiers[0].0, k)), Sense::hover()).on_hover_text(tip);
+    }
+    ui.add_space(4.0);
+}
+
+const AUGMENT: Color32 = Color32::from_rgb(0x88, 0x88, 0xFF);
+
+/// Augments for the base, grouped by kind, each with its effect (and bonded effect) here.
+fn augment_list(ui: &mut egui::Ui, augs: &[(&Augment, &Effect)], needle: &str, class: &str) {
+    let hit = |a: &Augment, e: &Effect| needle.is_empty() || a.name.to_lowercase().contains(needle) || e.text.iter().chain(&e.bonded).any(|t| t.to_lowercase().contains(needle));
+    egui::ScrollArea::vertical().id_salt("craft_augments").auto_shrink([false, false]).show(ui, |ui| {
+        let mut any = false;
+        for kind in KINDS {
+            let all: Vec<&(&Augment, &Effect)> = augs.iter().filter(|(a, _)| a.kind == kind).collect();
+            let rows: Vec<&(&Augment, &Effect)> = all.iter().copied().filter(|(a, e)| hit(a, e)).collect();
+            if rows.is_empty() {
+                continue;
+            }
+            any = true;
+            column_head(ui, &format!("{kind}s"), &format!("{} fit", all.len()), "Level");
+            ui.spacing_mut().item_spacing.x = SP_L * 1.5;
+            let half = rows.len().div_ceil(2);
+            ui.columns(2, |uis| {
+                for (c, ui) in uis.iter_mut().enumerate() {
+                    for (a, e) in rows.iter().skip(c * half).take(half) {
+                        augment_row(ui, a, e);
+                    }
+                }
+            });
+            ui.add_space(SP_M);
+        }
+        if !any {
+            ui.add_space(SP_S);
+            ui.label(txt("Nothing matches the filter.", 12.0, FAINT));
+        }
+        ui.add(egui::Label::new(txt(format!("Effects shown are what each augment does in a {class}. Bonded effects apply when the augment is bonded."), 11.0, FAINT)).wrap());
+    });
+}
+
+fn augment_row(ui: &mut egui::Ui, a: &Augment, e: &Effect) {
+    let w = ui.available_width();
+    let p = ui.painter();
+    let name = fit(p, &a.name, semi(12.5), GOLD_LIGHT, w - 48.0);
+    let lines: Vec<Arc<egui::Galley>> = e.text.iter().map(|t| p.layout(t.clone(), FontId::proportional(12.0), AUGMENT, w - 16.0)).chain(e.bonded.iter().map(|t| p.layout(format!("Bonded: {t}"), FontId::proportional(11.5), MUTED, w - 16.0))).collect();
+    let h = 8.0 + name.size().y + 3.0 + lines.iter().map(|g| g.size().y + 2.0).sum::<f32>() + 8.0;
+    let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, 7));
+    }
+    let mut y = r.top() + 8.0;
+    p.galley(pos2(r.left() + 8.0, y), name.clone(), GOLD_LIGHT);
+    if let Some(l) = a.level {
+        p.text(pos2(r.right() - 6.0, y), egui::Align2::RIGHT_TOP, l.to_string(), semi(12.5), MUTED);
+    }
+    y += name.size().y + 3.0;
+    for g in lines {
+        let gh = g.size().y;
+        p.galley(pos2(r.left() + 8.0, y), g, AUGMENT);
+        y += gh + 2.0;
+    }
+    p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, LINE));
+}
+
+fn pct(v: f64) -> String {
+    let v = v * 100.0;
+    if v >= 10.0 { format!("{v:.1}") } else if v >= 0.1 { format!("{v:.2}") } else { format!("{v:.3}") }
+}
+
+/// Tier ladder under an open family: tier, name, level, ranges, weight and pool share.
+fn ladder(ui: &mut egui::Ui, db: &Db, f: &Family, fams: &[Family], ilvl: u32) {
+    let total: f64 = fams.iter().filter(|o| o.prefix == f.prefix).map(|o| o.weight(db, ilvl)).sum();
+    let w = ui.available_width();
+    let rows = f.tiers.len() as f32;
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 22.0 * (rows + 1.0) + 8.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, 2, WELL);
+    let x0 = r.left() + 8.0;
+    let cols = [x0, x0 + 30.0, x0 + 66.0];
+    let (wx, px) = (r.right() - SHARE_W - 4.0, r.right() - 8.0);
+    let name_w = ((wx - 34.0 - cols[2]) * 0.28).clamp(50.0, 110.0);
+    // Narrow columns drop the name column; names move to the hover text.
+    let named = wx - cols[2] > 240.0;
+    let vx = if named { cols[2] + name_w + 8.0 } else { cols[2] };
+    let head = |x: f32, s: &str, a: egui::Align2| {
+        p.text(pos2(x, r.top() + 15.0), a, s, FontId::proportional(10.5), FAINT);
+    };
+    head(cols[0], "Tier", egui::Align2::LEFT_CENTER);
+    head(cols[1], "iLvl", egui::Align2::LEFT_CENTER);
+    if named {
+        head(cols[2], "Name", egui::Align2::LEFT_CENTER);
+    }
+    head(vx, "Values", egui::Align2::LEFT_CENTER);
+    head(wx, "Weight", egui::Align2::RIGHT_CENTER);
+    head(px, "Share", egui::Align2::RIGHT_CENTER);
+    for (k, (i, wt)) in f.tiers.iter().enumerate() {
+        let m = &db.mods[*i];
+        let y = r.top() + 4.0 + 22.0 * (k as f32 + 1.0) + 11.0;
+        let ok = m.level <= ilvl;
+        let c = if ok { TEXT } else { FAINT.gamma_multiply(0.8) };
+        p.hline(r.left() + 6.0..=r.right() - 6.0, y - 11.0, Stroke::new(1.0, LINE));
+        p.text(pos2(cols[0], y), egui::Align2::LEFT_CENTER, format!("T{}", k + 1), semi(12.0), if ok { ACCENT } else { FAINT });
+        p.text(pos2(cols[1], y), egui::Align2::LEFT_CENTER, m.level.to_string(), FontId::proportional(12.0), if ok { MUTED } else { FAINT });
+        if named {
+            let name = fit(p, m.name.as_deref().unwrap_or(""), FontId::proportional(12.0), c, name_w);
+            p.galley(pos2(cols[2], y - name.size().y / 2.0), name, c);
+        }
+        let v = fit(p, &ranges_only(&m.ranges), FontId::proportional(12.0), c, wx - 34.0 - vx);
+        p.galley(pos2(vx, y - v.size().y / 2.0), v, c);
+        p.text(pos2(wx, y), egui::Align2::RIGHT_CENTER, theme::num(*wt), FontId::proportional(12.0), if ok { MUTED } else { FAINT });
+        let s = if ok && total > 0.0 { format!("{}%", pct(wt / total)) } else { "\u{2014}".into() };
+        p.text(pos2(px, y), egui::Align2::RIGHT_CENTER, s, FontId::proportional(12.0), c);
+    }
+    if !named {
+        resp.on_hover_text(f.tiers.iter().enumerate().map(|(k, (i, _))| format!("T{} {}", k + 1, db.mods[*i].name.as_deref().unwrap_or(""))).collect::<Vec<_>>().join("\n"));
+    }
+    ui.add_space(4.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reveal::ModRec;
+
+    fn rec(id: &str, affix: &str, level: u32, group: &str, w: f64) -> ModRec {
+        ModRec {
+            id: id.into(),
+            domain: "item".into(),
+            affix: affix.into(),
+            level,
+            group: group.into(),
+            tags: vec![],
+            text: format!("+# to {group}"),
+            ranges: vec![[level as f64, level as f64 + 5.0]],
+            weights: vec![("ring".into(), w), ("default".into(), 0.0)],
+            lord: None,
+            name: None,
+        }
+    }
+
+    #[test]
+    fn pool_share() {
+        let mods = vec![rec("S1", "suffix", 1, "Str", 1000.0), rec("S2", "suffix", 60, "Str", 500.0), rec("D1", "suffix", 1, "Dex", 500.0), rec("L1", "prefix", 1, "Life", 800.0), rec("X", "suffix", 1, "Int", 0.0)];
+        let bases = HashMap::from([("Ring".to_string(), Base { tags: vec!["ring".into(), "default".into()], ..Default::default() })]);
+        let db = Db::new(mods, bases);
+        let fams = families(&db, &db.bases["Ring"].tags, "item");
+        assert_eq!(fams.len(), 3);
+        let at = |ilvl| {
+            let s = shares(&db, &fams, ilvl);
+            fams.iter().zip(s).map(|(f, s)| (db.mods[f.tiers[0].0].group.clone(), (s * 1000.0).round() as u32, f.best(&db, ilvl))).collect::<Vec<_>>()
+        };
+        assert_eq!(at(82), vec![("Str".into(), 750, Some(0)), ("Dex".into(), 250, Some(0)), ("Life".into(), 1000, Some(0))]);
+        assert_eq!(at(30), vec![("Str".into(), 667, Some(1)), ("Dex".into(), 333, Some(0)), ("Life".into(), 1000, Some(0))]);
+        assert_eq!(filled("+# to #", &[[5.0, 8.0], [3.0, 3.0]]), "+(5\u{2013}8) to 3");
+    }
+
+    #[test]
+    fn augments_fit_classes() {
+        let sword = augments_for(augments(), "One Hand Sword");
+        let ring = augments_for(augments(), "Ring");
+        assert!(sword.len() > 50 && sword.iter().any(|(a, e)| a.name == "Thrud's Might" && !e.text.is_empty()));
+        assert!(!ring.is_empty() && ring.len() < sword.len());
+        assert!(sword.windows(2).all(|w| KINDS.iter().position(|k| *k == w[0].0.kind) <= KINDS.iter().position(|k| *k == w[1].0.kind)));
+    }
+
+    #[test]
+    fn essences_fit_classes() {
+        let ring = essences_for(essences(), "Ring");
+        let body = essences_for(essences(), "Body Armour");
+        let names = |v: &[(&Essence, &Effect)]| v.iter().map(|(e, _)| e.name.clone()).collect::<Vec<_>>();
+        assert!(ring.iter().any(|(e, f)| e.name == "Perfect Essence of the Mind" && e.tier == "Perfect" && f.text[0].contains("maximum Mana")));
+        assert!(!names(&ring).contains(&"Perfect Essence of the Body".to_string()));
+        assert!(body.iter().any(|(e, f)| e.name == "Lesser Essence of the Body" && e.tier == "Lesser" && f.text == ["+(30\u{2013}39) to maximum Life"]));
+        // A focus can't roll flat life, so the regular life essences skip it.
+        assert!(!names(&essences_for(essences(), "Focus")).contains(&"Essence of the Body".to_string()));
+        assert!(body.windows(2).all(|w| ESSENCE_TIERS.iter().position(|t| t.0 == w[0].0.tier) <= ESSENCE_TIERS.iter().position(|t| t.0 == w[1].0.tier)));
+    }
+
+    #[test]
+    fn omen_odds_follow_the_reveal() {
+        let mk = |id: &str, affix: &str, lord: Option<&str>| ModRec { domain: "desecrated".into(), lord: lord.map(String::from), ..rec(id, affix, 1, id, 100.0) };
+        let mods = vec![mk("K1", "suffix", Some("Kurgal")), mk("K2", "suffix", Some("Kurgal")), mk("U1", "suffix", Some("Ulaman")), mk("U2", "suffix", Some("Ulaman")), mk("U3", "suffix", Some("Ulaman")), mk("P", "prefix", Some("Ulaman"))];
+        let bases = HashMap::from([("Ring".to_string(), Base { tags: vec!["ring".into(), "default".into()], class: "Ring".into(), ..Default::default() })]);
+        let db = Db::new(mods, bases);
+        let tags = &db.bases["Ring"].tags;
+        let fams = families(&db, tags, "desecrated");
+        let k1 = fams.iter().find(|f| db.mods[f.tiers[0].0].id == "K1").unwrap();
+        // Five equal suffixes, three offered: 3/5. Kurgal's omen leaves two, both offered.
+        assert!((reveal_odds(&db, tags, 82, k1, &reveal::Omens::default()) - 0.6).abs() < 1e-9);
+        let kurgal = reveal::Omens { lords: [true, false, false], ..Default::default() };
+        assert!((reveal_odds(&db, tags, 82, k1, &kurgal) - 1.0).abs() < 1e-9);
+        assert_eq!(reveal_odds(&db, tags, 0, k1, &reveal::Omens::default()), 0.0);
+        assert_eq!(bone("Ring"), ("Collarbone", true));
+        assert_eq!(bone("Bow"), ("Jawbone", true));
+        assert_eq!(bone("Helmet"), ("Rib", false));
+    }
+
+    #[test]
+    fn page_text_never_overlaps() {
+        let ctx = egui::Context::default();
+        theme::apply_theme(&ctx);
+        let mut c = Craft::default();
+        let cases = [(Tab::Regular, vec![0, 1, 2]), (Tab::Desecrated, vec![0, 1]), (Tab::Essence, vec![]), (Tab::Corrupted, vec![0]), (Tab::Bloodmark, vec![0]), (Tab::Augments, vec![])];
+        for (base, size) in [("Iron Ring", vec2(820.0, 640.0)), ("Iron Ring", vec2(1180.0, 760.0)), ("Broadsword", vec2(820.0, 640.0)), ("Broadsword", vec2(1180.0, 760.0))] {
+            c.select(base);
+            for (tab, open) in cases.clone() {
+                c.tab = tab;
+                let rect = Rect::from_min_size(egui::Pos2::ZERO, size);
+                let mut out = None;
+                for frame in 0..3 {
+                    if frame == 1 {
+                        c.open = open.iter().copied().collect();
+                    }
+                    let mut o = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| c.show(ui));
+                    o.textures_delta.clear();
+                    out = Some(o);
+                }
+                let texts: Vec<Rect> = out.unwrap().shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t) if !t.galley.text().is_empty())).map(|s| s.shape.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive()).collect();
+                assert_eq!(c.tab, tab, "{base}: {tab:?} has nothing");
+                assert!(texts.len() > 20, "{base} {tab:?}: {}", texts.len());
+                for (i, a) in texts.iter().enumerate() {
+                    for b in &texts[i + 1..] {
+                        assert!(!a.shrink(1.0).intersects(b.shrink(1.0)), "{base} {size:?} {tab:?}: {a:?} overlaps {b:?}");
+                    }
+                }
+            }
+        }
+    }
+}

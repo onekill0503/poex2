@@ -9,7 +9,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const OFFERED: usize = 3;
+pub const OFFERED: usize = 3;
 
 #[derive(Deserialize)]
 pub struct ModRec {
@@ -24,6 +24,7 @@ pub struct ModRec {
     /// Spawn weights in game order: the first tag the item has decides.
     pub weights: Vec<(String, f64)>,
     pub lord: Option<String>,
+    pub name: Option<String>,
 }
 
 impl ModRec {
@@ -37,9 +38,29 @@ impl ModRec {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
+#[serde(default)]
 pub struct Base {
+    pub class: String,
     pub tags: Vec<String>,
+    /// Drop level.
+    pub level: u32,
+    /// Attribute requirements: str, dex, int.
+    pub req: HashMap<String, u32>,
+    pub props: Props,
+    pub implicits: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Props {
+    pub armour: Option<[u32; 2]>,
+    pub evasion: Option<[u32; 2]>,
+    pub energy_shield: Option<[u32; 2]>,
+    pub physical: Option<[u32; 2]>,
+    pub aps: Option<f64>,
+    pub crit: Option<f64>,
+    pub block: Option<u32>,
 }
 
 /// One template line: its match key and the ranges of its numbers, per mod that prints it.
@@ -56,7 +77,8 @@ pub struct Db {
 impl Db {
     pub fn new(mods: Vec<ModRec>, bases: HashMap<String, Base>) -> Self {
         let mut by_key: HashMap<String, Cands> = HashMap::new();
-        for (i, m) in mods.iter().enumerate() {
+        // Only regular and desecrated mods appear on a reveal or item; the rest are craft-page data.
+        for (i, m) in mods.iter().enumerate().filter(|(_, m)| matches!(m.domain.as_str(), "item" | "desecrated")) {
             let mut next = 0;
             for line in m.text.lines() {
                 let n = line.matches('#').count();
@@ -336,7 +358,7 @@ impl Reveal {
     }
 }
 
-fn lord_tint(lord: &str) -> Color32 {
+pub(crate) fn lord_tint(lord: &str) -> Color32 {
     match lord {
         "Kurgal" => Color32::from_rgb(0x7F, 0xB8, 0x86),
         "Amanamu" => Color32::from_rgb(0xD0, 0x7A, 0x72),
@@ -344,7 +366,7 @@ fn lord_tint(lord: &str) -> Color32 {
     }
 }
 
-fn pretty_tag(t: &str) -> String {
+pub(crate) fn pretty_tag(t: &str) -> String {
     t.split('_')
         .map(|w| {
             let mut c = w.chars();
@@ -523,6 +545,7 @@ mod tests {
             ranges: ranges.to_vec(),
             weights: weights.iter().map(|(t, w)| (t.to_string(), *w)).collect(),
             lord: lord.map(String::from),
+            name: None,
         }
     }
 
@@ -541,7 +564,7 @@ mod tests {
             rec("R5", "item", "suffix", 66, "Rech", "#% increased Energy Shield Recharge Rate", &[[20.0, 23.0]], &[], None),
             rec("R6", "item", "suffix", 81, "Rech", "#% increased Energy Shield Recharge Rate", &[[24.0, 27.0]], &[], None),
         ];
-        let bases = HashMap::from([("Ruby Ring".to_string(), Base { tags: vec!["ring".into(), "default".into()] })]);
+        let bases = HashMap::from([("Ruby Ring".to_string(), Base { tags: vec!["ring".into(), "default".into()], ..Default::default() })]);
         Db::new(mods, bases)
     }
 
@@ -646,7 +669,11 @@ mod tests {
     fn shipped_data() {
         let db = Db::load().unwrap();
         assert!(db.mods.len() > 1000 && db.bases.len() > 500);
-        assert!(db.mods.iter().all(|m| matches!(m.domain.as_str(), "desecrated" | "item") && matches!(m.affix.as_str(), "prefix" | "suffix")));
+        assert!(db.mods.iter().all(|m| match m.domain.as_str() {
+            "desecrated" | "item" | "essence" | "bloodmark" => matches!(m.affix.as_str(), "prefix" | "suffix"),
+            "corrupted" => m.affix == "corrupted",
+            _ => false,
+        }));
         assert!(db.mods.iter().all(|m| m.text.matches('#').count() == m.ranges.len() && !m.text.contains('[')));
         let m = db.mods.iter().find(|m| m.id == "AbyssModArmourJewelleryKurgalSuffixDexterityAndIntelligence").unwrap();
         assert_eq!((m.text.as_str(), m.ranges.as_slice(), m.lord.as_deref(), m.level), ("+# to Dexterity and Intelligence", &[[9.0, 15.0]][..], Some("Kurgal"), 65));

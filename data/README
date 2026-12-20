@@ -1,18 +1,29 @@
-Desecrated reveal and item text data
+Desecrated reveal, craft page and item text data
 
-mods.json   Desecrated and regular item prefixes/suffixes: id, domain, affix, required level,
-            group, tags, lord, text as a "#" template with the range of each number, and
-            spawn weights in game order.
-bases.json  Base item name -> item tags.
+mods.json   Item mods: id, domain (item, desecrated, essence-only, corrupted, bloodmark), affix
+            (prefix, suffix or corrupted), required level, group, tags, lord, affix name, text
+            as a "#" template with the range of each number, and spawn weights in game order.
+bases.json  Released base item name -> class, item tags, drop level, attribute requirements,
+            display properties (defences, physical damage, APS, crit, block) and implicit text.
+augments.json
+            Runes, soul cores, idols and abyssal eyes: name, kind, required level and, per set
+            of base classes, the effect text (and bonded effect text).
+essences.json
+            Essences and Verisium alloys: name, tier (Lesser, Essence, Greater, Perfect,
+            Special, Alloy), what using it does and, per set of base classes, the mod it adds.
+            Source: poe2db (https://poe2db.tw/us/Essence), 2026-12; regular essences keep only
+            the classes that can roll the regular mod they add.
 descriptions.json
             Currency-like item name -> [description] or [description, directions]: in-game
             text for currency, omens, fragments, splinters, essences, uncut gems, rune / soul
             core / idol effects ("Target: effect" lines) and lineage support gems.
 
-Source: RePoE-fork Path of Exile 2 export, version 0.5.5.10
+Source: RePoE-fork Path of Exile 2 export (mods.json, bases.json, augments.json: latest export, 2026-12;
+descriptions.json: version 0.5.5.10)
 https://repoe-fork.github.io/poe2/ (mods.min.json, base_items.min.json, augments.min.json, skill_gems.min.json)
 MIT License, Copyright (c) 2016 brather1ng. The data itself is Path of Exile 2 game data,
 (c) Grinding Gear Games.
 
-Regenerate: python3 tools/trim_mods.py <mods.min.json> <base_items.min.json> data
+Regenerate: python3 tools/trim_mods.py <mods.min.json> <base_items.min.json> <augments.min.json> data
+            python3 tools/trim_essences.py <poe2db Essence page .html> data/mods.json data/bases.json data
             python3 tools/trim_desc.py <base_items.min.json> <augments.min.json> <skill_gems.min.json> data

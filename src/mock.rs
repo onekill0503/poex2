@@ -479,7 +479,7 @@ struct Dev {
     waystone: bool,
 }
 
-/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal|waystone|invest`] [`POEX2_TAB=uniques|flip`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`] [`POEX2_OTHER_LEAGUE=1`] [`POEX2_WIDTH=<points>`] [`POEX2_HEIGHT=<points>`].
+/// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal|waystone|invest|craft`] Craft: [`POEX2_BASE=<base>`] [`POEX2_CRAFT_TAB=<tab label>`] [`POEX2_OPEN=<i,j>`] [`POEX2_TAB=uniques|flip`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`] [`POEX2_OTHER_LEAGUE=1`] [`POEX2_WIDTH=<points>`] [`POEX2_HEIGHT=<points>`].
 /// Screen: [`POEX2_SCREEN_BG=<png>`] (a Runeshape Combinations capture, 1264 x 1202).
 /// Currency: [`POEX2_ROW=<entry index>`]. Price (the simulated overlay; also the default when
 /// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`]
@@ -641,9 +641,17 @@ impl MockApp {
             "settings" => Page::Settings,
             "waystones" => Page::Waystones,
             "invest" => Page::Invest,
+            "craft" => Page::Craft,
             _ => Page::Currency,
         };
         main.market.selected = env_usize("POEX2_ROW");
+        if let Ok(b) = std::env::var("POEX2_BASE") {
+            main.craft.select(&b);
+            if let Ok(t) = std::env::var("POEX2_CRAFT_TAB") {
+                main.craft.tab = crate::craft::Tab::ALL.into_iter().find(|x| x.label().eq_ignore_ascii_case(&t)).unwrap_or_default();
+            }
+            main.craft.open = std::env::var("POEX2_OPEN").unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
+        }
         let dev = Dev { selected: None, stale, paste_open: false, pasted: String::new(), pick: None, parse: false, waystone: view == "waystone", screen: match view.as_str() {
             "screen" => Some(false),
             "reveal" => Some(true),

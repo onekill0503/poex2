@@ -2,6 +2,7 @@
 
 mod config;
 mod copy;
+mod craft;
 mod flip;
 mod icons;
 mod invest;

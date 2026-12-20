@@ -27,6 +27,7 @@ pub enum Page {
     Regex,
     Invest,
     Waystones,
+    Craft,
     Settings,
 }
 
@@ -35,6 +36,7 @@ pub struct MainUi {
     pub market: Market,
     pub invest: crate::invest::Invest,
     pub regex: RegexUi,
+    pub craft: crate::craft::Craft,
     pub snapshot: Option<Arc<PriceSnapshot>>,
     pub exchange: Option<Arc<ExchangeSnapshot>>,
     /// The saved configuration; Settings edits a copy.
@@ -104,6 +106,7 @@ impl MainUi {
             market: Market::default(),
             invest: Default::default(),
             regex,
+            craft: Default::default(),
             snapshot: None,
             exchange: None,
             settings: Settings { draft: config.clone(), capturing: None, note: None, leagues: Leagues::default(), asked: false, waystone_query: String::new() },
@@ -204,6 +207,10 @@ impl MainUi {
                 self.invest.show(ui, self.snapshot.as_deref());
             }
             Page::Waystones => self.waystones(ui),
+            Page::Craft => {
+                title(ui, "Craft", "Every mod a base can get (regular, desecrated, essence, corruption, bloodmark) with tiers and pool shares, and the augments that fit it.");
+                self.craft.show(ui);
+            }
             Page::Settings => self.settings(ui),
         }
     }
@@ -394,7 +401,7 @@ impl MainUi {
         let edge = ui.max_rect().right() + 10.0;
         ui.painter().vline(edge - 0.5, ui.max_rect().y_range().expand(16.0), Stroke::new(1.0, LINE));
         ui.spacing_mut().item_spacing.y = 2.0;
-        for (page, label, glyph) in [(Page::Currency, "Prices", Glyph::Coins), (Page::Invest, "Invest", Glyph::Trend), (Page::Regex, "Regex", Glyph::Rune), (Page::Waystones, "Waystones", Glyph::Waystone), (Page::Settings, "Settings", Glyph::Gear)] {
+        for (page, label, glyph) in [(Page::Currency, "Prices", Glyph::Coins), (Page::Invest, "Invest", Glyph::Trend), (Page::Regex, "Regex", Glyph::Rune), (Page::Waystones, "Waystones", Glyph::Waystone), (Page::Craft, "Craft", Glyph::Anvil), (Page::Settings, "Settings", Glyph::Gear)] {
             if nav(ui, label, glyph, self.page == page) {
                 self.page = page;
             }
@@ -861,6 +868,7 @@ enum Glyph {
     Trend,
     Rune,
     Waystone,
+    Anvil,
     Gear,
 }
 
@@ -894,6 +902,13 @@ fn glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
             let pts = vec![c + vec2(0.0, -h), c + vec2(w, -h * 0.45), c + vec2(w, h * 0.45), c + vec2(0.0, h), c + vec2(-w, h * 0.45), c + vec2(-w, -h * 0.45), c + vec2(0.0, -h)];
             p.add(egui::Shape::line(pts, s));
             theme::diamond(p, c, 2.0, color);
+        }
+        Glyph::Anvil => {
+            let top = c.y - 3.0;
+            let pts = vec![c + vec2(-8.0, -3.0), c + vec2(7.0, -3.0), c + vec2(7.0, -1.0), c + vec2(3.5, 1.5), c + vec2(3.5, 4.0), c + vec2(-3.5, 4.0), c + vec2(-3.5, 1.5), c + vec2(-6.0, -0.5), c + vec2(-8.0, -3.0)];
+            p.add(egui::Shape::line(pts, s));
+            p.line_segment([pos2(c.x - 5.0, c.y + 6.5), pos2(c.x + 5.0, c.y + 6.5)], s);
+            p.line_segment([pos2(c.x + 1.0, top - 2.0), pos2(c.x + 5.5, top - 6.5)], s);
         }
         Glyph::Gear => {
             p.circle_stroke(c, 4.2, s);
@@ -1052,7 +1067,7 @@ mod overlay_tests {
         let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1920.0, 1080.0));
         let rect = Rect::from_center_size(screen.center(), vec2(1200.0, 760.0));
         let input = || egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-        for page in [Page::Currency, Page::Settings, Page::Regex] {
+        for page in [Page::Currency, Page::Settings, Page::Regex, Page::Craft] {
             m.page = page;
             let mut out = None;
             for _ in 0..3 {

@@ -1713,7 +1713,7 @@ dependencies = [
 
 [[package]]
 name = "poex2"
-version = "0.4.21"
+version = "0.4.22"
 dependencies = [
  "arboard",
  "eframe",
