@@ -285,7 +285,8 @@ pub fn detect(db: &Db, lines: &[OcrLine], item: Option<&Item>, omens: &Omens) ->
         let (k, nums) = key(text);
         screen::closest(&k, &db.lines).map(|c| (c, nums))
     };
-    let mut cards = Vec::new();
+    // Each template line read: its rect, the mods printing it, and its numbers.
+    let mut hits: Vec<(Rect, Cands, Vec<f64>)> = Vec::new();
     let mut i = 0;
     while i < sorted.len() {
         let l = sorted[i];
@@ -295,10 +296,28 @@ pub fn detect(db: &Db, lines: &[OcrLine], item: Option<&Item>, omens: &Omens) ->
             None => (find(&l.text), l.rect, 1),
         };
         if let Some((cands, nums)) = hit {
-            let (id, roll) = pick(db, cands, &nums, tags);
-            cards.push(Card { rect, id, tier: db.tier(id), roll, chance: chance(db, id, item, omens) });
+            hits.push((rect, cands.clone(), nums));
         }
         i += used;
+    }
+    let mut cards = Vec::new();
+    let mut j = 0;
+    while j < hits.len() {
+        let (mut rect, mut cands, mut nums) = hits[j].clone();
+        let mut last = rect;
+        j += 1;
+        // A hybrid mod prints several lines: the stacked lines one mod prints together are one offer.
+        while let Some((r, c, n)) = hits.get(j).filter(|h| wraps(last, h.0)) {
+            let joint: Cands = cands.iter().filter_map(|(m, a)| c.iter().find(|(o, _)| o == m).map(|(_, b)| (*m, [a.as_slice(), b].concat()))).collect();
+            if joint.is_empty() {
+                break;
+            }
+            (cands, last, rect) = (joint, *r, rect.union(*r));
+            nums.extend(n);
+            j += 1;
+        }
+        let (id, roll) = pick(db, &cands, &nums, tags);
+        cards.push(Card { rect, id, tier: db.tier(id), roll, chance: chance(db, id, item, omens) });
     }
     (cards.len() >= 2).then_some(cards)
 }
@@ -516,6 +535,8 @@ mod tests {
             rec("D", "desecrated", "suffix", 80, "D", "+# to Spirit", &[[20.0, 30.0]], &ring, None),
             rec("E", "desecrated", "prefix", 1, "E", "+# to maximum Life", &[[10.0, 20.0]], &ring, None),
             rec("F", "desecrated", "suffix", 1, "F", "#% increased Rarity", &[[5.0, 10.0]], &[("amulet", 1.0), ("default", 0.0)], None),
+            rec("H", "desecrated", "prefix", 1, "H", "#% increased Armour\n#% increased Attack Damage", &[[5.0, 10.0], [4.0, 8.0]], &ring, None),
+            rec("H1", "item", "prefix", 1, "Arm", "#% increased Armour", &[[5.0, 10.0]], &[], None),
             rec("R1", "item", "suffix", 1, "Rech", "#% increased Energy Shield Recharge Rate", &[[5.0, 8.0]], &[], None),
             rec("R5", "item", "suffix", 66, "Rech", "#% increased Energy Shield Recharge Rate", &[[20.0, 23.0]], &[], None),
             rec("R6", "item", "suffix", 81, "Rech", "#% increased Energy Shield Recharge Rate", &[[24.0, 27.0]], &[], None),
@@ -549,6 +570,17 @@ mod tests {
         let cards = detect(&db, &lines, Some(&item), &Omens::default()).unwrap();
         let ids: Vec<&str> = cards.iter().map(|c| db.mods[c.id].id.as_str()).collect();
         assert_eq!(ids, ["A", "R5", "B"]);
+        // A hybrid's two lines are one offer, even though each line alone names another mod.
+        let hybrid = [
+            line("8% INCREASED ARMOUR", 80.0),
+            line("6% INCREASED ATTACK DAMAGE", 118.0),
+            line("+10 TO DEXTERITY AND INTELLIGENCE", 230.0),
+            line("+15 TO MAXIMUM LIFE", 383.0),
+        ];
+        let hc = detect(&db, &hybrid, Some(&item), &Omens::default()).unwrap();
+        let hids: Vec<&str> = hc.iter().map(|c| db.mods[c.id].id.as_str()).collect();
+        assert_eq!(hids, ["H", "A", "E"]);
+        assert_eq!(hc[0].rect.bottom(), 154.0);
         assert_eq!(cards[0].roll, Some((10.0, [9.0, 15.0])));
         assert_eq!(cards[2].rect.bottom(), 457.0);
         assert!(detect(&db, &[line("1x Rune of Vitality", 0.0), lines[0].clone(), lines[1].clone()], None, &Omens::default()).is_none());
