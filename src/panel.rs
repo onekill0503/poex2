@@ -2228,7 +2228,7 @@ mod tests {
         });
         // Accuracy has a local and a global id, so it becomes a "count >= 1" group (as EE2).
         // Total and elemental DPS are on by default for this mostly-elemental bow.
-        assert_eq!(q, r#"{"query":{"filters":{"equipment_filters":{"filters":{"dps":{"min":155.0},"edps":{"min":92.0}}},"misc_filters":{"filters":{"corrupted":{"option":"false"},"mirrored":{"option":"false"},"sanctified":{"option":"false"}}},"type_filters":{"filters":{"ilvl":{"min":80},"rarity":{"option":"nonunique"}}}},"stats":[{"filters":[{"id":"explicit.stat_3336890334","value":{"min":39.0}},{"id":"explicit.stat_709508406","value":{"min":28.0}},{"id":"explicit.stat_1037193709","value":{"min":9.0}},{"id":"explicit.stat_1263695895","value":{"min":13.0}}],"type":"and"},{"filters":[{"id":"explicit.stat_691932474","value":{"min":51.0}},{"id":"explicit.stat_803737631","value":{"min":51.0}}],"type":"count","value":{"min":1}}],"status":{"option":"available"},"type":"Rider Bow"},"sort":{"price":"asc"}}"#);
+        assert_eq!(q, r#"{"query":{"filters":{"equipment_filters":{"filters":{"dps":{"min":155.0},"edps":{"min":92.0}}},"misc_filters":{"filters":{"corrupted":{"option":"false"},"mirrored":{"option":"false"},"sanctified":{"option":"false"}}},"type_filters":{"filters":{"ilvl":{"min":80},"rarity":{"option":"nonunique"}}}},"stats":[{"filters":[{"id":"explicit.stat_3336890334","value":{"min":39.0}},{"id":"explicit.stat_709508406","value":{"min":28.0}},{"id":"explicit.stat_1037193709","value":{"min":9.0}},{"id":"explicit.stat_1263695895","value":{"min":13.0}}],"type":"and"},{"filters":[{"id":"explicit.stat_691932474","value":{"min":51.0}},{"id":"explicit.stat_803737631","value":{"min":51.0}}],"type":"count","value":{"min":1}}],"status":{"option":"securable"},"type":"Rider Bow"},"sort":{"price":"asc"}}"#);
     }
 
     #[test]
@@ -2247,7 +2247,7 @@ mod tests {
         // As EE2: any helmet, not this base; only total elemental resistance and life on, 10% under the roll.
         let helm = "Item Class: Helmets\nRarity: Rare\nGrim Visage\nHeavy Crown\n--------\nItem Level: 81\n--------\n+45 to Armour\n+80 to maximum Life\n+30% to Fire Resistance\n+25% to Cold Resistance\n+15 to Strength\n";
         let q = query(helm, |_| {});
-        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"},"mirrored":{"option":"false"},"sanctified":{"option":"false"}}},"type_filters":{"filters":{"category":{"option":"armour.helmet"},"rarity":{"option":"nonunique"}}}},"stats":[{"filters":[{"id":"explicit.stat_3299347043","value":{"min":72.0}},{"id":"pseudo.pseudo_total_elemental_resistance","value":{"min":49.0}}],"type":"and"}],"status":{"option":"available"}},"sort":{"price":"asc"}}"#);
+        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"},"mirrored":{"option":"false"},"sanctified":{"option":"false"}}},"type_filters":{"filters":{"category":{"option":"armour.helmet"},"rarity":{"option":"nonunique"}}}},"stats":[{"filters":[{"id":"explicit.stat_3299347043","value":{"min":72.0}},{"id":"pseudo.pseudo_total_elemental_resistance","value":{"min":49.0}}],"type":"and"}],"status":{"option":"securable"}},"sort":{"price":"asc"}}"#);
         let q = query(helm, |st| st.by_base = true);
         assert!(q.contains(r#""type":"Heavy Crown""#) && !q.contains("category"), "{q}");
         // A single resistance still searches as total elemental.
@@ -2299,7 +2299,7 @@ mod tests {
     fn unique_query() {
         // Only the variable rolls are on by default; fixed unique mods add nothing to a search.
         let q = query(fixtures::UNIQUE_ITEM, |_| {});
-        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"}}}},"name":"The Eternal Spark","stats":[{"filters":[{"id":"explicit.stat_4015621042","value":{"min":56.0}},{"id":"explicit.stat_1671376347","value":{"min":26.0}}],"type":"and"}],"status":{"option":"available"},"type":"Crystal Focus"},"sort":{"price":"asc"}}"#);
+        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"}}}},"name":"The Eternal Spark","stats":[{"filters":[{"id":"explicit.stat_4015621042","value":{"min":56.0}},{"id":"explicit.stat_1671376347","value":{"min":26.0}}],"type":"and"}],"status":{"option":"securable"},"type":"Crystal Focus"},"sort":{"price":"asc"}}"#);
     }
 
     #[test]
@@ -2522,7 +2522,7 @@ mod tests {
         assert_eq!(rows[2..5], [("Legacy of Topaz \u{d7}2", true, Some(14.0)), ("Legacy of Basalt", true, Some(2.0)), ("Legacy of Gold", true, Some(5.0))]);
         assert!(!rows[0].1 && !rows[1].1, "implicits stay off");
         let q = query(MAGEBLOOD, |_| {});
-        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"}}}},"name":"Mageblood","stats":[{"filters":[{"id":"explicit.stat_264262054|14","value":{"min":2.0}},{"id":"explicit.stat_264262054|2"},{"id":"explicit.stat_264262054|5"},{"id":"explicit.stat_3874491706","value":{"min":35.0}}],"type":"and"}],"status":{"option":"available"},"type":"Utility Belt"},"sort":{"price":"asc"}}"#);
+        assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"}}}},"name":"Mageblood","stats":[{"filters":[{"id":"explicit.stat_264262054|14","value":{"min":2.0}},{"id":"explicit.stat_264262054|2"},{"id":"explicit.stat_264262054|5"},{"id":"explicit.stat_3874491706","value":{"min":35.0}}],"type":"and"}],"status":{"option":"securable"},"type":"Utility Belt"},"sort":{"price":"asc"}}"#);
     }
 
     #[test]

@@ -127,7 +127,7 @@ impl Query {
             filters.insert("misc_filters".into(), json!({ "filters": misc }));
         }
 
-        let mut q = json!({ "status": { "option": "available" }, "stats": stats, "filters": filters });
+        let mut q = json!({ "status": { "option": "securable" }, "stats": stats, "filters": filters });
         if let Some(n) = &self.name {
             q["name"] = json!(n);
         }
@@ -524,7 +524,7 @@ mod tests {
         };
         let want = json!({
             "query": {
-                "status": { "option": "available" },
+                "status": { "option": "securable" },
                 "type": "Rider Bow",
                 "stats": [
                     { "type": "and", "filters": [{ "id": "explicit.a", "value": { "min": 51.3 } }, { "id": "explicit.c|2" }] },
