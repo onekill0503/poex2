@@ -850,13 +850,13 @@ impl eframe::App for MockApp {
         let Some(st) = &mut self.state else { return };
         let snap = self.main.snapshot.as_deref();
         let pos = egui::pos2(crate::main_ui::SIDEBAR_W + 12.0, 12.0);
-        let (rect, search) = panel::overlay(&ctx, pos, st, snap, self.main.exchange.as_deref(), &self.main.config.league, false);
+        let (rects, search) = panel::overlay(&ctx, pos, st, snap, self.main.exchange.as_deref(), &self.main.config.league, false);
         if search {
             st.search = Search::Searching;
             self.pending = Some(Instant::now());
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
+        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rects.iter().any(|r| r.contains(p))));
         if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.state = None;
             self.dev.selected = None;

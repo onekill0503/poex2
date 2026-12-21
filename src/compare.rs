@@ -1,6 +1,6 @@
 //! The user's equipped items (one raw item text per slot) and how a price-checked item differs.
 use crate::panel::{PSEUDO, dps, trade_category};
-use crate::theme::{self, Btn, FAINT, GREEN, LINE, MUTED, RED, TEXT, bold, button, txt};
+use crate::theme::{Btn, FAINT, GREEN, LINE, MUTED, RED, TEXT, bold, button, txt};
 use eframe::egui::{self, Align, Layout, Stroke};
 use poex2_parser::{Data, ParsedItem, Rarity};
 use std::collections::BTreeMap;
@@ -273,13 +273,58 @@ pub fn against(it: &ParsedItem, data: &Data, stored: impl Fn(Slot) -> Option<Str
 
 const SHOWN_ROWS: usize = 5;
 
+/// Width of the compare card's content.
+pub const CARD_W: f32 = 320.0;
+
+/// Where the compare card opens for a price card at `panel`: to its right when the card of width
+/// `w` fits on screen, else to its left; top-aligned with it.
+pub fn side_pos(screen: egui::Rect, panel: egui::Rect, w: f32) -> (egui::Pos2, egui::Align2) {
+    const GAP: f32 = 8.0;
+    if panel.right() + GAP + w <= screen.right() {
+        (egui::pos2(panel.right() + GAP, panel.top()), egui::Align2::LEFT_TOP)
+    } else {
+        (egui::pos2(panel.left() - GAP, panel.top()), egui::Align2::RIGHT_TOP)
+    }
+}
+
+/// The price card's line that opens the compare card: the first saved slot's summary, if any.
+pub fn toggle(ui: &mut egui::Ui, versus: &[Versus], fits: &[Slot], open: &mut bool) {
+    if fits.is_empty() {
+        return;
+    }
+    ui.horizontal(|ui| {
+        let label = if *open { "Hide compare" } else { "Compare" };
+        let resp = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let b = button(ui, label, Btn::Ghost, true, 0.0).on_hover_text("Compare with what you saved as equipped");
+            ui.spacing_mut().item_spacing.x = 4.0;
+            match versus.iter().find(|v| !v.summary.is_empty()) {
+                Some(v) => {
+                    let (s, good) = &v.summary[0];
+                    let more = if v.summary.len() > 1 { " …" } else { "" };
+                    ui.add(egui::Label::new(bold(format!("{s}{more}"), 11.5, if *good { GREEN } else { RED })).truncate());
+                    ui.label(txt(format!("vs {}", v.slot.label().to_lowercase()), 11.0, FAINT));
+                }
+                None if versus.is_empty() => {
+                    ui.label(txt("Nothing saved to compare", 11.0, FAINT));
+                }
+                None => {
+                    ui.label(txt("Same stats as equipped", 11.0, FAINT));
+                }
+            }
+            b
+        });
+        if resp.inner.clicked() {
+            *open = !*open;
+        }
+    });
+}
+
 /// The "vs equipped" block of the price card, with the buttons that store the item.
 pub fn section(ui: &mut egui::Ui, versus: &mut Vec<Versus>, fits: &[Slot], equipped: &mut Option<Slot>, raw: &str) {
     if fits.is_empty() {
         return;
     }
     ui.add_space(4.0);
-    theme::subheading(ui, "vs equipped", 0.0);
     for v in versus.iter() {
         ui.horizontal(|ui| {
             ui.label(txt(v.slot.label(), 11.0, FAINT));

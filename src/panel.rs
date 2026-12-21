@@ -152,6 +152,8 @@ pub struct PanelState {
     fits: &'static [crate::compare::Slot],
     /// Slot this item was just saved to.
     equipped: Option<crate::compare::Slot>,
+    /// The compare card beside the price card is open.
+    pub(crate) compare_open: bool,
 }
 
 /// What the popup shows from the snapshots, built once per snapshot pair rather than per frame.
@@ -401,6 +403,7 @@ impl PanelState {
             versus,
             fits,
             equipped: None,
+            compare_open: false,
             filters,
         }
         .with_base_check()
@@ -2153,8 +2156,7 @@ pub fn show(
     if let Some(r) = rarity
         && gear
     {
-        crate::compare::section(ui, &mut st.versus, st.fits, &mut st.equipped, &st.raw);
-        ui.add_space(2.0);
+        crate::compare::toggle(ui, &st.versus, st.fits, &mut st.compare_open);
         search |= mods(ui, st, searchable, r == Rarity::Unique);
         results(ui, st, r == Rarity::Unique, snap.and_then(|s| s.divine_in_exalted), league);
     } else {
@@ -2190,7 +2192,8 @@ pub fn show(
 }
 
 /// The panel as the overlay shows it: a popup at `pos`; only the trade listings scroll. Returns the
-/// popup's rect and whether the user asked for a trade search.
+/// rects that take the mouse (the popup and its compare card) and whether the user asked for a
+/// trade search.
 pub fn overlay(
     ctx: &egui::Context,
     pos: egui::Pos2,
@@ -2199,7 +2202,7 @@ pub fn overlay(
     ex: Option<&ExchangeSnapshot>,
     league: &str,
     advanced: bool,
-) -> (Rect, bool) {
+) -> (Vec<Rect>, bool) {
     let mut search = false;
     let shown = egui::Area::new(Id::unique("price_panel")).fixed_pos(pos).constrain(true).fade_in(false).show(ctx, |ui| {
         let shadow = ui.painter().add(Shape::Noop);
@@ -2212,7 +2215,43 @@ pub fn overlay(
         });
         ui.painter().set(shadow, egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(160) }.as_shape(r.response.rect, 2));
     });
-    (shown.response.rect, search)
+    let mut rects = vec![shown.response.rect];
+    if st.compare_open && !st.fits.is_empty() {
+        rects.push(compare_card(ctx, shown.response.rect, st));
+    }
+    (rects, search)
+}
+
+/// The "vs equipped" card beside the price card, with its own scroll.
+fn compare_card(ctx: &egui::Context, panel: Rect, st: &mut PanelState) -> Rect {
+    let screen = ctx.content_rect();
+    let (pos, pivot) = crate::compare::side_pos(screen, panel, crate::compare::CARD_W + 24.0);
+    let max_h = (screen.bottom() - panel.top() - 60.0).max(160.0);
+    egui::Area::new(Id::unique("compare_card"))
+        .fixed_pos(pos)
+        .pivot(pivot)
+        .constrain(true)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            let shadow = ui.painter().add(Shape::Noop);
+            let r = plated(ui, Margin { left: 12, right: 12, top: 12, bottom: 10 }, |ui| {
+                ui.set_width(crate::compare::CARD_W);
+                ui.horizontal(|ui| {
+                    ui.label(caps("Vs equipped", 10.5));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if button(ui, "Close", Btn::Ghost, true, 0.0).clicked() {
+                            st.compare_open = false;
+                        }
+                    });
+                });
+                egui::ScrollArea::vertical().id_salt("compare_scroll").max_height(max_h).show(ui, |ui| {
+                    crate::compare::section(ui, &mut st.versus, st.fits, &mut st.equipped, &st.raw);
+                });
+            });
+            ui.painter().set(shadow, egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(160) }.as_shape(r.response.rect, 2));
+        })
+        .response
+        .rect
 }
 
 #[cfg(test)]
@@ -2524,12 +2563,41 @@ mod tests {
         let mut st = super::PanelState::from_text(new.into(), &data);
         st.versus = crate::compare::against(st.item.as_ref().unwrap(), &data, |s| (s == crate::compare::Slot::Helmet).then(|| old.to_string()));
         assert!(st.versus[0].rows.len() > 5);
+        // The price card only carries the toggle; the diff lives in the side card.
         let texts = panel_texts(&mut st);
-        for t in ["VS EQUIPPED", "+40 life,", "Set as equipped", "+50 Armour"] {
-            assert!(texts.iter().any(|x| x.1 == t), "{t} missing in {texts:?}");
-        }
-        assert!(texts.iter().any(|x| x.1.ends_with(" more")));
+        assert!(texts.iter().any(|x| x.1 == "Compare"), "{texts:?}");
+        assert!(!texts.iter().any(|x| x.1 == "+50 Armour"));
         assert_no_overlap(&texts);
+        st.compare_open = true;
+        use eframe::egui;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+        for x in [40.0, 1500.0] {
+            let ctx = egui::Context::default();
+            let mut rects = Vec::new();
+            let mut o = None;
+            for _ in 0..3 {
+                let out = ctx.run_pass(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| {
+                    rects = super::overlay(ctx, egui::pos2(x, 40.0), &mut st, None, None, "Standard", false).0;
+                });
+                let mut out = out;
+                out.textures_delta.clear();
+                o = Some(out);
+            }
+            assert_eq!(rects.len(), 2);
+            let (price, card) = (rects[0], rects[1]);
+            assert!(!price.intersects(card), "{price:?} {card:?}");
+            assert!(screen.contains_rect(card), "{card:?}");
+            assert_eq!(card.left() > price.right(), x < 1000.0);
+            let texts: Vec<_> = o.unwrap().shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((s.shape.visual_bounding_rect().intersect(s.clip_rect), t.galley.text().to_string())),
+                _ => None,
+            }).filter(|(r, _)| r.is_positive() && card.contains_rect(*r)).collect();
+            for t in ["VS EQUIPPED", "+40 life,", "Set as equipped", "+50 Armour"] {
+                assert!(texts.iter().any(|x| x.1 == t), "{t} missing in {texts:?}");
+            }
+            assert!(texts.iter().any(|x| x.1.ends_with(" more")));
+            assert_no_overlap(&texts);
+        }
     }
 
     fn props(text: &str) -> Vec<(super::Prop, f64, bool, bool)> {

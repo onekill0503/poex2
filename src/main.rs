@@ -486,7 +486,7 @@ impl eframe::App for App {
         let pos = anchor(&ctx, panel.cursor.0 as f32 / ppp, 396.0);
         let snap = self.prices.snapshot();
         let ex = self.exchange.snapshot();
-        let (rect, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), ex.as_deref(), &league, panel.advanced);
+        let (rects, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), ex.as_deref(), &league, panel.advanced);
         // The overlay never takes focus, so typed values reach it through the keyboard hook.
         win::capture_keys(true);
         // Typed keys come from the hook, so the overlay never asks Windows for an input method.
@@ -502,7 +502,7 @@ impl eframe::App for App {
                 }
             }
         }
-        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
+        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rects.iter().any(|r| r.contains(p))));
         if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.close();
             // MousePassthrough(true) is sent from logic() on the next pass.
