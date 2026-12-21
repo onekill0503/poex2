@@ -147,6 +147,11 @@ pub struct PanelState {
     /// Quality and rune socket minimums, shown when the item has them.
     quality: Option<Minimum>,
     sockets: Option<Minimum>,
+    /// The item against what the user saved as equipped in the slots it fits.
+    pub(crate) versus: Vec<crate::compare::Versus>,
+    fits: &'static [crate::compare::Slot],
+    /// Slot this item was just saved to.
+    equipped: Option<crate::compare::Slot>,
 }
 
 /// What the popup shows from the snapshots, built once per snapshot pair rather than per frame.
@@ -372,6 +377,11 @@ impl PanelState {
             Ok(it) if !it.corrupted && !it.unmodifiable => Tri::No,
             _ => Tri::Any,
         };
+        let versus = match (&item, data) {
+            (Ok(it), Some(d)) => crate::compare::against(it, d, crate::compare::get),
+            _ => Vec::new(),
+        };
+        let fits = item.as_ref().map_or(&[][..], crate::compare::slots);
         Self {
             raw,
             item,
@@ -388,6 +398,9 @@ impl PanelState {
             base_mode: false,
             quality: None,
             sockets: None,
+            versus,
+            fits,
+            equipped: None,
             filters,
         }
         .with_base_check()
@@ -684,7 +697,7 @@ impl PanelState {
 }
 
 /// Trade category of an equipment category from the data.
-fn trade_category(c: &str) -> Option<&'static str> {
+pub(crate) fn trade_category(c: &str) -> Option<&'static str> {
     Some(match c {
         "Body Armour" => "armour.chest",
         "Helmet" => "armour.helmet",
@@ -728,7 +741,7 @@ fn relaxed_category(it: &ParsedItem) -> Option<&'static str> {
 }
 
 /// Trade pseudo stats (by ref) and the stats that add to them, with multipliers.
-const PSEUDO: &[(&str, &[(&str, f64)])] = {
+pub(crate) const PSEUDO: &[(&str, &[(&str, f64)])] = {
     const FIRE: &[(&str, f64)] = &[
         ("base_fire_damage_resistance_%", 1.0),
         ("base_resist_all_elements_%", 1.0),
@@ -1108,7 +1121,7 @@ fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search
 }
 
 /// (physical, elemental, total) damage per second from average hits and attack speed.
-fn dps(p: &Properties) -> Option<(f64, f64, f64)> {
+pub(crate) fn dps(p: &Properties) -> Option<(f64, f64, f64)> {
     let aps = p.attack_speed?;
     let avg = |d: Option<(f64, f64)>| d.map_or(0.0, |(lo, hi)| (lo + hi) / 2.0 * aps);
     let (phys, ele, chaos) = (avg(p.physical_damage), avg(p.elemental_damage), avg(p.chaos_damage));
@@ -1534,7 +1547,7 @@ fn caption(ui: &mut egui::Ui, f: &StatFilter, on: f32) {
 }
 
 /// A quiet text toggle with a disclosure caret, for secondary groups.
-fn disclosure(ui: &mut egui::Ui, id: Id, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn disclosure(ui: &mut egui::Ui, id: Id, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     let mut cs = CollapsingState::load_with_default_open(ui.ctx(), id, false);
     let open = cs.openness(ui.ctx());
     let b = egui::Button::new(txt(format!("     {label}"), 11.5, MUTED)).frame(false);
@@ -2140,6 +2153,7 @@ pub fn show(
     if let Some(r) = rarity
         && gear
     {
+        crate::compare::section(ui, &mut st.versus, st.fits, &mut st.equipped, &st.raw);
         ui.add_space(2.0);
         search |= mods(ui, st, searchable, r == Rarity::Unique);
         results(ui, st, r == Rarity::Unique, snap.and_then(|s| s.divine_in_exalted), league);
@@ -2500,6 +2514,22 @@ mod tests {
             // Right-aligned digits differ by up to 2px in their ink bounds.
             assert!(rights.iter().all(|r| (r - lo).abs() < 2.5), "{rights:?}");
         }
+    }
+
+    #[test]
+    fn versus_equipped_never_overlaps() {
+        let data = crate::load_data().unwrap();
+        let old = "Item Class: Helmets\nRarity: Rare\nGrim Visage\nHeavy Crown\n--------\nArmour: 200 (augmented)\n--------\nItem Level: 81\n--------\n+40 to maximum Life\n+20% to Fire Resistance\n+10 to Strength\n+15% increased Rarity of Items found\n+30 to Accuracy Rating\n+5% to Lightning Resistance\n+20 to maximum Mana\n";
+        let new = "Item Class: Helmets\nRarity: Rare\nDoom Brow\nHeavy Crown\n--------\nArmour: 250 (augmented)\nEnergy Shield: 40 (augmented)\n--------\nItem Level: 82\n--------\n+80 to maximum Life\n+30% to Fire Resistance\n+11% to Chaos Resistance\n+25 to Intelligence\n";
+        let mut st = super::PanelState::from_text(new.into(), &data);
+        st.versus = crate::compare::against(st.item.as_ref().unwrap(), &data, |s| (s == crate::compare::Slot::Helmet).then(|| old.to_string()));
+        assert!(st.versus[0].rows.len() > 5);
+        let texts = panel_texts(&mut st);
+        for t in ["VS EQUIPPED", "+40 life,", "Set as equipped", "+50 Armour"] {
+            assert!(texts.iter().any(|x| x.1 == t), "{t} missing in {texts:?}");
+        }
+        assert!(texts.iter().any(|x| x.1.ends_with(" more")));
+        assert_no_overlap(&texts);
     }
 
     fn props(text: &str) -> Vec<(super::Prop, f64, bool, bool)> {

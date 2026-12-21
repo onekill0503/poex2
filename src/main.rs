@@ -1,11 +1,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod compare;
 mod config;
 mod copy;
 mod craft;
+mod craftsim;
 mod flip;
 mod icons;
 mod invest;
+mod leveling;
 mod main_ui;
 mod market;
 mod mock;
@@ -21,6 +24,7 @@ mod tray;
 mod update;
 mod waystone;
 mod win;
+mod zone;
 
 use eframe::egui;
 use global_hotkey::hotkey::{Code, HotKey};
@@ -262,6 +266,9 @@ impl eframe::App for App {
                 pages_keys(true);
             }
         }
+        for e in zone::take() {
+            lock(&self.main).leveling.on_event(e);
+        }
         if TIMER_TOGGLE.swap(false, Relaxed) {
             self.timer.toggle();
             ctx.request_repaint();
@@ -433,6 +440,7 @@ impl eframe::App for App {
             }
         });
         self.timer_rect = self.timer.draw(&ctx);
+        lock(&self.main).leveling.draw_overlay(&ctx, self.timer_rect);
         let ppp = ctx.pixels_per_point();
         if lock(&self.main).over_game {
             let game = ctx.content_rect();
@@ -822,6 +830,8 @@ fn main() -> eframe::Result {
             Ok(_) => ready(&main.config),
             Err(e) => (theme::RED, "Parser data missing".into(), e.clone()),
         };
+        main.leveling = leveling::Guide::load();
+        zone::watch(cc.egui_ctx.clone());
         let main = Arc::new(Mutex::new(main));
         follow_league(main.clone(), service.0.clone(), ua.clone(), cc.egui_ctx.clone());
         Ok(Box::new(App {

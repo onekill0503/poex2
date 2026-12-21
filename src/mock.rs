@@ -642,13 +642,21 @@ impl MockApp {
             "waystones" => Page::Waystones,
             "invest" => Page::Invest,
             "craft" => Page::Craft,
+            "leveling" => Page::Leveling,
             _ => Page::Currency,
         };
+        if view == "leveling" {
+            let area = std::env::var("POEX2_AREA").unwrap_or("G1_12".into());
+            for l in [format!("x [DEBUG Client 1] Generating level 11 area \"{area}\" with seed 1"), "x [INFO Client 1] : Runner (Monk) is now level 9".into(), format!("x [DEBUG Client 1] Generating level 11 area \"{area}\" with seed 1")] {
+                main.leveling.on_event(crate::zone::parse(&l).expect("sample log line"));
+            }
+        }
         main.market.selected = env_usize("POEX2_ROW");
         if let Ok(b) = std::env::var("POEX2_BASE") {
             main.craft.select(&b);
             if let Ok(t) = std::env::var("POEX2_CRAFT_TAB") {
                 main.craft.tab = crate::craft::Tab::ALL.into_iter().find(|x| x.label().eq_ignore_ascii_case(&t)).unwrap_or_default();
+                main.craft.simulate = t.eq_ignore_ascii_case("simulate");
             }
             main.craft.open = std::env::var("POEX2_OPEN").unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
         }

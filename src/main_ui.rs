@@ -28,6 +28,8 @@ pub enum Page {
     Invest,
     Waystones,
     Craft,
+    Equipped,
+    Leveling,
     Settings,
 }
 
@@ -37,6 +39,7 @@ pub struct MainUi {
     pub invest: crate::invest::Invest,
     pub regex: RegexUi,
     pub craft: crate::craft::Craft,
+    pub leveling: crate::leveling::Guide,
     pub snapshot: Option<Arc<PriceSnapshot>>,
     pub exchange: Option<Arc<ExchangeSnapshot>>,
     /// The saved configuration; Settings edits a copy.
@@ -107,6 +110,7 @@ impl MainUi {
             invest: Default::default(),
             regex,
             craft: Default::default(),
+            leveling: Default::default(),
             snapshot: None,
             exchange: None,
             settings: Settings { draft: config.clone(), capturing: None, note: None, leagues: Leagues::default(), asked: false, waystone_query: String::new() },
@@ -209,7 +213,16 @@ impl MainUi {
             Page::Waystones => self.waystones(ui),
             Page::Craft => {
                 title(ui, "Craft", "Every mod a base can get (regular, desecrated, essence, corruption, bloodmark) with tiers and pool shares, and the augments that fit it.");
+                self.craft.prices = self.snapshot.clone();
                 self.craft.show(ui);
+            }
+            Page::Equipped => {
+                title(ui, "Equipped", "Your gear as saved from the price check, used to compare new items.");
+                crate::compare::page(ui);
+            }
+            Page::Leveling => {
+                title(ui, "Leveling", "Each act's zones in order and its permanent rewards. Zones you enter are ticked from the game's Client.txt; tick rewards as you take them.");
+                self.leveling.show(ui);
             }
             Page::Settings => self.settings(ui),
         }
@@ -401,7 +414,7 @@ impl MainUi {
         let edge = ui.max_rect().right() + 10.0;
         ui.painter().vline(edge - 0.5, ui.max_rect().y_range().expand(16.0), Stroke::new(1.0, LINE));
         ui.spacing_mut().item_spacing.y = 2.0;
-        for (page, label, glyph) in [(Page::Currency, "Prices", Glyph::Coins), (Page::Invest, "Invest", Glyph::Trend), (Page::Regex, "Regex", Glyph::Rune), (Page::Waystones, "Waystones", Glyph::Waystone), (Page::Craft, "Craft", Glyph::Anvil), (Page::Settings, "Settings", Glyph::Gear)] {
+        for (page, label, glyph) in [(Page::Currency, "Prices", Glyph::Coins), (Page::Invest, "Invest", Glyph::Trend), (Page::Regex, "Regex", Glyph::Rune), (Page::Waystones, "Waystones", Glyph::Waystone), (Page::Craft, "Craft", Glyph::Anvil), (Page::Equipped, "Equipped", Glyph::Shield), (Page::Leveling, "Leveling", Glyph::Route), (Page::Settings, "Settings", Glyph::Gear)] {
             if nav(ui, label, glyph, self.page == page) {
                 self.page = page;
             }
@@ -869,6 +882,8 @@ enum Glyph {
     Rune,
     Waystone,
     Anvil,
+    Shield,
+    Route,
     Gear,
 }
 
@@ -903,12 +918,22 @@ fn glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
             p.add(egui::Shape::line(pts, s));
             theme::diamond(p, c, 2.0, color);
         }
+        Glyph::Route => {
+            p.add(egui::Shape::dashed_line(&[c + vec2(-7.0, 6.0), c + vec2(-2.0, 1.0), c + vec2(2.0, 3.0), c + vec2(4.0, -2.0)], s, 2.0, 1.6));
+            p.line_segment([c + vec2(4.0, -2.0), c + vec2(4.0, -8.0)], s);
+            p.add(egui::Shape::convex_polygon(vec![c + vec2(4.0, -8.0), c + vec2(8.5, -6.5), c + vec2(4.0, -5.0)], color, Stroke::NONE));
+        }
         Glyph::Anvil => {
             let top = c.y - 3.0;
             let pts = vec![c + vec2(-8.0, -3.0), c + vec2(7.0, -3.0), c + vec2(7.0, -1.0), c + vec2(3.5, 1.5), c + vec2(3.5, 4.0), c + vec2(-3.5, 4.0), c + vec2(-3.5, 1.5), c + vec2(-6.0, -0.5), c + vec2(-8.0, -3.0)];
             p.add(egui::Shape::line(pts, s));
             p.line_segment([pos2(c.x - 5.0, c.y + 6.5), pos2(c.x + 5.0, c.y + 6.5)], s);
             p.line_segment([pos2(c.x + 1.0, top - 2.0), pos2(c.x + 5.5, top - 6.5)], s);
+        }
+        Glyph::Shield => {
+            let pts = vec![c + vec2(-5.5, -6.0), c + vec2(5.5, -6.0), c + vec2(5.5, 0.5), c + vec2(0.0, 6.5), c + vec2(-5.5, 0.5), c + vec2(-5.5, -6.0)];
+            p.add(egui::Shape::line(pts, s));
+            p.line_segment([c + vec2(0.0, -6.0), c + vec2(0.0, 6.5)], s);
         }
         Glyph::Gear => {
             p.circle_stroke(c, 4.2, s);

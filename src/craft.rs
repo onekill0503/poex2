@@ -167,7 +167,7 @@ pub fn reveal_odds(db: &Db, tags: &[String], ilvl: u32, f: &Family, omens: &reve
 }
 
 /// The bone that desecrates a class, and whether lord omens work there (weapons and jewellery).
-fn bone(class: &str) -> (&'static str, bool) {
+pub(crate) fn bone(class: &str) -> (&'static str, bool) {
     match class {
         "Amulet" | "Ring" | "Belt" => ("Collarbone", true),
         c if c == "Quiver" || GROUPS[0].1.contains(&c) => ("Jawbone", true),
@@ -278,11 +278,14 @@ pub struct Craft {
     all_tags: bool,
     /// Scroll the open class or picked base into view once.
     reveal: bool,
+    pub simulate: bool,
+    sim: Option<crate::craftsim::Sim>,
+    pub prices: Option<Arc<poex2_types::PriceSnapshot>>,
 }
 
 impl Default for Craft {
     fn default() -> Self {
-        Self { query: String::new(), base: None, class: None, ilvl: "82".into(), filter: String::new(), tab: Tab::Regular, tag: None, open: HashSet::new(), view: None, all_tags: false, reveal: false }
+        Self { query: String::new(), base: None, class: None, ilvl: "82".into(), filter: String::new(), tab: Tab::Regular, tag: None, open: HashSet::new(), view: None, all_tags: false, reveal: false, simulate: false, sim: None, prices: None }
     }
 }
 
@@ -429,18 +432,23 @@ impl Craft {
             ui.spacing_mut().item_spacing.x = SP_S;
             for t in Tab::ALL {
                 let n = view.count(t);
-                if n > 0 && theme::tab(ui, t.label(), Some(n), self.tab == t, 12.5).on_hover_text(t.hint()).clicked() && self.tab != t {
+                if n > 0 && theme::tab(ui, t.label(), Some(n), !self.simulate && self.tab == t, 12.5).on_hover_text(t.hint()).clicked() && (self.simulate || self.tab != t) {
                     self.tab = t;
                     self.tag = None;
                     self.open.clear();
+                    self.simulate = false;
                 }
+            }
+            ui.add_space(SP_S);
+            if theme::tab(ui, "Simulate", None, self.simulate, 12.5).on_hover_text("Craft a virtual item with currency, essences, bones and omens").clicked() {
+                self.simulate = true;
             }
         });
         ui.add_space(SP_S);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = SP_S;
             ui.set_min_height(30.0);
-            if !matches!(self.tab, Tab::Augments | Tab::Essence) {
+            if self.simulate || !matches!(self.tab, Tab::Augments | Tab::Essence) {
                 ui.label(txt("Item level", 12.0, MUTED));
                 if theme::value_chip(ui, &mut self.ilvl, Id::unique("craft_ilvl"), "82", 1.0).on_hover_text("Mods need this item level; higher tiers are dimmed. Scroll to step, Shift for 10.").changed() {
                     let v = self.ilvl.trim().parse::<u32>();
@@ -450,6 +458,9 @@ impl Craft {
                 }
                 ui.add_space(SP_L);
             }
+            if self.simulate {
+                return;
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 theme::input(ui, &mut self.filter, Id::unique("craft_mod_filter"), match self.tab {
                     Tab::Augments => "Filter augments",
@@ -458,6 +469,14 @@ impl Craft {
                 }, 200.0_f32.min(ui.available_width()));
             });
         });
+        if self.simulate {
+            ui.add_space(SP_S);
+            if self.sim.as_ref().is_none_or(|s| !s.is_for(name, ilvl)) {
+                self.sim = Some(crate::craftsim::Sim::new(name, ilvl));
+            }
+            let prices = self.prices.clone();
+            return self.sim.as_mut().unwrap().show(ui, db, base, &view.fams[0], prices.as_deref());
+        }
         let needle = self.filter.trim().to_lowercase();
         let tab = self.tab;
         if tab == Tab::Augments {

@@ -594,6 +594,24 @@ mod imp {
         DONE.store(true, Relaxed);
     }
 
+    /// The game's executable, from its window's process.
+    pub fn game_exe() -> Option<std::path::PathBuf> {
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+        let poe = h(&POE);
+        if poe.0.is_null() {
+            return None;
+        }
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(poe, Some(&mut pid)) };
+        let p = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n) };
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(p) };
+        ok.ok()?;
+        Some(String::from_utf16_lossy(&buf[..n as usize]).into())
+    }
+
     pub fn focus_game() {
         let poe = h(&POE);
         if !poe.0.is_null() {
@@ -703,6 +721,9 @@ mod imp {
     }
     pub fn return_focus_to_game() {}
     pub fn focus_game() {}
+    pub fn game_exe() -> Option<std::path::PathBuf> {
+        None
+    }
     pub fn plain_frame(_title: &str) {}
     pub fn take_focus(_on: bool) {}
     pub fn capture_keys(_on: bool) {}

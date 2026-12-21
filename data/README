@@ -13,6 +13,14 @@ essences.json
             Special, Alloy), what using it does and, per set of base classes, the mod it adds.
             Source: poe2db (https://poe2db.tw/us/Essence), 2026-12; regular essences keep only
             the classes that can roll the regular mod they add.
+areas.json  Area id -> name, act, area level and town / waypoint / map / hideout flags, for the
+            zone pill and the leveling guide (RePoE-fork world_areas.min.json, latest export, 2026-12).
+leveling.json
+            Per act: campaign zones in area-level order (towns after the first zone they connect
+            to) and permanent rewards (area, source, bonus or options, kind). Rewards from the
+            PoE2 wiki (https://www.poe2wiki.net, CC BY-NC-SA 3.0): Quest item "Permanent character
+            bonuses" and the Book of Specialisation items, 2026-12. "area": null where the wiki
+            doesn't name one.
 descriptions.json
             Currency-like item name -> [description] or [description, directions]: in-game
             text for currency, omens, fragments, splinters, essences, uncut gems, rune / soul
@@ -26,4 +34,5 @@ MIT License, Copyright (c) 2016 brather1ng. The data itself is Path of Exile 2 g
 
 Regenerate: python3 tools/trim_mods.py <mods.min.json> <base_items.min.json> <augments.min.json> data
             python3 tools/trim_essences.py <poe2db Essence page .html> data/mods.json data/bases.json data
+            python3 tools/trim_areas.py <world_areas.min.json> data
             python3 tools/trim_desc.py <base_items.min.json> <augments.min.json> <skill_gems.min.json> data

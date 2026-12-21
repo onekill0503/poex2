@@ -185,6 +185,10 @@ pub fn cursor_in_game() -> Option<(i32, i32)> {
 
 pub fn plain_frame(_title: &str) {}
 
+pub fn game_exe() -> Option<std::path::PathBuf> {
+    None
+}
+
 pub fn focus_game() {
     return_focus_to_game();
 }
