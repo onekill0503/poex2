@@ -183,6 +183,11 @@ pub fn penalty(char_level: u32, area_level: u32) -> Option<i32> {
     (char_level > 0 && diff.unsigned_abs() > 3 + char_level / 16).then_some(diff)
 }
 
+/// The character is more than two levels below the area.
+pub fn under(char_level: u32, area_level: u32) -> bool {
+    char_level > 0 && char_level + 2 < area_level
+}
+
 pub const PILL_FOR: Duration = Duration::from_secs(6);
 
 /// The zone pill at the top of the game for a few seconds after a zone change: name, area level,
@@ -201,6 +206,7 @@ pub fn draw_pill(ctx: &egui::Context, now: &Now, char_level: u32, maps: &Maps, b
         Some(a) if Area::campaign(&now.id) => format!("Act {}", a.act),
         _ => String::new(),
     };
+    let town = now.area.as_ref().is_some_and(|a| a.town);
     let top = below.map_or(ctx.content_rect().top() + 8.0, |r| r.bottom() + 6.0);
     egui::Area::new(egui::Id::unique("zone_pill"))
         .order(egui::Order::Foreground)
@@ -212,12 +218,16 @@ pub fn draw_pill(ctx: &egui::Context, now: &Now, char_level: u32, maps: &Maps, b
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 2.0);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(name).font(theme::cinzel_b(15.0)).color(ACCENT));
-                    ui.label(theme::txt(format!("Level {}", now.level), 12.5, TEXT));
+                    if !town {
+                        ui.label(theme::txt(format!("Level {}", now.level), 12.5, TEXT));
+                    }
                     if !place.is_empty() {
                         ui.label(theme::txt(place, 12.0, MUTED));
                     }
                 });
-                if let Some(d) = penalty(char_level, now.level) {
+                if !town && under(char_level, now.level) {
+                    ui.label(theme::txt(format!("Under-levelled: you're {char_level}, zone is {}", now.level), 11.5, AMBER));
+                } else if let Some(d) = penalty(char_level, now.level).filter(|_| !town) {
                     let text = if d > 0 { format!("{d} levels above you: less experience") } else { format!("{} levels below you: less experience", -d) };
                     ui.label(theme::txt(text, 11.5, AMBER));
                 }

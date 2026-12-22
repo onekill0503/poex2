@@ -44,7 +44,7 @@ pub fn init_fallback(data: &poex2_parser::Data) {
     use poex2_parser::Ns;
     FALLBACK.get_or_init(|| {
         let mut m = HashMap::new();
-        for ns in [Ns::Gem, Ns::Item] {
+        for ns in [Ns::Gem, Ns::Item, Ns::Unique] {
             for i in data.all(ns) {
                 if let Some(u) = i.icon.as_deref().filter(|u| icon_ok(u)) {
                     m.entry(i.name.to_string()).or_insert_with(|| u.to_string());

@@ -186,11 +186,20 @@ fn lord_omen(lord: &str) -> Option<&'static str> {
     }
 }
 
+/// A tag as a chip label: conqueror tags by faction ("Ezomyte"), internal ones hidden.
+fn tag_label(t: &str) -> Option<String> {
+    if let Some(f) = t.strip_prefix("conquerors_").and_then(|r| r.strip_suffix("_mod")) {
+        return Some(pretty_tag(f));
+    }
+    (!t.ends_with("_mod") && !matches!(t, "blue_herring" | "mutatedunique_vaal" | "chaos_warband" | "default")).then(|| pretty_tag(t))
+}
+
 const KINDS: [&str; 5] = ["Rune", "Soul Core", "Idol", "Abyssal Eye", "Congealed Mist"];
 
-/// Named runes (Thrud's Might, Breath of Aldur...) and ones that destroy sockets: niche, listed last.
+/// Named runes (Thrud's Might, Breath of Aldur...), ones that destroy sockets and ones with no
+/// level: niche, listed last under "Other".
 fn special(a: &Augment, e: &Effect) -> bool {
-    a.kind == "Rune" && (a.name.contains('\'') || a.name.contains(" of Aldur") || e.text.iter().any(|t| t.starts_with("Destroys")))
+    a.level.is_none() || (a.kind == "Rune" && (a.name.contains('\'') || a.name.contains(" of Aldur") || e.text.iter().any(|t| t.starts_with("Destroys"))))
 }
 
 /// Augments that fit a base class with their effect there, in KINDS order, special runes last,
@@ -336,7 +345,17 @@ impl Craft {
 
     fn browser(&mut self, ui: &mut egui::Ui, db: &Db) {
         theme::input(ui, &mut self.query, Id::unique("craft_base_search"), "Search bases", LIST_W - 22.0);
-        ui.add_space(SP_S);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (k, c) in [("Str", STR), ("Dex", DEX), ("Int", INT)] {
+                let (r, _) = ui.allocate_exact_size(vec2(8.0, 12.0), Sense::hover());
+                theme::diamond(ui.painter(), r.center(), 2.6, c.gamma_multiply(0.85));
+                ui.label(txt(k, 10.5, FAINT));
+            }
+            ui.label(txt("\u{b7} number = drop level", 10.5, FAINT));
+        });
+        ui.add_space(4.0);
         let needle = self.query.trim().to_lowercase();
         let mut pick = None;
         egui::ScrollArea::vertical().id_salt("craft_bases").auto_shrink([false, false]).show(ui, |ui| {
@@ -420,18 +439,21 @@ impl Craft {
         let ilvl = self.ilvl();
         header(ui, name, base);
         ui.add_space(SP_M);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+        // One row of tabs; narrow windows scroll it sideways rather than wrapping.
+        egui::ScrollArea::horizontal().id_salt("craft_tabs").show(ui, |ui| ui.horizontal(|ui| {
+            let compact = ui.available_width() < 780.0;
+            ui.spacing_mut().item_spacing.x = if compact { 0.0 } else { 2.0 };
+            let size = if compact { 10.0 } else { 11.5 };
             for t in Tab::ALL {
                 let n = view.count(t);
-                if n > 0 && theme::tab(ui, t.label(), Some(n), !self.simulate && self.tab == t, 11.5).on_hover_text(t.hint()).clicked() && (self.simulate || self.tab != t) {
+                if n > 0 && theme::tab(ui, t.label(), Some(n), !self.simulate && self.tab == t, size).on_hover_text(t.hint()).clicked() && (self.simulate || self.tab != t) {
                     self.tab = t;
                     self.tag = None;
                     self.open.clear();
                     self.simulate = false;
                 }
             }
-        });
+        }));
         ui.add_space(SP_S);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = SP_S;
@@ -485,17 +507,16 @@ impl Craft {
         let tops: Vec<usize> = view.fams[k].iter().map(|f| f.tiers[0].0).collect();
         let mut counts: Vec<(&str, usize)> = Vec::new();
         for i in &tops {
-            for t in &db.mods[*i].tags {
+            for t in db.mods[*i].tags.iter().filter(|t| tag_label(t).is_some()) {
                 match counts.iter_mut().find(|(n, _)| n == t) {
                     Some((_, n)) => *n += 1,
                     None => counts.push((t, 1)),
                 }
             }
         }
-        // Tags naming the same mods ("Chaos" and "Chaos Resistance") show once, by the clearer name.
-        let set = |t: &str| tops.iter().filter(|i| db.mods[**i].tags.iter().any(|x| x == t)).collect::<Vec<_>>();
-        let sets: Vec<_> = counts.iter().map(|(t, _)| set(t)).collect();
-        let keep: Vec<bool> = (0..counts.len()).map(|a| !(0..counts.len()).any(|b| b != a && sets[b] == sets[a] && (counts[b].0.len(), counts[b].0) > (counts[a].0.len(), counts[a].0))).collect();
+        let set = |t: &str| tops.iter().copied().filter(|i| db.mods[*i].tags.iter().any(|x| x == t)).collect::<Vec<_>>();
+        let sets: Vec<_> = counts.iter().map(|(t, _)| (t.to_string(), set(t))).collect();
+        let keep = distinct_tags(&sets);
         let mut at = 0;
         counts.retain(|_| (keep[at], at += 1).0);
         counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
@@ -505,14 +526,14 @@ impl Craft {
             if theme::chip(ui, "All", Some(tops.len()), self.tag.is_none()).clicked() {
                 self.tag = None;
             }
-            const FEW: usize = 5;
-            let more = counts.len().saturating_sub(FEW);
+            let few = if ui.available_width() < 760.0 { 4 } else { 5 };
+            let more = counts.len().saturating_sub(few);
             for (k, (t, n)) in counts.iter().enumerate() {
                 let on = self.tag.as_deref() == Some(t);
-                if k >= FEW && !self.all_tags && !on {
+                if k >= few && !self.all_tags && !on {
                     continue;
                 }
-                if theme::chip(ui, &pretty_tag(t), Some(*n), on).clicked() {
+                if theme::chip(ui, &tag_label(t).unwrap_or_default(), Some(*n), on).clicked() {
                     self.tag = if on { None } else { Some(t.to_string()) };
                 }
             }
@@ -558,7 +579,7 @@ impl Craft {
                         let n = fams.iter().filter(|f| (sides.len() == 1 || f.prefix == *prefix) && f.best(db, ilvl).is_some()).count();
                         column_head(ui, label, &format!("{n} can roll"), "Share");
                     } else {
-                        column_head(ui, "", "", "Share");
+                        column_head(ui, &format!("{label} cont."), "", "Share");
                     }
                     let pool: Vec<&usize> = if sides.len() == 1 { cols.iter().flatten().collect() } else { col.iter().collect() };
                     let max = pool.iter().map(|i| shares[**i]).fold(0.0, f64::max);
@@ -597,7 +618,7 @@ fn header(ui: &mut egui::Ui, name: &str, b: &Base) {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(egui::RichText::new(name).font(cinzel(theme::T_TITLE)).color(GOLD_LIGHT)).on_hover_text(format!("Tags: {}", b.tags.iter().map(|t| pretty_tag(t)).collect::<Vec<_>>().join(", ")));
+            ui.label(egui::RichText::new(name).font(cinzel(theme::T_TITLE)).color(GOLD_LIGHT)).on_hover_text(format!("Tags: {}", b.tags.iter().filter_map(|t| tag_label(t)).collect::<Vec<_>>().join(", ")));
             ui.add_space(4.0);
             ui.label(txt(class_name(&b.class), 12.0, MUTED));
             ui.label(txt("\u{b7}", 12.0, FAINT));
@@ -662,6 +683,28 @@ fn column_head(ui: &mut egui::Ui, name: &str, note: &str, right: &str) {
     p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, theme::LINE_HI));
 }
 
+/// Which tag chips to show: a tag goes when another names the same mods by a longer, clearer name
+/// ("Chaos" vs "Chaos Resistance"), when a narrower tag already covers 80% of its mods
+/// ("Elemental" when most of them are "Elemental Resistance"), or when it is a two-word tag that is
+/// just the overlap of its two word tags ("Elemental Resistance" beside "Elemental" and "Resistance").
+fn distinct_tags(sets: &[(String, Vec<usize>)]) -> Vec<bool> {
+    let covers = |b: &[usize], a: &[usize]| a.iter().filter(|i| b.contains(i)).count() * 5 >= a.len() * 4;
+    let get = |t: &str| sets.iter().find(|(n, _)| n == t).map(|(_, s)| s);
+    (0..sets.len())
+        .map(|a| {
+            let (ta, sa) = &sets[a];
+            let overlap = ta.split_once('_').and_then(|(x, y)| Some((get(x)?, get(y)?))).is_some_and(|(x, y)| {
+                let both: Vec<&usize> = x.iter().filter(|i| y.contains(i)).collect();
+                both.len() == sa.len() && sa.iter().all(|i| both.contains(&i))
+            });
+            !overlap
+                && !sets.iter().enumerate().any(|(b, (tb, sb))| {
+                    b != a && if sb == sa { (tb.len(), tb) > (ta.len(), ta) } else { sb.len() < sa.len() && covers(sb, sa) }
+                })
+        })
+        .collect()
+}
+
 /// One line of text cut to `w` with an ellipsis.
 fn fit(p: &egui::Painter, s: &str, font: FontId, color: Color32, w: f32) -> Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(s.to_string(), font, color);
@@ -715,7 +758,9 @@ fn base_row(ui: &mut egui::Ui, name: &str, b: &Base, class: Option<&str>, on: bo
         }
         None => p.galley(pos2(left, r.center().y - g.size().y / 2.0), g, color),
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Drop level {}", b.level))
+    let req: Vec<String> = [("str", "Str"), ("dex", "Dex"), ("int", "Int")].into_iter().filter_map(|(k, l)| b.req.get(k).map(|v| format!("{v} {l}"))).collect();
+    let tip = if req.is_empty() { format!("Drop level {}", b.level) } else { format!("Drop level {} \u{b7} requires {}", b.level, req.join(", ")) };
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
 }
 
 const TIER_W: f32 = 34.0;
@@ -761,7 +806,7 @@ fn family_row(ui: &mut egui::Ui, db: &Db, f: &Family, share: f64, max: f64, ilvl
         p.hline(r.left() + TIER_W..=r.left() + TIER_W + bw.max(2.0), y, Stroke::new(2.0, BRONZE.lerp_to_gamma(ACCENT, (share / max) as f32)));
     }
     p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, LINE));
-    let tip = format!("{} tier{} \u{b7} {}\nTags: {}\nClick for the tier ladder.", f.tiers.len(), if f.tiers.len() == 1 { "" } else { "s" }, m.group, m.tags.iter().map(|t| pretty_tag(t)).collect::<Vec<_>>().join(", "));
+    let tip = format!("{} tier{} \u{b7} {}\nTags: {}\nClick for the tier ladder.", f.tiers.len(), if f.tiers.len() == 1 { "" } else { "s" }, m.group, m.tags.iter().filter_map(|t| tag_label(t)).collect::<Vec<_>>().join(", "));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked()
 }
 
@@ -784,6 +829,7 @@ fn essence_list(ui: &mut egui::Ui, ess: &[(&Essence, &Effect)], needle: &str, ti
     let hit = |e: &Essence, f: &Effect| tier.as_ref().is_none_or(|t| e.tier == *t) && (needle.is_empty() || e.name.to_lowercase().contains(needle) || f.text.iter().any(|t| t.to_lowercase().contains(needle)));
     egui::ScrollArea::vertical().id_salt("craft_essences").auto_shrink([false, false]).show(ui, |ui| {
         let mut any = false;
+        no_price_note(ui, ess.iter().map(|(e, _)| e.name.as_str()), snap);
         for (key, label) in ESSENCE_TIERS {
             let rows: Vec<&(&Essence, &Effect)> = ess.iter().filter(|(e, f)| e.tier == key && hit(e, f)).collect();
             let Some(first) = rows.first() else { continue };
@@ -818,11 +864,20 @@ const ICON: f32 = 30.0;
 
 const NO_PRICE: &str = "No price data for this league yet";
 
-/// The price of `name` as text, a faint "no price" when unknown.
+/// One line for the whole list when most of its items have no price, in place of a label per row.
+fn no_price_note<'a>(ui: &mut egui::Ui, names: impl Iterator<Item = &'a str>, snap: Option<&PriceSnapshot>) {
+    let (n, missing) = names.fold((0, 0), |(n, m), name| (n + 1, m + usize::from(price(snap, name).is_none())));
+    if n > 0 && missing * 2 > n {
+        ui.label(txt(format!("{NO_PRICE} for {missing} of {n}; those show \u{b7}."), 11.5, FAINT));
+        ui.add_space(SP_S);
+    }
+}
+
+/// The price of `name` as text, a faint dot when unknown (the list notes it once).
 fn price_galley(p: &egui::Painter, name: &str, snap: Option<&PriceSnapshot>) -> Arc<egui::Galley> {
     match price(snap, name) {
         Some(v) => p.layout_no_wrap(cost(Some(v), snap), semi(12.0), GOLD_LIGHT),
-        None => p.layout_no_wrap("no price".into(), FontId::proportional(11.0), FAINT),
+        None => p.layout_no_wrap("\u{b7}".into(), FontId::proportional(11.0), FAINT),
     }
 }
 
@@ -958,14 +1013,17 @@ fn augment_list(ui: &mut egui::Ui, augs: &[(&Augment, &Effect)], needle: &str, c
     let hit = |a: &Augment, e: &Effect| needle.is_empty() || a.name.to_lowercase().contains(needle) || e.text.iter().chain(&e.bonded).any(|t| t.to_lowercase().contains(needle));
     egui::ScrollArea::vertical().id_salt("craft_augments").auto_shrink([false, false]).show(ui, |ui| {
         let mut any = false;
-        for kind in KINDS {
-            let all: Vec<&(&Augment, &Effect)> = augs.iter().filter(|(a, _)| a.kind == kind).collect();
+        no_price_note(ui, augs.iter().map(|(a, _)| a.name.as_str()), snap);
+        for kind in KINDS.into_iter().chain(["Other"]) {
+            let other = kind == "Other";
+            let all: Vec<&(&Augment, &Effect)> = augs.iter().filter(|(a, e)| if other { special(a, e) } else { a.kind == kind && !special(a, e) }).collect();
             let rows: Vec<&(&Augment, &Effect)> = all.iter().copied().filter(|(a, e)| hit(a, e)).collect();
             if rows.is_empty() {
                 continue;
             }
             any = true;
-            column_head(ui, &format!("{kind}s"), &format!("{} fit", all.len()), "Level \u{b7} Price");
+            let title = if other { "Other".to_string() } else { format!("{kind}s") };
+            column_head(ui, &title, &format!("{} fit", all.len()), "Level \u{b7} Price");
             ui.spacing_mut().item_spacing.x = SP_L * 1.5;
             let half = rows.len().div_ceil(2);
             ui.columns(2, |uis| {
@@ -991,7 +1049,9 @@ fn augment_row(ui: &mut egui::Ui, a: &Augment, e: &Effect, snap: Option<&PriceSn
     let pg = price_galley(p, &a.name, snap);
     let lv = a.level.map(|l| p.layout_no_wrap(format!("Lv {l}"), FontId::proportional(11.5), MUTED));
     let right = pg.size().x + lv.as_ref().map_or(0.0, |g| g.size().x + 10.0);
-    let name = fit(p, &a.name, semi(12.5), GOLD_LIGHT, w - 22.0 - right);
+    let tex = theme::icon_tex(&a.name);
+    let nx = if tex.is_some() { 32.0 } else { 8.0 };
+    let name = fit(p, &a.name, semi(12.5), GOLD_LIGHT, w - nx - 14.0 - right);
     let lines: Vec<Arc<egui::Galley>> = e.text.iter().map(|t| p.layout(t.clone(), FontId::proportional(12.0), AUGMENT, w - 16.0)).chain(e.bonded.iter().map(|t| p.layout(format!("Bonded: {t}"), FontId::proportional(11.5), MUTED, w - 16.0))).collect();
     let h = 8.0 + name.size().y + 3.0 + lines.iter().map(|g| g.size().y + 2.0).sum::<f32>() + 8.0;
     let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
@@ -1000,7 +1060,11 @@ fn augment_row(ui: &mut egui::Ui, a: &Augment, e: &Effect, snap: Option<&PriceSn
         p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, 7));
     }
     let mut y = r.top() + 8.0;
-    p.galley(pos2(r.left() + 8.0, y), name.clone(), GOLD_LIGHT);
+    if let Some(t) = tex {
+        let ir = Rect::from_center_size(pos2(r.left() + 18.0, y + name.size().y / 2.0), vec2(20.0, 20.0));
+        p.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+    p.galley(pos2(r.left() + nx, y), name.clone(), GOLD_LIGHT);
     let px = r.right() - 6.0 - pg.size().x;
     if let Some(g) = lv {
         p.galley(pos2(px - 10.0 - g.size().x, y + 1.0), g, MUTED);
@@ -1076,6 +1140,24 @@ fn ladder(ui: &mut egui::Ui, db: &Db, f: &Family, fams: &[Family], ilvl: u32) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn tag_chips_drop_overlaps() {
+        let t = |n: &str, v: &[usize]| (n.to_string(), v.to_vec());
+        let sets = [
+            t("chaos", &[1, 2]),
+            t("chaos_resistance", &[1, 2]),
+            t("elemental", &[3, 4, 5, 6, 7]),
+            t("elemental_resistance", &[3, 4, 5, 6]),
+            t("damage", &[8, 9, 10]),
+            t("physical", &[8]),
+        ];
+        let keep = super::distinct_tags(&sets);
+        assert_eq!(keep, [false, true, false, true, true, true]);
+        // "Elemental Resistance" is just Elemental ∩ Resistance there.
+        let sets = [t("elemental", &[1, 2, 3, 4, 5]), t("resistance", &[1, 2, 3, 6]), t("elemental_resistance", &[1, 2, 3])];
+        assert_eq!(super::distinct_tags(&sets), [true, true, false]);
+    }
+
+    #[test]
     fn cost_per_hit() {
         assert_eq!(super::per_hit(&[Some(2.0), Some(3.0)], 0.25), Some(20.0));
         assert_eq!(super::per_hit(&[Some(2.0), None], 0.5), None);
@@ -1124,11 +1206,14 @@ mod tests {
         assert!(sword.len() > 50 && sword.iter().any(|(a, e)| a.name == "Thrud's Might" && !e.text.is_empty()));
         assert!(!ring.is_empty() && ring.len() < sword.len());
         assert!(sword.windows(2).all(|w| KINDS.iter().position(|k| *k == w[0].0.kind) <= KINDS.iter().position(|k| *k == w[1].0.kind)));
-        // Named and socket-destroying runes come after the plain ones.
-        let runes: Vec<&str> = sword.iter().filter(|(a, _)| a.kind == "Rune").map(|(a, _)| a.name.as_str()).collect();
-        let first_special = runes.iter().position(|n| n.contains('\'') || n.contains(" of Aldur")).unwrap();
-        assert!(runes[first_special..].iter().all(|n| n.contains('\'') || n.contains(" of Aldur")), "{runes:?}");
-        assert!(runes.iter().position(|n| *n == "Aldur's Legacy").unwrap() > runes.iter().position(|n| *n == "Lesser Adept Rune").unwrap());
+        // Named, socket-destroying and level-less runes come after the plain ones, which open with a level.
+        let runes: Vec<_> = sword.iter().filter(|(a, _)| a.kind == "Rune").collect();
+        let first_special = runes.iter().position(|(a, e)| special(a, e)).unwrap();
+        assert!(runes[first_special..].iter().all(|(a, e)| special(a, e)), "{:?}", runes.iter().map(|(a, _)| &a.name).collect::<Vec<_>>());
+        assert!(runes[0].0.level.is_some() && runes.iter().any(|(a, _)| a.name == "Aldur's Legacy" && special(a, runes[0].1)));
+        assert_eq!(tag_label("conquerors_ezomyte_mod").as_deref(), Some("Ezomyte"));
+        assert_eq!(tag_label("blue_herring"), None);
+        assert_eq!(tag_label("elemental_resistance").as_deref(), Some("Elemental Resistance"));
     }
 
     #[test]
@@ -1185,8 +1270,8 @@ mod tests {
                 }
                 let shapes = out.unwrap().shapes;
                 let text_shapes = || shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t) if !t.galley.text().is_empty()));
-                // Nothing runs off the window sideways (rows below the fold scroll, so only x counts).
-                for r in text_shapes().map(|s| s.shape.visual_bounding_rect()) {
+                // Nothing visible runs off the window sideways (scroll areas clip; rows below the fold scroll, so only x counts).
+                for r in text_shapes().map(|s| s.shape.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive()) {
                     assert!(r.left() >= -0.5 && r.right() <= size.x + 0.5, "{base} {size:?} {tab:?}: text at {r:?} is outside the window");
                 }
                 let texts: Vec<Rect> = text_shapes().map(|s| s.shape.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive()).collect();

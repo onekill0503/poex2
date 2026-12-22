@@ -35,6 +35,13 @@ impl Severity {
         }
     }
 
+    /// The next rating when the chip is clicked (right-click: `back`).
+    fn cycle(self, back: bool) -> Severity {
+        const ORDER: [Severity; 4] = [Severity::Neutral, Severity::Good, Severity::Warn, Severity::Danger];
+        let i = ORDER.iter().position(|&s| s == self).unwrap_or(0);
+        ORDER[if back { (i + 3) % 4 } else { (i + 1) % 4 }]
+    }
+
     fn color(self) -> Color32 {
         match self {
             Severity::Danger => RED,
@@ -54,6 +61,18 @@ const DANGER: [&str; 5] = [
     "players_and_their_minions_deal_no_damage_for_3_out_of_every_10_seconds",
 ];
 
+/// Mods nearly every player wants on a waystone: more monsters, items and experience.
+const GOOD: [&str; 8] = [
+    "increased_quantity_of_items_found_in_map",
+    "increased_quantity_of_waystones_found_in_map",
+    "increased_pack_size_in_map",
+    "increased_magic_pack_size",
+    "map_has_increased_magic_monsters",
+    "map_has_increased_number_of_rare_monsters",
+    "area_contains_additional_rare_monsters",
+    "area_has_increased_experience_gain",
+];
+
 fn list() -> &'static ModList {
     static LIST: OnceLock<ModList> = OnceLock::new();
     LIST.get_or_init(|| ModList::builtin(Category::Waystone))
@@ -64,6 +83,8 @@ pub fn default_severity(m: &Mod) -> Severity {
         Severity::Danger
     } else if m.dangerous {
         Severity::Warn
+    } else if GOOD.contains(&m.id.as_str()) {
+        Severity::Good
     } else {
         Severity::Neutral
     }
@@ -253,13 +274,10 @@ fn mod_line(ui: &mut egui::Ui, l: &Line) {
 
 pub fn rules_editor(ui: &mut egui::Ui, rules: &mut Rules, query: &mut String) {
     let mods: Vec<&Mod> = list().mods.iter().filter(|m| m.kind == Kind::Mod).collect();
+    let tab_id = Id::unique("waystone_tab");
+    let mut tab: Option<Severity> = ui.data(|d| d.get_temp(tab_id)).unwrap_or_default();
     ui.horizontal(|ui| {
         theme::input(ui, query, Id::unique("waystone_filter"), "Filter mods", 240.0);
-        ui.add_space(theme::SP_S);
-        for s in [Severity::Danger, Severity::Warn, Severity::Good] {
-            let n = mods.iter().filter(|m| severity(m, rules) == s).count();
-            ui.label(txt(format!("{n} {}", s.label().to_lowercase()), 11.5, s.color()));
-        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if !rules.is_empty() && button(ui, "Reset", Btn::Ghost, true, 0.0).on_hover_text("Back to the built-in ratings").clicked() {
                 rules.clear();
@@ -268,14 +286,63 @@ pub fn rules_editor(ui: &mut egui::Ui, rules: &mut Rules, query: &mut String) {
     });
     ui.add_space(theme::SP_S);
     let needle = query.trim().to_lowercase();
+    let shown: Vec<&Mod> = mods.iter().copied().filter(|m| needle.is_empty() || m.text.to_lowercase().contains(&needle)).collect();
+    let counts = counts(&shown, rules);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if theme::chip(ui, "All", Some(shown.len()), tab.is_none()).clicked() {
+            tab = None;
+        }
+        for (s, n) in Severity::ALL.into_iter().zip(counts) {
+            if theme::chip(ui, s.label(), Some(n), tab == Some(s)).clicked() {
+                tab = Some(s);
+            }
+        }
+        ui.add_space(theme::SP_M);
+        ui.label(txt("Click a rating to step it, right-click to step back", 11.5, FAINT));
+    });
+    ui.data_mut(|d| d.insert_temp(tab_id, tab));
+    ui.add_space(theme::SP_S);
     egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
         egui::ScrollArea::vertical().id_salt("waystone_rules").max_height((ui.available_height() - 8.0).max(200.0)).auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for m in mods.iter().filter(|m| needle.is_empty() || m.text.to_lowercase().contains(&needle)) {
-                rule_row(ui, m, rules);
+            // Grouped by the rating each mod had at the start of the frame, so a click doesn't move rows mid-frame.
+            let groups: Vec<Severity> = tab.map_or(Severity::ALL.to_vec(), |s| vec![s]);
+            for (g, n) in groups.into_iter().map(|g| (g, counts[Severity::ALL.iter().position(|&s| s == g).unwrap_or(0)])) {
+                if n == 0 {
+                    continue;
+                }
+                if tab.is_none() {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label(caps(g.label(), 10.5).color(g.color()));
+                        ui.label(txt(n.to_string(), 11.0, FAINT));
+                    });
+                    ui.add_space(2.0);
+                }
+                for m in shown.iter().filter(|m| severity(m, rules) == g).copied().collect::<Vec<_>>() {
+                    rule_row(ui, m, rules);
+                }
+            }
+            if shown.is_empty() {
+                ui.add_space(8.0);
+                ui.label(txt("No mods match the filter", 12.0, MUTED));
             }
         });
     });
+}
+
+/// Mods per rating, in [`Severity::ALL`] order.
+fn counts(mods: &[&Mod], rules: &Rules) -> [usize; 4] {
+    Severity::ALL.map(|s| mods.iter().filter(|m| severity(m, rules) == s).count())
+}
+
+fn set(rules: &mut Rules, m: &Mod, s: Severity) {
+    if s == default_severity(m) {
+        rules.remove(&m.id);
+    } else {
+        rules.insert(m.id.clone(), s);
+    }
 }
 
 fn rule_row(ui: &mut egui::Ui, m: &Mod, rules: &mut Rules) {
@@ -283,15 +350,11 @@ fn rule_row(ui: &mut egui::Ui, m: &Mod, rules: &mut Rules) {
     ui.horizontal(|ui| {
         ui.set_min_height(30.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for s in Severity::ALL.into_iter().rev() {
-                if pick(ui, s, s == cur).clicked() {
-                    if s == default_severity(m) {
-                        rules.remove(&m.id);
-                    } else {
-                        rules.insert(m.id.clone(), s);
-                    }
-                }
+            let r = rating_chip(ui, cur);
+            if r.clicked() {
+                set(rules, m, cur.cycle(false));
+            } else if r.secondary_clicked() {
+                set(rules, m, cur.cycle(true));
             }
             ui.add_space(theme::SP_M);
             let c = if cur == Severity::Neutral { MUTED } else { TEXT };
@@ -304,25 +367,25 @@ fn rule_row(ui: &mut egui::Ui, m: &Mod, rules: &mut Rules) {
     ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(1.0, LINE));
 }
 
-fn pick(ui: &mut egui::Ui, s: Severity, on: bool) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(58.0, 22.0), Sense::click());
+/// The rating of one mod: click steps it forward, right-click back. Neutral is the default and
+/// drawn unboxed, so only real ratings stand out.
+fn rating_chip(ui: &mut egui::Ui, s: Severity) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(72.0, 22.0), Sense::click());
     let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
     let p = ui.painter();
     let c = s.color();
-    // Neutral is the default: drawn like an unpicked option, so only real ratings stand out.
-    if on && s == Severity::Neutral {
-        p.text(r.center(), egui::Align2::CENTER_CENTER, s.label().to_uppercase(), theme::semi(9.5), FAINT);
-        return resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    }
-    if on {
-        p.rect_filled(r, 2, c.gamma_multiply(0.16));
+    if s == Severity::Neutral {
+        if hov > 0.0 {
+            p.rect_stroke(r, 2, Stroke::new(1.0, LINE.gamma_multiply(hov)), egui::StrokeKind::Inside);
+        }
+        p.text(r.center(), egui::Align2::CENTER_CENTER, s.label().to_uppercase(), theme::semi(9.5), FAINT.lerp_to_gamma(TEXT, 0.4 * hov));
+    } else {
+        p.rect_filled(r, 2, c.gamma_multiply(0.16 + 0.08 * hov));
         p.rect_stroke(r, 2, Stroke::new(1.0, c.gamma_multiply(0.6)), egui::StrokeKind::Inside);
-    } else if hov > 0.0 {
-        p.rect_filled(r, 2, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 8.0) as u8));
+        p.text(r.center(), egui::Align2::CENTER_CENTER, s.label().to_uppercase(), theme::semi(9.5), c);
     }
-    let t = if on { c } else { FAINT.lerp_to_gamma(c, 0.6 * hov) };
-    p.text(r.center(), egui::Align2::CENTER_CENTER, s.label().to_uppercase(), theme::semi(9.5), t);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let tip = format!("{}: click for {}, right-click for {}", s.label(), s.cycle(false).label(), s.cycle(true).label());
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
 }
 
 /// A sample waystone, for mock mode and the tests.
@@ -357,9 +420,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rates_waystone_mods() {
+    fn ratings_cycle_and_count() {
+        let order = [Severity::Neutral, Severity::Good, Severity::Warn, Severity::Danger];
+        for (i, s) in order.into_iter().enumerate() {
+            assert_eq!(s.cycle(false), order[(i + 1) % 4]);
+            assert_eq!(s.cycle(true).cycle(false), s);
+        }
+        let mods: Vec<&Mod> = list().mods.iter().filter(|m| m.kind == Kind::Mod).collect();
         let mut rules = Rules::new();
-        rules.insert("increased_pack_size_in_map".into(), Severity::Good);
+        let before = counts(&mods, &rules);
+        assert_eq!(before.iter().sum::<usize>(), mods.len());
+        let m = mods.iter().find(|m| default_severity(m) == Severity::Neutral).unwrap();
+        set(&mut rules, m, Severity::Neutral.cycle(false));
+        let after = counts(&mods, &rules);
+        assert_eq!((after[2], after[3]), (before[2] + 1, before[3] - 1));
+        // Back to the default rating stores nothing.
+        set(&mut rules, m, Severity::Good.cycle(true));
+        assert!(rules.is_empty());
+    }
+
+    #[test]
+    fn rates_waystone_mods() {
+        let rules = Rules::new();
         let c = read(SAMPLE, &rules).unwrap();
         let sev: Vec<Severity> = c.lines.iter().map(|l| l.severity).collect();
         use Severity::*;

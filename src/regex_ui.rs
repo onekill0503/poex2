@@ -250,7 +250,7 @@ impl RegexUi {
                 self.preset_list(ui);
             });
             ui.add_space(SP_M);
-            for tip in ["Click a mod once to want it, again to avoid it, a third time to clear it.", "Rows with a number take a minimum."] {
+            for tip in ["Click a mod once to want it, again to avoid it, a third time to clear it.", "Rows with a number take a minimum.", "\u{25C6} Red diamond: a dangerous mod that makes the map harder."] {
                 ui.add(egui::Label::new(txt(tip, 11.5, FAINT)).wrap());
             }
         });
@@ -552,6 +552,7 @@ impl RegexUi {
                     });
                 }
             });
+            ui.label(txt("all = every wanted mod must match \u{00B7} any = at least one", 11.0, FAINT));
             if let Edit::Naming(name) = &mut self.edit {
                 naming = Some(name_row(ui, name));
             } else {

@@ -84,6 +84,13 @@ pub struct Guide {
     persist: bool,
 }
 
+/// `act`'s rewards in route order; rewards with no known area go last.
+fn in_route(act: &'static Act) -> Vec<&'static Reward> {
+    let mut v: Vec<_> = act.rewards.iter().collect();
+    v.sort_by_key(|r| r.area.as_deref().and_then(|a| act.zones.iter().position(|z| z == a)).unwrap_or(usize::MAX));
+    v
+}
+
 impl Guide {
     pub fn load() -> Self {
         let saved: Saved = saved_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -174,17 +181,41 @@ impl Guide {
         let here = self.here()?;
         let at = act.zones.iter().position(|z| z == here).unwrap_or(0);
         let zones = act.zones[at + 1..].iter().filter(|z| !self.done(&zone_key(z))).take(n).filter_map(|z| zone::areas().get(z)).map(|a| a.name.clone()).collect();
-        let rewards = act.rewards.iter().filter(|r| !self.done(&r.key(act.act))).take(n).collect();
+        let rewards = in_route(act).into_iter().filter(|r| !self.done(&r.key(act.act))).take(n).collect();
         Some((act.act, zones, rewards))
     }
 
-    /// The next zone not yet entered and the next reward not yet ticked in `act`, after where the
-    /// player is when they are in that act.
-    fn next_up(&self, act: &'static Act) -> (Option<&'static str>, Option<&'static Reward>) {
-        let from = self.here().and_then(|h| act.zones.iter().position(|z| z == h)).map_or(0, |i| i + 1);
-        let zone = act.zones[from..].iter().chain(&act.zones[..from]).find(|z| !self.done(&zone_key(z))).map(String::as_str);
-        let reward = act.rewards.iter().find(|r| !self.done(&r.key(act.act)));
-        (zone, reward)
+    /// Where the player is in `act`'s route, when they are in that act.
+    fn at(&self, act: &Act) -> Option<usize> {
+        self.here().and_then(|h| act.zones.iter().position(|z| z == h))
+    }
+
+    /// A zone behind the player in their act: walked past, entered or not.
+    fn passed(&self, act: &Act, i: usize) -> bool {
+        self.at(act).is_some_and(|at| i < at)
+    }
+
+    /// In `act`: the next zone not yet entered, the untaken rewards of the zone the player is in,
+    /// and the next untaken reward ahead in route order (rewards with no known area count as ahead).
+    fn next_up(&self, act: &'static Act) -> (Option<&'static str>, Vec<&'static Reward>, Option<&'static Reward>) {
+        let at = self.at(act);
+        let from = at.map_or(0, |i| i + 1);
+        let zone = act.zones[from..].iter().find(|z| !self.done(&zone_key(z))).map(String::as_str);
+        let pos = |r: &Reward| r.area.as_deref().and_then(|a| act.zones.iter().position(|z| z == a));
+        let open: Vec<_> = in_route(act).into_iter().filter(|r| !self.done(&r.key(act.act))).collect();
+        let here = open.iter().copied().filter(|r| at.is_some() && pos(r) == at).collect();
+        let ahead = open.into_iter().find(|r| pos(r).is_none_or(|i| at.is_none_or(|at| i > at)));
+        (zone, here, ahead)
+    }
+
+    /// Rewards not ticked in zones behind the player, with how many zones back.
+    fn missed(&self, act: &'static Act) -> Vec<(&'static Reward, usize)> {
+        let Some(at) = self.at(act) else { return Vec::new() };
+        in_route(act)
+            .into_iter()
+            .filter(|r| !self.done(&r.key(act.act)))
+            .filter_map(|r| Some((r, at - act.zones.iter().position(|z| Some(z.as_str()) == r.area.as_deref()).filter(|&i| i < at)?)))
+            .collect()
     }
 
     /// Over the game: the zone pill after a zone change and, if on, the next-steps card.
@@ -266,17 +297,35 @@ impl Guide {
         });
     }
 
-    fn next_strip(&self, ui: &mut egui::Ui, act: &'static Act) {
-        let (zone, reward) = self.next_up(act);
+    fn next_strip(&mut self, ui: &mut egui::Ui, act: &'static Act) {
+        let (zone, here, reward) = self.next_up(act);
+        let level = self.char_level();
+        let mut tick = None;
         egui::Frame::new().fill(theme::WELL).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(2).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            for r in &here {
+                let place = r.area.as_deref().and_then(|a| zone::areas().get(a)).map_or(String::new(), |a| format!(" \u{2014} {}", a.name));
+                ui.horizontal(|ui| {
+                    ui.label(theme::caps("Now", 10.5));
+                    ui.add_space(6.0);
+                    let resp = ui.add(egui::Label::new(txt(format!("Get {} here{place}", short(r)), 13.0, kind_color(&r.kind))).wrap().sense(Sense::click()));
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("In the zone you are in. Click to tick it once you have it.").clicked() {
+                        tick = Some(r.key(act.act));
+                    }
+                });
+            }
             ui.horizontal(|ui| {
                 ui.label(theme::caps("Next", 10.5));
                 ui.add_space(6.0);
                 match zone.and_then(|z| zone::areas().get(z)) {
                     Some(a) => {
                         ui.label(txt(format!("Go to {}", a.name), 13.0, GOLD_LIGHT));
-                        ui.label(txt(format!("Lv {}", a.level), 11.5, FAINT));
+                        if !a.town {
+                            ui.label(txt(format!("Lv {}", a.level), 11.5, FAINT));
+                        }
+                        if !a.town && zone::under(level, a.level) {
+                            ui.label(txt(format!("Under-levelled: you're {level}, zone is {}", a.level), 11.5, AMBER));
+                        }
                     }
                     None => {
                         ui.label(txt(format!("Every zone of act {} visited", act.act), 13.0, MUTED));
@@ -287,7 +336,18 @@ impl Guide {
                 let place = r.area.as_deref().and_then(|a| zone::areas().get(a)).map_or(String::new(), |a| format!(" in {}", a.name));
                 ui.add(egui::Label::new(txt(format!("Then get {}{place}", short(r)), 12.5, kind_color(&r.kind))).wrap());
             }
+            for (r, back) in self.missed(act) {
+                let place = r.area.as_deref().and_then(|a| zone::areas().get(a)).map_or(String::new(), |a| a.name.clone());
+                let text = format!("Missed: {} ({place}, {back} zone{} back)", short(r), if back > 1 { "s" } else { "" });
+                let resp = ui.add(egui::Label::new(txt(text, 12.0, MUTED)).wrap().sense(Sense::click()));
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Behind you and not ticked. Click to tick it if you have it.").clicked() {
+                    tick = Some(r.key(act.act));
+                }
+            }
         });
+        if let Some(k) = tick {
+            self.toggle(k);
+        }
     }
 
     fn route(&mut self, ui: &mut egui::Ui, act: &'static Act) {
@@ -295,14 +355,15 @@ impl Guide {
         ui.horizontal(|ui| {
             let (d, _) = ui.allocate_exact_size(vec2(8.0, 12.0), Sense::hover());
             theme::diamond(ui.painter(), d.center(), 3.0, theme::BRONZE);
-            ui.label(txt("waypoint  \u{b7}  Lv = area level  \u{b7}  zones tick when you enter them", 11.0, FAINT));
+            ui.add(egui::Label::new(txt("waypoint  \u{b7}  Lv = area level  \u{b7}  zones tick when you enter them, small dot = passed", 11.0, FAINT)).wrap());
         });
         ui.add_space(SP_S);
         let here = self.here();
-        for z in &act.zones {
+        for (i, z) in act.zones.iter().enumerate() {
             let Some(a) = zone::areas().get(z) else { continue };
             let key = zone_key(z);
             let done = self.done(&key);
+            let passed = !done && self.passed(act, i);
             let current = here == Some(z.as_str());
             let rewards = act.rewards.iter().filter(|r| r.area.as_deref() == Some(z.as_str())).count();
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
@@ -316,29 +377,27 @@ impl Guide {
             let c = pos2(r.left() + 10.0, r.center().y);
             if done {
                 p.circle_filled(c, 4.0, GREEN.gamma_multiply(0.8));
+            } else if passed {
+                p.circle_filled(c, 3.0, FAINT);
             } else {
                 p.circle_stroke(c, 4.0, Stroke::new(1.2, if current { ACCENT } else { FAINT }));
             }
-            let color = if current { GOLD_LIGHT } else if done { MUTED } else { TEXT };
-            let mut name = a.name.clone();
-            if a.town {
-                name.push_str("  (town)");
-            }
-            let g = p.layout_no_wrap(name, egui::FontId::proportional(13.0), color);
+            let color = if current { GOLD_LIGHT } else if done || passed { MUTED } else { TEXT };
+            let g = p.layout_no_wrap(a.name.clone(), egui::FontId::proportional(13.0), color);
             p.galley(pos2(r.left() + 24.0, r.center().y - g.size().y / 2.0), g, color);
-            let lvl = p.layout_no_wrap(format!("Lv {}", a.level), egui::FontId::proportional(11.5), FAINT);
+            // A town's area level in the data is the act's highest, not where it sits in the route.
+            let lvl = p.layout_no_wrap(if a.town { "town".into() } else { format!("Lv {}", a.level) }, egui::FontId::proportional(11.5), FAINT);
             p.galley(pos2(r.right() - 6.0 - lvl.size().x, r.center().y - lvl.size().y / 2.0), lvl.clone(), FAINT);
             let mut x = r.right() - 14.0 - lvl.size().x;
             if a.waypoint {
                 theme::diamond(p, pos2(x - 3.0, r.center().y), 3.0, theme::BRONZE);
                 x -= 12.0;
             }
-            let tip = match (a.waypoint, current) {
-                (true, true) => "Waypoint. You are here. Click to tick or untick.",
-                (true, false) => "Waypoint. Click to tick or untick. Zones you enter are ticked.",
-                (false, true) => "You are here. Click to tick or untick.",
-                (false, false) => "Click to tick or untick. Zones you enter are ticked.",
-            };
+            let tip = format!(
+                "{}{}Click to tick or untick. Zones you enter are ticked.",
+                if a.waypoint { "Waypoint. " } else { "" },
+                if current { "You are here. " } else if passed { "Passed: behind you, not entered. " } else { "" }
+            );
             if rewards > 0 {
                 let g = p.layout_no_wrap(format!("{rewards} reward{}", if rewards > 1 { "s" } else { "" }), egui::FontId::proportional(11.0), AMBER);
                 p.galley(pos2(x - g.size().x, r.center().y - g.size().y / 2.0), g, AMBER);
@@ -355,7 +414,7 @@ impl Guide {
         if act.rewards.is_empty() {
             ui.label(txt("No permanent rewards listed for this act.", 12.5, FAINT));
         }
-        for r in &act.rewards {
+        for r in in_route(act) {
             let key = r.key(act.act);
             let done = self.done(&key);
             let resp = plated(ui, Margin::symmetric(12, 8), |ui| {
@@ -471,15 +530,29 @@ mod tests {
         // A variant id of a zone ticks the guide's zone of that name.
         g.on_event(area("G2_3a"));
         assert!(g.done(&zone_key("G2_3")));
-        let (z, r) = g.next_up(&acts()[1]);
+        let (z, _, r) = g.next_up(&acts()[1]);
         assert!(z.is_some_and(|z| z != "G2_3") && r.is_some());
+        // In Freythorn: earlier zones are passed, untaken rewards behind are missed, NEXT looks ahead.
+        g.on_event(area("G1_12"));
+        let a1 = &acts()[0];
+        assert!(g.passed(a1, 2) && !g.passed(a1, 12));
+        let missed: Vec<_> = g.missed(a1).iter().map(|(r, back)| (r.area.as_deref(), *back)).collect();
+        assert_eq!(missed, [(Some("G1_2"), 9), (Some("G1_11"), 1)]);
+        let (z, here, r) = g.next_up(a1);
+        assert_eq!(z, Some("G1_13_1"));
+        assert_eq!(here.iter().map(|r| r.area.as_deref()).collect::<Vec<_>>(), [Some("G1_12")]);
+        assert!(r.is_some_and(|r| r.area.as_deref() != Some("G1_12")));
+        // Rewards follow the route.
+        let order: Vec<_> = in_route(a1).iter().map(|r| r.area.as_ref().and_then(|a| a1.zones.iter().position(|z| z == a)).unwrap_or(usize::MAX)).collect();
+        assert!(order.is_sorted());
+        assert!(zone::under(9, 12) && !zone::under(9, 11) && !zone::under(0, 12));
         g.on_event(area("MapAzmerianRanges"));
         assert_eq!(g.current_act(), None);
         assert!(g.next_steps(3).is_none());
         // Progress is per character.
         g.on_event(Event::Level { name: "Runner".into(), class: "Monk".into(), level: 5 });
         assert_eq!((g.char_level(), g.saved.class.as_str()), (5, "Monk"));
-        let (z, _) = g.next_up(&acts()[0]);
+        let (z, _, _) = g.next_up(&acts()[0]);
         assert_eq!(z, Some("G1_1"));
         assert!(!g.done(&zone_key("G1_1")));
         let key = acts()[0].rewards[0].key(1);

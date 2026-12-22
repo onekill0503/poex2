@@ -1369,6 +1369,20 @@ fn exchange(ui: &mut egui::Ui, it: &ParsedItem, mid: Option<f64>, lookup: &Looku
             amount(ui, price, cur, 15.0)
         };
         let item = currency(&it.name).0;
+        if let Some((m, r)) = mid.zip(lookup.rates.iter().find(|r| currency(&r.pay).1 == "ex")).filter(|(m, r)| rates_differ(*m, r.buy, r.sell)) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(txt("Differs from poe.ninja", 10.5, AMBER));
+                amount(ui, txt(num(m), 10.5, AMBER), "ex", 12.0);
+            })
+            .response
+            .on_hover_text(format!(
+                "poe.ninja: 1 {item} \u{2248} {} Exalted Orb. Currency Exchange this hour: {}\u{2013}{} Exalted Orb. The exchange is the live market; poe.ninja is a smoothed reference.",
+                num(m),
+                flip::rate(r.buy),
+                flip::rate(r.sell)
+            ));
+        }
         for r in &lookup.rates {
             let pay = currency(&r.pay).0;
             ui.horizontal(|ui| {
@@ -1378,14 +1392,6 @@ fn exchange(ui: &mut egui::Ui, it: &ParsedItem, mid: Option<f64>, lookup: &Looku
                     amount(ui, txt(compact(r.volume as f64), 11.5, MUTED), &r.pay, 13.0).on_hover_text(format!("{pay} traded during the hour"));
                 });
             });
-        }
-        if let Some((m, r)) = mid.zip(lookup.rates.iter().find(|r| currency(&r.pay).1 == "ex")).filter(|(m, r)| rates_differ(*m, r.buy, r.sell)) {
-            ui.label(txt("Rates differ from poe.ninja", 10.5, AMBER)).on_hover_text(format!(
-                "poe.ninja: 1 {item} \u{2248} {} Exalted Orb. Currency Exchange this hour: {}\u{2013}{} Exalted Orb. The exchange is the live market; poe.ninja is a smoothed reference.",
-                num(m),
-                flip::rate(r.buy),
-                flip::rate(r.sell)
-            ));
         }
         if let Some(n) = it.stack_size.map(|s| s.value).filter(|n| *n > 1) {
             let first = lookup.rates.first();
@@ -1931,7 +1937,14 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f
             // Only the listings scroll; they take what is left of the screen above the footer.
             let h = (ui.ctx().content_rect().bottom() - ui.cursor().top() - 72.0).max(120.0);
             egui::ScrollArea::vertical().id_salt("listings").max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+                let mut prev = None;
                 for i in cheapest_first(rows, div_rate) {
+                    // A step from ex to div prices gets a marked rule, so the order reads as rising.
+                    let unit = value_ex(&rows[i], div_rate).map(|v| ex_or_div(v, div_rate).1);
+                    if prev == Some("ex") && unit == Some("div") {
+                        div_rule(ui);
+                    }
+                    prev = unit.or(prev);
                     listing(ui, &rows[i], base.with(i), st.pinned_listing == Some(i), &wanted, div_rate);
                 }
             });
@@ -1944,6 +1957,19 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f
             });
         }
     }
+}
+
+/// The rule between listings priced in exalted and those worth a divine or more.
+fn div_rule(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
+    let p = ui.painter();
+    let y = r.center().y;
+    let x = r.left() + 52.0;
+    if let Some(t) = icon_tex("Divine Orb") {
+        p.image(t.id(), Rect::from_center_size(pos2(x + 11.0, y), vec2(12.0, 12.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+    p.hline(r.left() + 10.0..=x, y, Stroke::new(1.0, LINE_HI));
+    p.hline(x + 22.0..=r.right() - 10.0, y, Stroke::new(1.0, LINE_HI));
 }
 
 /// One listing: price right-aligned in its own column so amounts line up.
@@ -1996,9 +2022,10 @@ fn listing(ui: &mut egui::Ui, r: &Listing, id: Id, pinned: bool, wanted: &[(ModK
         .on_hover_text(if native { format!("\u{2248} {} {lead_full}", num(lead)) } else { lead_full });
     if native {
         let p = ui.painter();
-        let t = p.text(pos2(left, y), Align2::LEFT_CENTER, num(r.amount), FontId::proportional(11.5), MUTED);
+        let dot = p.text(pos2(left - 4.0, y), Align2::LEFT_CENTER, "\u{b7}", FontId::proportional(11.5), FAINT);
+        let t = p.text(pos2(dot.right() + 4.0, y), Align2::LEFT_CENTER, num(r.amount), FontId::proportional(11.5), FAINT);
         let end = icon(p, &r.currency, t.right() + 3.0, 14.0).unwrap_or_else(|| p.text(pos2(t.right() + 3.0, y), Align2::LEFT_CENTER, short, FontId::proportional(11.5), FAINT));
-        ui.interact(t.union(end), id.with("native"), Sense::hover()).on_hover_text(format!("Listed at {} {full}", num(r.amount)));
+        ui.interact(dot.union(end), id.with("native"), Sense::hover()).on_hover_text(format!("Listed as {} {full}", num(r.amount)));
         left = end.right() + 10.0;
     }
     let p = ui.painter();

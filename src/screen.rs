@@ -265,6 +265,22 @@ pub fn price_lines(lines: &[OcrLine], snap: &PriceSnapshot) -> Vec<Hit> {
 const CHEAP_EX: f64 = 1.0;
 
 /// Price colour by worth: a divine or more stands out, under one exalted fades back.
+/// At most this many chips get the "best on screen" mark, and never more than a third of them.
+const TOP_N: usize = 3;
+
+/// Rank among the most valuable hits (0 = best; divines above exalted, then by amount),
+/// skipping cheap and fallback ones.
+fn top_hits(hits: &[Hit]) -> Vec<Option<usize>> {
+    let mut order: Vec<usize> = (0..hits.len()).filter(|&i| !hits[i].fallback && (hits[i].cur == "div" || hits[i].value >= CHEAP_EX)).collect();
+    order.sort_by(|&a, &b| (hits[b].cur == "div").cmp(&(hits[a].cur == "div")).then(hits[b].value.total_cmp(&hits[a].value)));
+    let n = if hits.len() < 2 { 0 } else { TOP_N.min((hits.len() / 3).max(1)) };
+    let mut top = vec![None; hits.len()];
+    for (rank, &i) in order.iter().take(n).enumerate() {
+        top[i] = Some(rank);
+    }
+    top
+}
+
 fn worth(h: &Hit) -> Color32 {
     if h.fallback {
         AMBER
@@ -307,8 +323,10 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
         return favours(ctx, view, screen, origin, scale);
     }
     let mut hot = Vec::new();
+    let top = top_hits(&view.hits);
     for (i, h) in view.hits.iter().enumerate() {
         let r = to_points(h.rect, origin, scale);
+        let rank = top[i];
         let chip = egui::Area::new(Id::unique(("screen_chip", i)))
             .order(egui::Order::Tooltip)
             .fixed_pos(chip_anchor(r))
@@ -317,8 +335,17 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
             .fade_in(false)
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(BG.gamma_multiply(0.94))
-                    .stroke(Stroke::new(1.0, if h.cur == "div" && !h.fallback { ACCENT } else { theme::FRAME.lerp_to_gamma(theme::BRONZE, 0.4) }))
+                    .fill(match rank {
+                        Some(0) => BG.lerp_to_gamma(ACCENT, 0.42),
+                        Some(_) => BG.lerp_to_gamma(ACCENT, 0.16),
+                        None => BG.gamma_multiply(0.94),
+                    })
+                    .stroke(match () {
+                        _ if rank == Some(0) => Stroke::new(2.0, theme::GOLD_LIGHT),
+                        _ if rank.is_some() => Stroke::new(1.0, theme::GOLD_LIGHT.gamma_multiply(0.7)),
+                        _ if h.cur == "div" && !h.fallback => Stroke::new(1.0, ACCENT),
+                        _ => Stroke::new(1.0, theme::FRAME.lerp_to_gamma(theme::BRONZE, 0.4)),
+                    })
                     .corner_radius(2)
                     .inner_margin(Margin::symmetric(8, 4))
                     .show(ui, |ui| {
@@ -327,7 +354,19 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
                         if h.fallback {
                             tip = format!("{tip}\n{FALLBACK_TIP}");
                         }
-                        theme::amount(ui, theme::bold(text, 13.5, worth(h)), h.cur, 16.0).on_hover_text(tip);
+                        match rank {
+                            Some(0) => tip = format!("{tip}\nThe most valuable on screen"),
+                            Some(_) => tip = format!("{tip}\nAmong the most valuable on screen"),
+                            None => {}
+                        }
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if rank == Some(0) {
+                                egui::Frame::new().fill(theme::GOLD_LIGHT).corner_radius(2).inner_margin(Margin::symmetric(4, 1)).show(ui, |ui| ui.label(theme::bold("BEST", 9.5, BG)));
+                            }
+                            let color = if rank == Some(0) { theme::GOLD_LIGHT.lerp_to_gamma(Color32::WHITE, 0.35) } else { worth(h) };
+                            theme::amount(ui, theme::bold(text, 13.5, color), h.cur, 16.0).on_hover_text(tip);
+                        });
                     });
             });
         hot.push(chip.response.rect);
@@ -632,6 +671,14 @@ mod ocr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn top_hits_marks_the_best_few() {
+        let h = |v: f64, cur: &'static str, fallback: bool| Hit { rect: Rect::NOTHING, name: String::new(), qty: 1, value: v, cur, fallback, is_unique: false };
+        let hits = [h(37.0, "ex", false), h(0.4, "ex", false), h(2.0, "div", false), h(50.0, "ex", true), h(5.0, "ex", false), h(12.0, "ex", false)];
+        assert_eq!(top_hits(&hits), [Some(1), None, Some(0), None, None, None]);
+        assert_eq!(top_hits(&hits[..1]), [None]);
+    }
 
     #[test]
     fn prices_stand_out_by_worth() {
