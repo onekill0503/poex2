@@ -483,7 +483,7 @@ impl eframe::App for App {
         }
         let Some(panel) = &mut self.panel else { return };
         let league = lock(&self.main).config.league.clone();
-        let pos = anchor(&ctx, panel.cursor.0 as f32 / ppp, 396.0);
+        let pos = anchor(&ctx, panel.cursor.0 as f32 / ppp, panel::PANEL_W + 24.0);
         let snap = self.prices.snapshot();
         let ex = self.exchange.snapshot();
         let (rects, search) = panel::overlay(&ctx, pos, &mut panel.state, snap.as_deref(), ex.as_deref(), &league, panel.advanced);

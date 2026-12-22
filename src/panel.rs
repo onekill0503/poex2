@@ -460,7 +460,7 @@ fn base_default(f: &StatFilter) -> bool {
 /// mostly done), sockets on past the base's own count or when corrupted.
 fn quality_sockets(it: &ParsedItem) -> (Option<Minimum>, Option<Minimum>) {
     let gear = it.category().and_then(trade_category).is_some_and(|c| c.starts_with("armour") || c.starts_with("weapon"));
-    let quality = it.quality.filter(|q| gear && *q > 0).map(|q| (q > 20 && it.rarity != Rarity::Rare, q.to_string()));
+    let quality = it.quality.filter(|q| *q > 0).map(|q| (q > 20 && it.rarity != Rarity::Rare, q.to_string()));
     let normal = if matches!(it.category(), Some("Body Armour" | "Two Hand Axe" | "Two Hand Mace" | "Two Hand Sword" | "Crossbow" | "Bow" | "Warstaff" | "Staff" | "Talisman" | "TrapTool")) { 2 } else { 1 };
     let sockets = it.sockets.filter(|n| gear && *n > 0).map(|n| (n > normal || it.corrupted, n.to_string()));
     (quality, sockets)
@@ -1131,10 +1131,10 @@ pub(crate) fn dps(p: &Properties) -> Option<(f64, f64, f64)> {
     (phys + ele + chaos > 0.0).then_some((phys, ele, phys + ele + chaos))
 }
 
-/// Weapon DPS or armour totals, and links to the item's wiki pages.
-fn info(ui: &mut egui::Ui, it: &ParsedItem) {
+/// Weapon DPS or armour totals of items without property filters.
+fn info(it: &ParsedItem) -> Vec<(&'static str, String)> {
     let p = &it.properties;
-    let mut stats: Vec<(&str, String)> = Vec::new();
+    let mut stats: Vec<(&'static str, String)> = Vec::new();
     // Gear with property filters shows these values as rows below.
     let shown = !props(it).is_empty();
     if let Some((phys, ele, total)) = dps(p).filter(|_| !shown) {
@@ -1154,34 +1154,88 @@ fn info(ui: &mut egui::Ui, it: &ParsedItem) {
             stats.push((k, v.to_string()));
         }
     }
-    let name = match it.rarity {
-        Rarity::Unique | Rarity::Currency | Rarity::Gem => Some(it.name.as_str()),
-        _ => it.base.as_ref().map(|b| &*b.name).or(it.base_line.as_deref()).or(Some(it.name.as_str())),
+    stats
+}
+
+/// The item's page name on the wikis.
+fn wiki_name(it: &ParsedItem) -> String {
+    match it.rarity {
+        Rarity::Unique | Rarity::Currency | Rarity::Gem => it.name.as_str(),
+        _ => it.base.as_ref().map(|b| &*b.name).or(it.base_line.as_deref()).unwrap_or(&it.name),
     }
-    .map(|n| n.replace(' ', "_"));
-    if stats.is_empty() && name.is_none() {
-        return;
-    }
+    .replace(' ', "_")
+}
+
+/// One strip under the item: the Mods / Craft base switch on the left; compare and the wiki links
+/// on the right.
+fn toolbar(ui: &mut egui::Ui, st: &mut PanelState, n: &str, stats: Vec<(&str, String)>, gear: bool) {
     ui.horizontal(|ui| {
+        ui.set_min_height(24.0);
         ui.spacing_mut().item_spacing.x = 10.0;
         for (k, v) in stats {
             ui.label(txt(k, 11.0, FAINT));
             ui.add_space(-6.0);
             ui.label(bold(v, 12.5, if k == "DPS" { ACCENT } else { TEXT }));
         }
-        if let Some(n) = name {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if button(ui, "Wiki", Btn::Ghost, true, 0.0).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://www.poe2wiki.net/wiki/{n}")));
-                }
-                if button(ui, "poe2db", Btn::Ghost, true, 0.0).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://poe2db.tw/us/{n}")));
-                }
-            });
+        if gear && st.base_on.is_some() {
+            let items = [("Mods", "Price the item by its mods"), ("Craft base", "Price it as a base to craft on: exact base, rarity and item level, tier 1-2 mods")];
+            if let Some(i) = segmented(ui, &items, usize::from(st.base_mode)) {
+                st.set_mode(i == 1);
+                st.search = Search::Idle;
+            }
         }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            if button(ui, "Wiki", Btn::Ghost, true, 0.0).on_hover_text("Open on poe2wiki.net").clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://www.poe2wiki.net/wiki/{n}")));
+            }
+            if button(ui, "poe2db", Btn::Ghost, true, 0.0).on_hover_text("Open on poe2db.tw").clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://poe2db.tw/us/{n}")));
+            }
+            if gear && !st.fits.is_empty() {
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(4.0);
+                crate::compare::action(ui, &mut st.versus, st.fits, &mut st.equipped, &st.raw, &mut st.compare_open);
+            }
+        });
     });
     ui.add_space(4.0);
+}
+
+/// A "Name ≥ value" minimum: the name toggles it, typing turns it on.
+fn min_chip(ui: &mut egui::Ui, base: egui::Id, (name, tip, key): (&str, &str, &str), on: &mut bool, v: &mut String) {
+    let b = egui::Button::new(txt(name, 12.0, if *on { TEXT } else { FAINT })).frame(false);
+    if ui.add(b).on_hover_text(tip).clicked() {
+        *on = !*on;
+    }
+    ui.label(txt("\u{2265}", 12.0, FAINT));
+    let a = ui.ctx().animate_bool_with_time(base.with((key, "on")), *on, 0.12);
+    let r = value_chip(ui, v, base.with(key), "", a);
+    if r.gained_focus() || r.changed() {
+        *on = true;
+    }
+    ui.add_space(10.0);
+}
+
+/// Segmented control of (label, tip); returns the newly picked index.
+fn segmented(ui: &mut egui::Ui, items: &[(&str, &str)], sel: usize) -> Option<usize> {
+    let mut picked = None;
+    egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(3).inner_margin(Margin::same(2)).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (i, (l, tip)) in items.iter().enumerate() {
+            let on = i == sel;
+            let b = egui::Button::new(txt(*l, 11.5, if on { crate::theme::GOLD_LIGHT } else { MUTED }))
+                .fill(if on { crate::theme::RAISED } else { Color32::TRANSPARENT })
+                .stroke(if on { Stroke::new(1.0, ACCENT.gamma_multiply(0.35)) } else { Stroke::NONE })
+                .corner_radius(2)
+                .min_size(vec2(0.0, 20.0));
+            if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(*tip).clicked() && !on {
+                picked = Some(i);
+            }
+        }
+    });
+    picked
 }
 
 /// "Crystal Focus · iLvl 81 · Corrupted", with flags in their own colors.
@@ -1491,7 +1545,7 @@ fn mod_rows(ui: &mut egui::Ui, filters: &mut [StatFilter], rows: &[usize], base:
 }
 
 /// `value_chip`'s width (its desired width includes the frame margin).
-const CHIP_W: f32 = 40.0;
+const CHIP_W: f32 = crate::theme::CHIP_W;
 const SEP_W: f32 = 10.0;
 /// Min chip, max chip and their separators; the item spacing inside is 2.
 const VALUES_W: f32 = CHIP_W * 2.0 + SEP_W * 2.0 + 6.0;
@@ -1629,50 +1683,34 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
     }
     unknown_lines(ui, st);
     ui.add_space(6.0);
-    if st.quality.is_some() || st.sockets.is_some() {
+    // Minimums: item level, quality, sockets.
+    if !unique || st.quality.is_some() || st.sockets.is_some() {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            for (name, tip, key, f) in [("Quality", "Filter by quality", "quality", &mut st.quality), ("Sockets", "Filter by rune sockets", "sockets", &mut st.sockets)] {
-                let Some((on, v)) = f else { continue };
-                let b = egui::Button::new(txt(name, 12.0, if *on { TEXT } else { FAINT })).frame(false);
-                if ui.add(b).on_hover_text(tip).clicked() {
-                    *on = !*on;
-                }
-                ui.label(txt("\u{2265}", 12.0, FAINT));
-                let a = ui.ctx().animate_bool_with_time(base.with((key, "on")), *on, 0.12);
-                let r = value_chip(ui, v, base.with(key), "", a);
-                if r.gained_focus() || r.changed() {
-                    *on = true;
-                }
-                ui.add_space(6.0);
+            if !unique {
+                min_chip(ui, base, ("iLvl", "Filter by item level", "ilvl"), &mut st.ilvl_on, &mut st.ilvl_min);
+            }
+            if let Some((on, v)) = &mut st.quality {
+                min_chip(ui, base, ("Quality", "Filter by quality", "quality"), on, v);
+            }
+            if let Some((on, v)) = &mut st.sockets {
+                min_chip(ui, base, ("Sockets", "Filter by rune sockets", "sockets"), on, v);
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
     }
     let mut clicked = false;
-    ui.horizontal(|ui| {
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 30.0), Layout::left_to_right(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        if !unique {
-            let c = if st.ilvl_on { TEXT } else { FAINT };
-            let b = egui::Button::new(txt("iLvl", 12.0, c)).frame(false);
-            if ui.add(b).on_hover_text("Filter by item level").clicked() {
-                st.ilvl_on = !st.ilvl_on;
-            }
-            ui.label(txt("\u{2265}", 12.0, FAINT));
-            let on = ui.ctx().animate_bool_with_time(base.with("ilvl_on"), st.ilvl_on, 0.12);
-            let r = value_chip(ui, &mut st.ilvl_min, base.with("ilvl"), "", on);
-            if r.gained_focus() || r.changed() {
-                st.ilvl_on = true;
-            }
-            ui.add_space(6.0);
-        }
         if let Some(c) = st.item.as_ref().ok().and_then(|it| it.category().filter(|_| relaxed_category(it).is_some())) {
-            let label = if st.by_base { base_name(st.item.as_ref().unwrap()) } else { format!("any {c}") };
-            let b = egui::Button::new(txt(label, 12.0, MUTED)).frame(false);
+            let mut label = if st.by_base { base_name(st.item.as_ref().unwrap()) } else { format!("any {c}") };
+            if label.chars().count() > 20 {
+                label = format!("{}\u{2026}", label.chars().take(19).collect::<String>());
+            }
+            let b = egui::Button::new(txt(label, 12.0, MUTED)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(2);
             if ui.add(b).on_hover_text("Click to search the exact base or any item of the category").clicked() {
                 st.by_base = !st.by_base;
             }
-            ui.add_space(6.0);
         }
         let (t, c, next) = match st.corrupted {
             Tri::Any => ("any corruption", FAINT, Tri::Yes),
@@ -1681,7 +1719,7 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
         };
         let b = egui::Button::new(txt(t, 12.0, c))
             .fill(if st.corrupted == Tri::Any { Color32::TRANSPARENT } else { c.gamma_multiply(0.10) })
-            .stroke(if st.corrupted == Tri::Any { Stroke::NONE } else { Stroke::new(1.0, c.gamma_multiply(0.35)) })
+            .stroke(Stroke::new(1.0, if st.corrupted == Tri::Any { LINE_HI } else { c.gamma_multiply(0.35) }))
             .corner_radius(2);
         if ui.add(b).on_hover_text("Click to cycle: any / corrupted / not corrupted").clicked() {
             st.corrupted = next;
@@ -1724,25 +1762,6 @@ fn section(ui: &mut egui::Ui, label: &str, on: usize, n: usize) {
 /// "3 of 9 on" with the all / none / reset quick actions.
 fn filter_head(ui: &mut egui::Ui, st: &mut PanelState, n: usize) {
     let on = st.filters.iter().filter(|f| f.enabled).count();
-    if st.base_on.is_some() {
-        ui.horizontal(|ui| {
-            ui.add_space(10.0);
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for (base, label, tip) in [(false, "Mods", "Price the item by its mods"), (true, "Craft base", "Price it as a base to craft on: exact base, rarity and item level, tier 1-2 mods")] {
-                let sel = st.base_mode == base;
-                let c = if sel { ACCENT } else { FAINT };
-                let b = egui::Button::new(txt(label, 11.5, c))
-                    .fill(if sel { ACCENT.gamma_multiply(0.10) } else { Color32::TRANSPARENT })
-                    .stroke(if sel { Stroke::new(1.0, ACCENT.gamma_multiply(0.35)) } else { Stroke::NONE })
-                    .corner_radius(2);
-                if ui.add(b).on_hover_text(tip).clicked() && !sel {
-                    st.set_mode(base);
-                    st.search = Search::Idle;
-                }
-            }
-        });
-        ui.add_space(4.0);
-    }
     ui.horizontal(|ui| {
         ui.add_space(10.0);
         ui.label(txt(format!("{on} of {n} on"), 11.0, if on == 0 { AMBER } else { FAINT }));
@@ -1929,6 +1948,8 @@ pub(crate) const POE_UNIQUE: Color32 = Color32::from_rgb(0xAF, 0x60, 0x25);
 const PREFIX: Color32 = Color32::from_rgb(0xE0, 0x6C, 0x60);
 const SUFFIX: Color32 = Color32::from_rgb(0x6F, 0xA8, 0xDC);
 const CARD_W: f32 = 320.0;
+/// Width of the price card's content.
+pub(crate) const PANEL_W: f32 = 420.0;
 
 fn poe_rarity(r: Rarity) -> Color32 {
     match r {
@@ -2142,8 +2163,11 @@ pub fn show(
                 picked = guess_list(ui, &st.lookup.guesses, st.guess.as_deref());
                 ui.add_space(4.0);
             }
-            info(ui, it);
         }
+    }
+    let gear = rarity.is_some_and(|r| matches!(r, Rarity::Normal | Rarity::Magic | Rarity::Rare | Rarity::Unique));
+    if let Some((n, stats)) = st.item.as_ref().ok().map(|it| (wiki_name(it), info(it))) {
+        toolbar(ui, st, &n, stats, gear);
     }
     if let Some(name) = picked.filter(|_| searchable && !matches!(st.search, Search::Searching)) {
         st.guess = Some(name);
@@ -2152,11 +2176,9 @@ pub fn show(
     if let Some(n) = other_league(snap, league) {
         status(ui, AMBER, &n);
     }
-    let gear = rarity.is_some_and(|r| matches!(r, Rarity::Normal | Rarity::Magic | Rarity::Rare | Rarity::Unique));
     if let Some(r) = rarity
         && gear
     {
-        crate::compare::toggle(ui, &st.versus, st.fits, &mut st.compare_open);
         search |= mods(ui, st, searchable, r == Rarity::Unique);
         results(ui, st, r == Rarity::Unique, snap.and_then(|s| s.divine_in_exalted), league);
     } else {
@@ -2207,7 +2229,7 @@ pub fn overlay(
     let shown = egui::Area::new(Id::unique("price_panel")).fixed_pos(pos).constrain(true).fade_in(false).show(ctx, |ui| {
         let shadow = ui.painter().add(Shape::Noop);
         let r = plated(ui, Margin { left: 12, right: 12, top: 14, bottom: 10 }, |ui| {
-            ui.set_width(372.0);
+            ui.set_width(PANEL_W);
             if advanced {
                 ui.label(caps("Advanced", 9.5));
             }
@@ -2237,7 +2259,7 @@ fn compare_card(ctx: &egui::Context, panel: Rect, st: &mut PanelState) -> Rect {
             let r = plated(ui, Margin { left: 12, right: 12, top: 12, bottom: 10 }, |ui| {
                 ui.set_width(crate::compare::CARD_W);
                 ui.horizontal(|ui| {
-                    ui.label(caps("Vs equipped", 10.5));
+                    ui.label(caps(if st.versus.is_empty() { "Set as equipped" } else { "Vs equipped" }, 10.5));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if button(ui, "Close", Btn::Ghost, true, 0.0).clicked() {
                             st.compare_open = false;
@@ -2307,6 +2329,14 @@ mod tests {
         assert!(q["query"]["filters"]["type_filters"]["filters"].get("quality").is_none());
         let q: serde_json::Value = serde_json::from_str(&query(fixtures::ARMOUR_HIGH_VALUE_RARE_ITEM, |st| st.quality.as_mut().unwrap().0 = true)).unwrap();
         assert_eq!(q["query"]["filters"]["type_filters"]["filters"]["quality"]["min"], 20);
+        // Charms get quality too (corruption can raise it), but no sockets.
+        let q: serde_json::Value = serde_json::from_str(&query(fixtures::CHARM_QUALITY, |st| {
+            assert_eq!(st.quality, Some((false, "14".into())));
+            assert_eq!(st.sockets, None);
+            st.quality.as_mut().unwrap().0 = true;
+        }))
+        .unwrap();
+        assert_eq!(q["query"]["filters"]["type_filters"]["filters"]["quality"]["min"], 14);
     }
 
     #[test]
@@ -2444,11 +2474,11 @@ mod tests {
         // Layout checks cover every row, so none is folded away.
         st.defaults.iter_mut().for_each(|d| d.0 = true);
         let ctx = egui::Context::default();
-        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(396.0, 1600.0));
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(super::PANEL_W + 24.0, 1600.0));
         let mut out = None;
         for _ in 0..3 {
             let mut o = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
-                ui.set_width(372.0);
+                ui.set_width(super::PANEL_W);
                 super::show(ui, st, None, None, "Standard", true);
             });
             o.textures_delta.clear();
@@ -2474,10 +2504,10 @@ mod tests {
         let i = st.filters.iter().position(|f| f.prop.is_none() && f.has_roll && !f.min.is_empty()).unwrap();
         let before = st.filters[i].min.clone();
         let ctx = egui::Context::default();
-        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(396.0, 1600.0));
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(super::PANEL_W + 24.0, 1600.0));
         let frame = |st: &mut super::PanelState, events: Vec<egui::Event>, focused: bool| {
             let mut o = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), events, focused, ..Default::default() }, |ui| {
-                ui.set_width(372.0);
+                ui.set_width(super::PANEL_W);
                 super::show(ui, st, None, None, "Standard", true);
             });
             o.textures_delta.clear();
@@ -2568,6 +2598,13 @@ mod tests {
         assert!(texts.iter().any(|x| x.1 == "Compare"), "{texts:?}");
         assert!(!texts.iter().any(|x| x.1 == "+50 Armour"));
         assert_no_overlap(&texts);
+        // The toolbar is one row: compare and the wiki links share a line.
+        let row: Vec<f32> = ["Compare", "poe2db", "Wiki"].iter().map(|t| texts.iter().find(|x| x.1 == *t).unwrap().0.center().y).collect();
+        assert!(row.iter().all(|y| (y - row[0]).abs() < 3.0), "{row:?}");
+        // Nothing saved of this class: only the quiet save button.
+        let mut empty = super::PanelState::from_text(new.into(), &data);
+        let texts = panel_texts(&mut empty);
+        assert!(texts.iter().any(|x| x.1 == "Set equipped") && !texts.iter().any(|x| x.1.contains("Nothing saved")), "{texts:?}");
         st.compare_open = true;
         use eframe::egui;
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));

@@ -266,7 +266,7 @@ pub fn against(it: &ParsedItem, data: &Data, stored: impl Fn(Slot) -> Option<Str
         .iter()
         .filter_map(|&s| {
             let old = poex2_parser::parse(&stored(s)?, data).ok()?;
-            (weapon(&old) == weapon(it)).then(|| versus(s, it, &old, data))
+            (old.category() == it.category()).then(|| versus(s, it, &old, data))
         })
         .collect()
 }
@@ -287,36 +287,44 @@ pub fn side_pos(screen: egui::Rect, panel: egui::Rect, w: f32) -> (egui::Pos2, e
     }
 }
 
-/// The price card's line that opens the compare card: the first saved slot's summary, if any.
-pub fn toggle(ui: &mut egui::Ui, versus: &[Versus], fits: &[Slot], open: &mut bool) {
-    if fits.is_empty() {
-        return;
-    }
-    ui.horizontal(|ui| {
+/// The price card's compare control: Compare when a same-class item is saved, else a quiet way to
+/// save this one (straight away for one slot; rings and one-hand weapons pick theirs in the card).
+pub fn action(ui: &mut egui::Ui, versus: &mut Vec<Versus>, fits: &[Slot], equipped: &mut Option<Slot>, raw: &str, open: &mut bool) {
+    if let Some(v) = versus.first() {
         let label = if *open { "Hide compare" } else { "Compare" };
-        let resp = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let b = button(ui, label, Btn::Ghost, true, 0.0).on_hover_text("Compare with what you saved as equipped");
-            ui.spacing_mut().item_spacing.x = 4.0;
-            match versus.iter().find(|v| !v.summary.is_empty()) {
-                Some(v) => {
-                    let (s, good) = &v.summary[0];
-                    let more = if v.summary.len() > 1 { " …" } else { "" };
-                    ui.add(egui::Label::new(bold(format!("{s}{more}"), 11.5, if *good { GREEN } else { RED })).truncate());
-                    ui.label(txt(format!("vs {}", v.slot.label().to_lowercase()), 11.0, FAINT));
-                }
-                None if versus.is_empty() => {
-                    ui.label(txt("Nothing saved to compare", 11.0, FAINT));
-                }
-                None => {
-                    ui.label(txt("Same stats as equipped", 11.0, FAINT));
-                }
-            }
-            b
-        });
-        if resp.inner.clicked() {
+        let tip = |ui: &mut egui::Ui| {
+            let slot = v.slot.label().to_lowercase();
+            ui.label(if v.summary.is_empty() {
+                format!("Same stats as your {slot}")
+            } else {
+                format!("vs your {slot}: {}", v.summary.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>().join(", "))
+            });
+        };
+        if button(ui, label, Btn::Ghost, true, 0.0).on_hover_ui(tip).clicked() {
             *open = !*open;
         }
-    });
+        if let Some((_, good)) = v.summary.first() {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter().circle_filled(r.center(), 3.0, if *good { GREEN } else { RED });
+        }
+    } else if let Some(s) = equipped {
+        ui.label(txt(format!("\u{2713} {}", s.label()), 11.5, GREEN));
+    } else {
+        let tip = match fits {
+            [s] => format!("Save as your {}: later price checks of the same item class compare against it", s.label().to_lowercase()),
+            _ => "Save as equipped: pick the slot".to_string(),
+        };
+        if button(ui, "Set equipped", Btn::Ghost, true, 0.0).on_hover_text(tip).clicked() {
+            match fits {
+                [s] => {
+                    set(*s, raw);
+                    *equipped = Some(*s);
+                    versus.retain(|v| v.slot != *s);
+                }
+                _ => *open = true,
+            }
+        }
+    }
 }
 
 /// The "vs equipped" block of the price card, with the buttons that store the item.
@@ -448,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn rings_fit_both_hands_and_weapons_skip_offhand_shields() {
+    fn only_the_same_item_class_compares() {
         let data = crate::load_data().unwrap();
         let ring = poex2_parser::parse(fixtures::RARE_WITH_IMPLICIT, &data).unwrap();
         assert_eq!(slots(&ring), &[Slot::RingL, Slot::RingR]);
@@ -456,6 +464,10 @@ mod tests {
         let wand = poex2_parser::parse(fixtures::WAND_RARE_ITEM, &data).unwrap();
         assert_eq!(slots(&wand), &[Slot::Weapon, Slot::Offhand]);
         assert!(against(&wand, &data, |s| (s == Slot::Offhand).then(|| shield.to_string())).is_empty());
+        // Only the same item class compares: a saved dagger is not a wand.
+        let dagger = "Item Class: Daggers\nRarity: Normal\nGlass Shank\n--------\nPhysical Damage: 6-10\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.45\n--------\nItem Level: 10\n";
+        assert!(against(&wand, &data, |s| (s == Slot::Weapon).then(|| dagger.to_string())).is_empty());
+        assert_eq!(against(&wand, &data, |s| (s == Slot::Offhand).then(|| fixtures::WAND_RARE_ITEM.to_string())).len(), 1);
         assert_eq!(title(OLD_HELM), "Grim Visage, Heavy Crown");
     }
 }

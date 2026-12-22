@@ -482,7 +482,7 @@ struct Dev {
 /// Dev-only: `POEX2_SCREENSHOT=<png>` [`POEX2_VIEW=currency|regex|settings|price|screen|reveal|waystone|invest|craft`] Craft: [`POEX2_BASE=<base>`] [`POEX2_CRAFT_TAB=<tab label>`] [`POEX2_OPEN=<i,j>`] [`POEX2_TAB=uniques|flip`] [`POEX2_NO_ITEM=1`] [`POEX2_STALE=1`] [`POEX2_OTHER_LEAGUE=1`] [`POEX2_WIDTH=<points>`] [`POEX2_HEIGHT=<points>`].
 /// Screen: [`POEX2_SCREEN_BG=<png>`] (a Runeshape Combinations capture, 1264 x 1202).
 /// Currency: [`POEX2_ROW=<entry index>`]. Price (the simulated overlay; also the default when
-/// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_SEARCH=done|loading|limit|error`]
+/// `POEX2_SAMPLE` is set): [`POEX2_SAMPLE=<n>`] [`POEX2_ITEM=<item text file>`] [`POEX2_SEARCH=done|loading|limit|error`]
 /// [`POEX2_HOVER=<row>`]. Regex: [`POEX2_REGEX_CAT=0..3`] [`POEX2_REGEX_PICK=id,id!,id>=70`]
 /// [`POEX2_REGEX_STATE=naming|modified`]. Update banner: [`POEX2_UPDATE=<version>`]
 /// [`POEX2_UPDATE_PHASE=<percent>|failed`]. Settings: [`POEX2_CHAT=1`] (sample chat commands)
@@ -667,7 +667,9 @@ impl MockApp {
         } };
         let mut app = Self { main, dev, data, state: None, pending: None, searches: 0, shot, screen: None, waystone: None };
         let price = view == "price" || (view.is_empty() && sample.is_some());
-        if price {
+        if let Some(text) = std::env::var("POEX2_ITEM").ok().and_then(|p| std::fs::read_to_string(p).ok()) {
+            app.load(&text);
+        } else if price {
             app.select(sample.unwrap_or(0));
         }
         // The Favours card for a 1920x1080 capture in POEX2_SCREEN_BG, recognised as in game.

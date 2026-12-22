@@ -697,6 +697,9 @@ pub(crate) fn spark(p: &egui::Painter, r: Rect, vals: &[f64], color: Color32) {
     p.add(Shape::line(pts, Stroke::new(1.25, color)));
 }
 
+/// Width of a value chip: room for five digits.
+pub const CHIP_W: f32 = 52.0;
+
 /// Inline editable number: an inset chip that only shows an edge on hover or focus.
 pub(crate) fn value_chip(ui: &mut egui::Ui, s: &mut String, id: Id, hint: &str, on: f32) -> egui::Response {
     let focused = ui.memory(|m| m.has_focus(id));
@@ -720,7 +723,7 @@ pub(crate) fn value_chip(ui: &mut egui::Ui, s: &mut String, id: Id, hint: &str, 
             .font(semi(13.0))
             .text_color(FAINT.lerp_to_gamma(TEXT, on))
             .hint_text(txt(hint, 12.0, FAINT))
-            .desired_width(40.0)
+            .desired_width(CHIP_W)
             .align(Align2::RIGHT_CENTER),
     )
     .on_hover_cursor(egui::CursorIcon::Text);
