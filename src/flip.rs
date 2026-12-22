@@ -1,8 +1,8 @@
 //! Flip tab of the Prices page: the exchange's latest hourly digest, one row per traded pair,
 //! with the hour's lowest and highest rate as buy and sell prices.
-use crate::market::{DETAIL_MIN, DETAIL_W, FOOT_H, GAP, HEAD_H, PAD, ROW_H, caption, compact, empty, grouped, icon, row_bg, sort_head};
+use crate::market::{DETAIL_MIN, DETAIL_W, FOOT_H, GAP, HEAD_H, PAD, ROW_H, caption, compact, empty, icon, money as money_text, unit_short, row_bg, sort_head};
 use crate::panel;
-use crate::theme::{self, ACCENT, AMBER, Btn, FAINT, GREEN, LINE_HI, MUTED, SP_L, SP_M, TEXT, ago, amount, bold, cinzel_b, icon_tex, num, row_hover, txt, value_chip};
+use crate::theme::{self, ACCENT, AMBER, Btn, FAINT, GREEN, LINE_HI, MUTED, SP_L, SP_M, TEXT, ago, amount, bold, cinzel_b, icon_tex, row_hover, txt, value_chip};
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 use poex2_types::{ExchangePair, ExchangeSnapshot};
 use std::collections::HashMap;
@@ -13,6 +13,12 @@ const RATE_W: f32 = 92.0;
 const MARGIN_W: f32 = 72.0;
 const VOL_W: f32 = 84.0;
 const STOCK_W: f32 = 64.0;
+/// Below this many divines traded in the hour a spread is mostly noise.
+const LOW_VOLUME_DIV: f64 = 25.0;
+/// An hourly spread above this is almost always a stale or outlier listing, not a real flip.
+const WILD_MARGIN: f64 = 0.5;
+/// Fewer than this on offer on either side and the rate can't be traded in size.
+const THIN_STOCK: u64 = 5;
 /// GGG publishes an hour 1-2 hours late; older than this the digest is stale.
 pub(crate) const STALE_SECS: u64 = 4 * 3600;
 
@@ -46,6 +52,21 @@ pub(crate) struct Row {
 impl Row {
     fn margin(&self) -> f64 {
         self.sell / self.buy - 1.0
+    }
+
+    /// Why the pair's spread probably can't be traded, one reason per line; `None` when it looks healthy.
+    fn risk(&self) -> Option<String> {
+        let mut why = Vec::new();
+        if let Some(v) = self.volume_div.filter(|v| *v < LOW_VOLUME_DIV) {
+            why.push(format!("Low volume: {} traded this hour", money_text(v, "div")));
+        }
+        if self.margin() > WILD_MARGIN {
+            why.push("Margin looks unrealistic: likely a stale or outlier listing".to_string());
+        }
+        if self.stock.min(self.pay_stock) < THIN_STOCK {
+            why.push(format!("Thin stock: {} {} and {} {} on offer", self.stock, self.item, self.pay_stock, self.pay));
+        }
+        (!why.is_empty()).then(|| why.join("\n"))
     }
 }
 
@@ -156,6 +177,10 @@ impl Flip {
         }
         if self.desc {
             rows.reverse();
+        }
+        // Healthy pairs first: a wild spread on a thin pair shouldn't top the list.
+        if self.sort != Col::Pair {
+            rows.sort_by_cached_key(|r| r.risk().is_some());
         }
         rows
     }
@@ -294,6 +319,8 @@ impl Flip {
                 }
             }
             ui.spacing_mut().item_spacing.y = 0.0;
+            // Items listed against more than one currency name the one each row is in.
+            let twice = |item: &str| rows.iter().filter(|o| o.item == item).count() > 1;
             let out = area.show_rows(ui, ROW_H, rows.len(), |ui, range| {
                 for r in &rows[range] {
                     let id = Id::unique(("flip_row", &r.key));
@@ -308,9 +335,14 @@ impl Flip {
                     let mut job = egui::text::LayoutJob::default();
                     job.append(&r.item, 0.0, egui::TextFormat::simple(FontId::proportional(13.0), if on { theme::GOLD_LIGHT } else { TEXT }));
                     let pay_icon = icon_tex(&r.pay);
-                    // Base currencies show as the icon after each number; others need naming.
-                    if pay_icon.is_none() {
-                        job.append(&format!("for {}", r.pay), 8.0, egui::TextFormat::simple(FontId::proportional(12.0), FAINT));
+                    // The quote currency, so pairs of one item in two currencies read apart.
+                    let quote = match unit_short(&r.pay) {
+                        Some(u) if twice(&r.item) => Some(format!("\u{2192} {u}")),
+                        Some(_) => None,
+                        None => Some(format!("for {}", r.pay)),
+                    };
+                    if let Some(q) = quote {
+                        job.append(&q, 8.0, egui::TextFormat::simple(FontId::proportional(12.0), FAINT));
                     }
                     job.wrap = egui::text::TextWrapping::truncate_at_width(name_w - 10.0);
                     let name = ui.fonts_mut(|f| f.layout_job(job));
@@ -330,7 +362,15 @@ impl Flip {
                     priced(x_buy, rate(r.buy), theme::semi(13.0), TEXT);
                     priced(x_sell, rate(r.sell), FontId::proportional(12.0), MUTED);
                     let m = r.margin() * 100.0;
-                    p.text(pos2(x_margin, y), Align2::RIGHT_CENTER, pct(m), FontId::proportional(12.0), if m > 0.05 { GREEN } else { MUTED });
+                    let risk = r.risk();
+                    let c = if risk.is_some() { AMBER } else if m > 0.05 { GREEN } else { MUTED };
+                    let mt = p.text(pos2(x_margin, y), Align2::RIGHT_CENTER, pct(m), FontId::proportional(12.0), c);
+                    if let Some(why) = &risk {
+                        let at = pos2(mt.left() - 9.0, y);
+                        p.circle_stroke(at, 6.0, Stroke::new(1.0, AMBER));
+                        p.text(at, Align2::CENTER_CENTER, "!", theme::semi(10.0), AMBER);
+                        ui.interact(Rect::from_center_size(at, vec2(16.0, 16.0)), id.with("risk"), Sense::hover()).on_hover_text(why);
+                    }
                     priced(x_vol, compact(r.volume as f64), FontId::proportional(12.0), MUTED);
                     p.text(pos2(x_stock, y), Align2::RIGHT_CENTER, compact(r.stock as f64), FontId::proportional(12.0), MUTED);
                     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -439,14 +479,14 @@ fn detail_pane(ui: &mut egui::Ui, ex: &ExchangeSnapshot, r: &Row) {
         cell(ui, "Buy at", &|ui| money(ui, rate(r.buy), &r.pay));
         cell(ui, "Sell at", &|ui| money(ui, rate(r.sell), &r.pay));
         ui.end_row();
-        cell(ui, "Volume", &|ui| money(ui, grouped(r.volume as f64), &r.pay));
-        cell(ui, "Volume", &|ui| money(ui, grouped(r.item_volume as f64), &r.item));
+        cell(ui, "Volume", &|ui| money(ui, compact(r.volume as f64), &r.pay));
+        cell(ui, "Volume", &|ui| money(ui, compact(r.item_volume as f64), &r.item));
         ui.end_row();
-        cell(ui, "Stock", &|ui| money(ui, grouped(r.stock as f64), &r.item));
-        cell(ui, "Stock", &|ui| money(ui, grouped(r.pay_stock as f64), &r.pay));
+        cell(ui, "Stock", &|ui| money(ui, compact(r.stock as f64), &r.item));
+        cell(ui, "Stock", &|ui| money(ui, compact(r.pay_stock as f64), &r.pay));
         ui.end_row();
         cell(ui, "In divines", &|ui| {
-            ui.label(r.volume_div.map_or_else(|| txt("\u{2014}", 13.0, FAINT), |v| bold(format!("{} div traded", num(v)), 13.0, TEXT)));
+            ui.label(r.volume_div.map_or_else(|| txt("\u{2014}", 13.0, FAINT), |v| bold(format!("{} traded", money_text(v, "div")), 13.0, TEXT)));
         });
         cell(ui, "Hour", &|ui| {
             ui.label(bold(hour_label(ex.hour), 13.0, if stale { AMBER } else { TEXT }));
@@ -454,6 +494,10 @@ fn detail_pane(ui: &mut egui::Ui, ex: &ExchangeSnapshot, r: &Row) {
         ui.end_row();
     });
     ui.add_space(16.0);
+    if let Some(why) = r.risk() {
+        theme::status(ui, AMBER, &why);
+        ui.add_space(10.0);
+    }
     ui.label(txt(format!("Source: Currency Exchange, {age}"), 11.5, FAINT));
     ui.add_space(10.0);
     theme::status(ui, if stale { AMBER } else { MUTED }, "Hourly range from the exchange, not live quotes.");
@@ -512,11 +556,24 @@ mod tests {
         assert_eq!((liquid.len(), liquid[0].item.as_str()), (1, "Divine Orb"), "default minimum volume hides thin pairs");
         f.min_volume.clear();
         let all = f.filtered(&ex, "");
-        assert_eq!(all[0].item, "Vaal Orb", "margin descending");
+        assert_eq!(all.iter().map(|r| r.item.as_str()).collect::<Vec<_>>(), ["Vaal Orb", "X", "Divine Orb"], "margin descending");
         assert_eq!(f.filtered(&ex, "vaal").len(), 1);
         f.base = Some(0);
         assert_eq!(f.filtered(&ex, "").len(), 2);
         assert_eq!(rate(0.001234), "0.00123");
         assert_eq!(hour_label(1796504400), "21:00 UTC");
+    }
+
+    #[test]
+    fn flags_untradeable_spreads() {
+        let healthy = Row { key: String::new(), item: "Divine Orb".into(), pay: "Exalted Orb".into(), buy: 400.0, sell: 440.0, volume: 50_000, item_volume: 120, stock: 300, pay_stock: 90_000, volume_div: Some(120.0) };
+        assert_eq!(healthy.risk(), None);
+        let thin = Row { volume_div: Some(3.0), ..healthy.clone() };
+        assert!(thin.risk().unwrap().starts_with("Low volume"));
+        let wild = Row { sell: 800.0, ..healthy.clone() };
+        assert!(wild.risk().unwrap().contains("unrealistic"));
+        let short = Row { stock: 2, ..healthy.clone() };
+        assert!(short.risk().unwrap().starts_with("Thin stock"));
+        assert_eq!(Row { volume_div: Some(1.0), sell: 900.0, ..healthy }.risk().unwrap().lines().count(), 2);
     }
 }

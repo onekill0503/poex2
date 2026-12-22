@@ -226,14 +226,46 @@ impl Item {
         self.mods.iter().any(|m| ctx.db.mods[m.id].group == *g)
     }
 
-    /// Adds one random regular mod on an open side (`side` forces one). False when none fits.
-    fn add(&mut self, ctx: &Ctx, rng: &mut Rng, side: Option<bool>) -> bool {
+    /// The regular mods that can be added on an open side (`side` forces one), with weights.
+    fn cands(&self, ctx: &Ctx, side: Option<bool>) -> Vec<(usize, f64)> {
         let mut cands: Vec<(usize, f64)> = Vec::new();
         for (k, prefix) in [true, false].into_iter().enumerate() {
             if side.is_none_or(|s| s == prefix) && self.open(ctx, prefix) {
                 cands.extend(ctx.pools[k].iter().filter(|(i, _)| !self.has_group(ctx, *i)));
             }
         }
+        cands
+    }
+
+    /// Chance the mod `cur` adds next is one of `want`, under the side omens in `omens`. None when
+    /// `cur` doesn't add one regular mod to this item.
+    pub fn add_chance(&self, ctx: &Ctx, cur: Currency, omens: &Omens, want: &HashSet<usize>) -> Option<f64> {
+        if self.offer.is_some() || self.corrupted {
+            return None;
+        }
+        let mut it = self.clone();
+        let mut used = Vec::new();
+        let side = match (cur, it.rarity) {
+            (Currency::Transmute, Rarity::Normal) => {
+                it.rarity = Rarity::Magic;
+                None
+            }
+            (Currency::Augment, Rarity::Magic) => None,
+            (Currency::Regal, Rarity::Magic) => {
+                it.rarity = Rarity::Rare;
+                Self::side_omen(omens, "Omen of Sinistral Coronation", "Omen of Dextral Coronation", &mut used)
+            }
+            (Currency::Exalt, Rarity::Rare) => Self::side_omen(omens, "Omen of Sinistral Exaltation", "Omen of Dextral Exaltation", &mut used),
+            _ => return None,
+        };
+        let cands = it.cands(ctx, side);
+        let total: f64 = cands.iter().map(|c| c.1).sum();
+        (total > 0.0).then(|| cands.iter().filter(|c| want.contains(&c.0)).map(|c| c.1).sum::<f64>() / total)
+    }
+
+    /// Adds one random regular mod on an open side (`side` forces one). False when none fits.
+    fn add(&mut self, ctx: &Ctx, rng: &mut Rng, side: Option<bool>) -> bool {
+        let cands = self.cands(ctx, side);
         let Some(at) = rng.weighted(&cands.iter().map(|c| c.1).collect::<Vec<_>>()) else { return false };
         let id = cands[at].0;
         self.mods.push(Mod { id, values: ctx.roll(id, rng), fractured: false });
@@ -573,7 +605,7 @@ pub fn price(snap: Option<&PriceSnapshot>, name: &str) -> Option<f64> {
     snap.entries.iter().find(|e| e.name == name).and_then(|e| crate::market::exalted(snap, e))
 }
 
-fn bone_name(class: &str) -> String {
+pub(crate) fn bone_name(class: &str) -> String {
     format!("Preserved {}", craft::bone(class).0)
 }
 
@@ -650,9 +682,10 @@ impl Sim {
         let ctx = self.ctx.take().unwrap_or_else(|| Ctx::new(db, &base.tags, &base.class, self.key.1));
         egui::ScrollArea::vertical().id_salt("craft_sim").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = SP_L * 1.5;
+            let want: HashSet<usize> = self.targets.iter().filter_map(|i| fams.get(*i)).flat_map(|f| f.tiers.iter().map(|t| t.0)).collect();
             ui.columns(2, |uis| {
-                self.item_card(&mut uis[0], &ctx);
-                self.controls(&mut uis[1], &ctx, snap);
+                self.item_card(&mut uis[0], &ctx, snap);
+                self.controls(&mut uis[1], &ctx, snap, &want);
             });
             ui.add_space(SP_M);
             self.target(ui, &ctx, fams, snap);
@@ -662,7 +695,8 @@ impl Sim {
         self.ctx = Some(ctx);
     }
 
-    fn item_card(&mut self, ui: &mut egui::Ui, ctx: &Ctx) {
+    fn item_card(&mut self, ui: &mut egui::Ui, ctx: &Ctx, snap: Option<&PriceSnapshot>) {
+        let total: Option<f64> = self.log.iter().map(|e| e.cost).sum();
         let it = &self.item;
         let (label, color) = match it.rarity {
             Rarity::Normal => ("Normal", TEXT),
@@ -677,15 +711,31 @@ impl Sim {
                 if it.corrupted {
                     ui.label(txt("Corrupted", 11.5, RED));
                 }
+                if !self.log.is_empty() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(cost(total, snap)).font(semi(13.0)).color(GOLD_LIGHT));
+                        ui.label(txt(format!("Spent \u{b7} {} uses", self.log.len()), 11.0, FAINT));
+                    });
+                }
             });
             ui.add_space(SP_S);
             if let Some(e) = &it.enchant {
                 ui.add(egui::Label::new(txt(rolled(&ctx.db.mods[e.id].text, &e.values), 12.0, MAGIC)).wrap());
                 ui.add_space(4.0);
             }
-            for prefix in [true, false] {
+            if it.limit() == 0 {
+                ui.label(txt("Normal item: no mods yet", 12.0, FAINT));
+            }
+            for prefix in [true, false].into_iter().filter(|_| it.limit() > 0) {
                 let n = it.count(ctx, prefix);
-                ui.label(txt(format!("{} {n}/{}", if prefix { "Prefixes" } else { "Suffixes" }, it.limit()), 10.5, FAINT));
+                let open = it.limit().saturating_sub(n);
+                let side = if prefix { "prefix" } else { "suffix" };
+                let head = match open {
+                    0 => format!("{} {n}/{}", if prefix { "Prefixes" } else { "Suffixes" }, it.limit()),
+                    1 => format!("{} {n}/{} \u{b7} 1 open {side}", if prefix { "Prefixes" } else { "Suffixes" }, it.limit()),
+                    k => format!("{} {n}/{} \u{b7} {k} open {side}es", if prefix { "Prefixes" } else { "Suffixes" }, it.limit()),
+                };
+                ui.label(txt(head, 10.5, FAINT));
                 for m in it.mods.iter().filter(|m| ctx.prefix(m.id) == prefix) {
                     let rec = &ctx.db.mods[m.id];
                     let c = if rec.domain == "desecrated" { DESECRATED } else { TEXT };
@@ -697,9 +747,6 @@ impl Sim {
                         }
                         ui.add(egui::Label::new(txt(s, 12.0, c)).wrap()).on_hover_text(format!("{}{}\nRange {}", rec.name.as_deref().map(|n| format!("{n} \u{b7} ")).unwrap_or_default(), rec.group, filled(&rec.text, &rec.ranges)));
                     });
-                }
-                if n == 0 {
-                    ui.label(txt("\u{2014}", 12.0, FAINT));
                 }
                 ui.add_space(4.0);
             }
@@ -728,7 +775,7 @@ impl Sim {
         }
     }
 
-    fn controls(&mut self, ui: &mut egui::Ui, ctx: &Ctx, snap: Option<&PriceSnapshot>) {
+    fn controls(&mut self, ui: &mut egui::Ui, ctx: &Ctx, snap: Option<&PriceSnapshot>, want: &HashSet<usize>) {
         theme::subheading(ui, "Currency", 0.0);
         ui.add_space(4.0);
         let mut pick = None;
@@ -736,8 +783,9 @@ impl Sim {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
             for (c, _) in ORBS {
                 let name = cur_name(ctx, c);
-                let ok = self.item.clone().apply(ctx, &mut Rng::new(1), c, &self.omens).is_ok();
-                if cur_button(ui, &name, ok, price(snap, &name)).clicked() {
+                let why = self.item.clone().apply(ctx, &mut Rng::new(1), c, &self.omens).err();
+                let hit = (!want.is_empty()).then(|| self.item.add_chance(ctx, c, &self.omens, want)).flatten();
+                if cur_button(ui, &name, why, price(snap, &name), snap, hit).clicked() {
                     pick = Some(c);
                 }
             }
@@ -763,8 +811,8 @@ impl Sim {
                 ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                 for (k, e) in ctx.essences.iter().enumerate() {
                     let c = Currency::Essence(k);
-                    let ok = self.item.clone().apply(ctx, &mut Rng::new(1), c, &self.omens).is_ok();
-                    if cur_button(ui, e.name, ok, price(snap, e.name)).on_hover_text(filled(&ctx.db.mods[e.id].text, &ctx.db.mods[e.id].ranges)).clicked() {
+                    let why = self.item.clone().apply(ctx, &mut Rng::new(1), c, &self.omens).err();
+                    if cur_button(ui, e.name, why, price(snap, e.name), snap, None).on_hover_text(filled(&ctx.db.mods[e.id].text, &ctx.db.mods[e.id].ranges)).clicked() {
                         pick = Some(c);
                     }
                 }
@@ -776,19 +824,34 @@ impl Sim {
         ui.add_space(SP_S);
         theme::subheading(ui, "Omens for the next use", 0.0);
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-            for (name, what) in OMENS {
-                let on = self.omens.contains(name);
-                if theme::chip(ui, name.trim_start_matches("Omen of ").trim_start_matches("the "), None, on).on_hover_text(what).clicked() {
-                    if on {
-                        self.omens.remove(name);
-                    } else {
-                        self.omens.insert(name);
+        // Active omens stay in view; the full list folds away so the column stays short.
+        let active_n = self.omens.len();
+        let omens = &mut self.omens;
+        let mut chips = |ui: &mut egui::Ui, active: bool| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                for (name, what) in OMENS {
+                    let on = omens.contains(name);
+                    if on != active {
+                        continue;
+                    }
+                    if theme::chip(ui, name.trim_start_matches("Omen of ").trim_start_matches("the "), None, on).on_hover_text(what).clicked() {
+                        if on {
+                            omens.remove(name);
+                        } else {
+                            omens.insert(name);
+                        }
                     }
                 }
-            }
-        });
+            });
+        };
+        if active_n == 0 {
+            ui.label(txt("None active", 11.5, FAINT));
+        } else {
+            chips(ui, true);
+        }
+        let n = OMENS.len() - active_n;
+        crate::panel::disclosure(ui, ui.make_persistent_id("sim_omens"), &format!("Add an omen ({n})"), |ui| chips(ui, false));
         ui.add_space(SP_S);
         theme::subheading(ui, "Spent", 0.0);
         let total: Option<f64> = self.log.iter().map(|e| e.cost).sum();
@@ -801,10 +864,14 @@ impl Sim {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(txt(cost(e.cost, snap), 11.5, TEXT)));
             });
         }
-        ui.horizontal(|ui| {
-            ui.label(txt(format!("{} uses", self.log.len()), 12.0, MUTED));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(egui::RichText::new(cost(total, snap)).font(semi(13.0)).color(GOLD_LIGHT)));
-        });
+        if self.log.is_empty() {
+            ui.label(txt("Nothing used yet", 11.5, FAINT));
+        } else {
+            ui.horizontal(|ui| {
+                ui.label(txt(format!("{} uses", self.log.len()), 12.0, MUTED));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(egui::RichText::new(cost(total, snap)).font(semi(13.0)).color(GOLD_LIGHT)));
+            });
+        }
     }
 
     fn target(&mut self, ui: &mut egui::Ui, ctx: &Ctx<'static>, fams: &[Family], snap: Option<&PriceSnapshot>) {
@@ -889,7 +956,7 @@ fn pct(v: f64) -> String {
 }
 
 /// A cost in exalted orbs, as divines from one divine up.
-fn cost(ex: Option<f64>, snap: Option<&PriceSnapshot>) -> String {
+pub(crate) fn cost(ex: Option<f64>, snap: Option<&PriceSnapshot>) -> String {
     match (ex, snap.and_then(|s| s.divine_in_exalted)) {
         (None, _) => "\u{2014}".into(),
         (Some(v), Some(r)) if r > 0.0 && v >= r => format!("{} div", theme::num((v / r * 10.0).round() / 10.0)),
@@ -897,7 +964,10 @@ fn cost(ex: Option<f64>, snap: Option<&PriceSnapshot>) -> String {
     }
 }
 
-fn cur_button(ui: &mut egui::Ui, name: &str, ok: bool, price: Option<f64>) -> egui::Response {
+/// A currency button; the hover shows its price and, when targets are picked, the chance the mod it
+/// adds is one of them.
+fn cur_button(ui: &mut egui::Ui, name: &str, why: Option<&str>, price: Option<f64>, snap: Option<&PriceSnapshot>, hit: Option<f64>) -> egui::Response {
+    let ok = why.is_none();
     let label = name.trim_start_matches("Orb of ").trim_end_matches(" Orb");
     let g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.0), if ok { TEXT } else { FAINT });
     let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 40.0, 30.0), if ok { Sense::click() } else { Sense::hover() });
@@ -910,7 +980,13 @@ fn cur_button(ui: &mut egui::Ui, name: &str, ok: bool, price: Option<f64>) -> eg
         p.rect_filled(egui::Rect::from_center_size(pos2(r.left() + 15.0, r.center().y), vec2(22.0, 22.0)), 0, Color32::from_black_alpha(150));
     }
     p.galley(pos2(r.left() + 30.0, r.center().y - g.size().y / 2.0), g, if ok { TEXT } else { FAINT });
-    let tip = format!("{name}{}", price.map(|v| format!(" \u{b7} {} ex", theme::num((v * 100.0).round() / 100.0))).unwrap_or_default());
+    let mut tip = format!("{name} \u{b7} {}", cost(price, snap));
+    if let Some(w) = why {
+        tip.push_str(&format!("\nCan't use: {w}"));
+    }
+    if let Some(h) = hit {
+        tip.push_str(&format!("\n{}% to add one of your target mods", pct(h)));
+    }
     let resp = resp.on_hover_text(tip);
     if ok { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
@@ -952,6 +1028,24 @@ mod tests {
     }
 
     #[test]
+    fn add_chance_counts_open_sides() {
+        let db = db();
+        let tags = vec!["ring".to_string()];
+        let ctx = Ctx::new(&db, &tags, "Ring", 82);
+        let id = |n: &str| db.mods.iter().position(|m| m.id == n).unwrap();
+        let want = HashSet::from([id("P1")]);
+        let none = Omens::new();
+        // Normal: 9 regular mods of weight 100 can roll, one is wanted.
+        let it = Item::default();
+        assert!((it.add_chance(&ctx, Currency::Transmute, &none, &want).unwrap() - 1.0 / 9.0).abs() < 1e-9);
+        assert_eq!(it.add_chance(&ctx, Currency::Exalt, &none, &want), None);
+        // Sinistral exaltation: only the 5 prefixes.
+        let rare = Item { rarity: Rarity::Rare, ..Item::default() };
+        let sin = Omens::from(["Omen of Sinistral Exaltation"]);
+        assert!((rare.add_chance(&ctx, Currency::Exalt, &sin, &want).unwrap() - 1.0 / 5.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn currency_rules() {
         let db = db();
         let tags = vec!["ring".to_string()];
@@ -960,12 +1054,12 @@ mod tests {
         for seed in 1..200 {
             let mut rng = Rng::new(seed);
             let mut it = Item::default();
-            assert!(it.apply(&ctx, &mut rng, Currency::Augment, &none).is_err());
+            assert_eq!(it.apply(&ctx, &mut rng, Currency::Augment, &none).err(), Some("Needs a Magic item"));
             assert_eq!(it, Item::default());
             it.apply(&ctx, &mut rng, Currency::Transmute, &none).unwrap();
             it.apply(&ctx, &mut rng, Currency::Augment, &none).unwrap();
             assert_eq!((it.rarity, it.mods.len(), it.count(&ctx, true)), (Rarity::Magic, 2, 1));
-            assert!(it.apply(&ctx, &mut rng, Currency::Augment, &none).is_err());
+            assert_eq!(it.apply(&ctx, &mut rng, Currency::Augment, &none).err(), Some("No room for another mod"));
             it.apply(&ctx, &mut rng, Currency::Regal, &none).unwrap();
             while it.apply(&ctx, &mut rng, Currency::Exalt, &none).is_ok() {}
             assert_eq!((it.rarity, it.count(&ctx, true), it.count(&ctx, false)), (Rarity::Rare, 3, 3));

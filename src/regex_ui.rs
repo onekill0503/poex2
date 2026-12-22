@@ -265,17 +265,6 @@ impl RegexUi {
                     self.set_category(c);
                 }
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let p = &mut self.picks[index(self.cat)];
-                let (t, tip) = match p.mode {
-                    Mode::Any => ("Match any", "Wanted mods: at least one must be present. Click for all."),
-                    Mode::All => ("Match all", "Wanted mods: every one must be present. Click for any."),
-                };
-                if button(ui, t, Btn::Secondary, true, 0.0).on_hover_text(format!("{tip}\nRows with a minimum are always required.")).clicked() {
-                    p.mode = if p.mode == Mode::Any { Mode::All } else { Mode::Any };
-                    self.out = None;
-                }
-            });
         });
     }
 
@@ -416,8 +405,8 @@ impl RegexUi {
     }
 
     fn filter_row(&mut self, ui: &mut egui::Ui) {
-        let p = &self.picks[index(self.cat)];
-        let (want, avoid) = p.choice.values().fold((0, 0), |(w, a), c| if *c == Choice::Want { (w + 1, a) } else { (w, a + 1) });
+        let (p, list) = (&self.picks[index(self.cat)], &self.lists[index(self.cat)]);
+        let (want, avoid) = p.choice.iter().filter(|(id, _)| list.get(id.as_str()).is_some()).fold((0, 0), |(w, a), (_, c)| if *c == Choice::Want { (w + 1, a) } else { (w, a + 1) });
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if avoid > 0 {
@@ -516,7 +505,7 @@ impl RegexUi {
                 ui.set_width(ui.available_width());
                 ui.set_min_height(40.0);
                 if out.regex.is_empty() {
-                    ui.label(txt("Click a mod once to want it, twice to avoid it.", 12.0, FAINT));
+                    ui.label(txt("Pick mods on the left to build it.", 12.0, FAINT));
                 } else {
                     ui.add(egui::Label::new(egui::RichText::new(&out.regex).monospace().color(TEXT)).wrap());
                 }
@@ -544,6 +533,16 @@ impl RegexUi {
                 };
                 ui.label(bold(format!("{len}"), 12.0, c));
                 ui.label(txt(format!("/ {MAX_LEN}"), 11.5, FAINT));
+                ui.add_space(10.0);
+                let p = &mut self.picks[index(self.cat)];
+                let tip = "How wanted mods combine: all must be present, or any one of them. Rows with a minimum are always required.";
+                ui.label(txt("Match", 11.5, FAINT)).on_hover_text(tip);
+                for (m, l) in [(Mode::All, "all"), (Mode::Any, "any")] {
+                    if theme::chip(ui, l, None, p.mode == m).on_hover_text(tip).clicked() && p.mode != m {
+                        p.mode = m;
+                        self.out = None;
+                    }
+                }
                 if let Some(e) = &self.copy_error {
                     ui.label(txt(e, 11.0, RED)).on_hover_text(e);
                 }
@@ -657,7 +656,7 @@ fn row(ui: &mut egui::Ui, m: &Mod, picks: &mut Picks, id: Id) -> bool {
     let bg = ui.painter().add(Shape::Noop);
     let resp = ui
         .scope_builder(UiBuilder::new().id_salt(id).sense(Sense::click()), |ui| {
-            egui::Frame::new().inner_margin(Margin { left: 12, right: 6, top: 3, bottom: 3 }).show(ui, |ui| {
+            egui::Frame::new().inner_margin(Margin { left: 26, right: 6, top: 3, bottom: 3 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     // Same height with or without the minimum chip, so the list keeps one rhythm.
@@ -713,14 +712,22 @@ fn row(ui: &mut egui::Ui, m: &Mod, picks: &mut Picks, id: Id) -> bool {
     let rect = resp.rect;
     ctx.data_mut(|d| d.insert_temp(id, rect));
     let bar = Rect::from_min_max(pos2(rect.left() + 3.0, rect.top() + 6.0), pos2(rect.left() + 5.0, rect.bottom() - 6.0));
-    let tint = ACCENT.gamma_multiply(0.8 * want) + RED.gamma_multiply(0.8 * avoid);
-    ui.painter().set(
-        bg,
-        Shape::Vec(vec![
-            Shape::rect_filled(rect, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8) + RED.gamma_multiply(0.06 * avoid)),
-            Shape::rect_filled(bar, 0, tint),
-        ]),
-    );
+    let tint = GREEN.gamma_multiply(0.8 * want) + RED.gamma_multiply(0.8 * avoid);
+    let c = pos2(rect.left() + 15.0, rect.center().y);
+    let mut shapes = vec![
+        Shape::rect_filled(rect, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8) + GREEN.gamma_multiply(0.05 * want) + RED.gamma_multiply(0.06 * avoid)),
+        Shape::rect_filled(bar, 0, tint),
+    ];
+    if want > 0.0 {
+        let s = Stroke::new(1.6, GREEN.gamma_multiply(want));
+        shapes.push(Shape::line(vec![c + vec2(-4.0, 0.0), c + vec2(-1.5, 3.0), c + vec2(4.0, -3.5)], s));
+    }
+    if avoid > 0.0 {
+        let s = Stroke::new(1.6, RED.gamma_multiply(avoid));
+        shapes.push(Shape::line_segment([c + vec2(-3.5, -3.5), c + vec2(3.5, 3.5)], s));
+        shapes.push(Shape::line_segment([c + vec2(-3.5, 3.5), c + vec2(3.5, -3.5)], s));
+    }
+    ui.painter().set(bg, Shape::Vec(shapes));
     changed
 }
 

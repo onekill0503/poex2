@@ -26,7 +26,7 @@ const CHANGE_W: f32 = 118.0;
 /// The change column without its sparkline.
 const CHANGE_NARROW: f32 = 64.0;
 /// The price column: number and unit icon.
-const PRICE_W: f32 = 84.0;
+const PRICE_W: f32 = 112.0;
 /// Below this name width the sparklines give their room to the name.
 const NAME_MIN: f32 = 230.0;
 /// Hairline between rows: between the plate and `LINE`.
@@ -131,16 +131,35 @@ pub(crate) fn shown_price(snap: &PriceSnapshot, e: &PriceEntry) -> (f64, &'stati
     }
 }
 
-/// A price right-aligned at `x`, followed by its unit icon (the short name when there is none).
+/// Short text unit of the base currencies (ex, div, chaos); None for other items.
+pub(crate) fn unit_short(cur: &str) -> Option<&'static str> {
+    match currency(cur).0 {
+        "Exalted Orb" => Some("ex"),
+        "Divine Orb" => Some("div"),
+        "Chaos Orb" => Some("chaos"),
+        _ => None,
+    }
+}
+
+/// An amount as text with its unit when it is a base currency: "2.35k div".
+pub(crate) fn money(v: f64, cur: &str) -> String {
+    match unit_short(cur) {
+        Some(u) => format!("{} {u}", compact(v)),
+        None => compact(v),
+    }
+}
+
+/// A price right-aligned at `x`: the amount with its unit, then the unit icon (the unit name alone
+/// when there is no icon).
 pub(crate) fn price_cell(p: &egui::Painter, x: f32, y: f32, (v, unit): (f64, &str), font: FontId, c: Color32) {
     match icon_tex(currency(unit).0) {
         Some(t) => {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             p.image(t.id(), theme::icon_rect(&t, pos2(x - 8.0, y), 16.0), uv, Color32::WHITE);
-            p.text(pos2(x - 19.0, y), Align2::RIGHT_CENTER, compact(v), font, c);
+            p.text(pos2(x - 19.0, y), Align2::RIGHT_CENTER, money(v, unit), font, c);
         }
         None => {
-            p.text(pos2(x, y), Align2::RIGHT_CENTER, format!("{} {unit}", compact(v)), font, c);
+            p.text(pos2(x, y), Align2::RIGHT_CENTER, format!("{} {}", compact(v), unit_short(unit).unwrap_or(unit)), font, c);
         }
     }
 }
@@ -152,25 +171,10 @@ pub(crate) fn compact(v: f64) -> String {
     } else if v >= 1e4 {
         format!("{:.0}k", v / 1e3)
     } else if v >= 1e3 {
-        trim(format!("{:.1}", v / 1e3)) + "k"
+        trim(format!("{:.2}", v / 1e3)) + "k"
     } else {
         num(v)
     }
-}
-
-pub(crate) fn grouped(v: f64) -> String {
-    if v < 1e4 {
-        return num(v);
-    }
-    let digits = format!("{:.0}", v);
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// Signed percent; whole numbers from 100% up so wild swings keep the column narrow.
@@ -314,6 +318,7 @@ impl Market {
         }
         if let Some(i) = self.selected {
             ui.scope_builder(egui::UiBuilder::new().max_rect(detail.shrink(2.0)), |ui| {
+                ui.spacing_mut().scroll = egui::style::ScrollStyle { bar_width: 4.0, ..egui::style::ScrollStyle::solid() };
                 egui::ScrollArea::vertical().id_salt("detail").auto_shrink([false, false]).show(ui, |ui| {
                     egui::Frame::new().inner_margin(Margin { left: 18, right: 18, top: 18, bottom: 16 }).show(ui, |ui| detail_pane(ui, snap, &snap.entries[i]));
                 });
@@ -698,7 +703,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     let c = change(e);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        amount(ui, bold(grouped(hero), theme::T_HERO, ACCENT), unit, 26.0);
+        amount(ui, bold(money(hero, unit), theme::T_HERO, ACCENT), unit, 26.0);
         if let Some(c) = c {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 egui::Frame::new().fill(change_color(c).gamma_multiply(0.10)).stroke(Stroke::new(1.0, change_color(c).gamma_multiply(0.3))).corner_radius(2).inner_margin(Margin::symmetric(7, 3)).show(ui, |ui| {
@@ -716,7 +721,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.label(txt("\u{2248}", 12.5, FAINT));
-            amount(ui, txt(grouped(v), 12.5, MUTED), u, 16.0);
+            amount(ui, txt(money(v, u), 12.5, MUTED), u, 16.0);
         });
     }
     ui.add_space(22.0);
@@ -735,7 +740,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     let dash = || txt("\u{2014}", 13.0, FAINT);
     let cells: [(&str, egui::RichText); 4] = [
         ("Last 24h", day.map_or_else(dash, |d| bold(format!("{d:+.1}%"), 13.0, change_color(d)))),
-        ("7-day range", if e.sparkline.is_empty() { dash() } else { bold(format!("{} \u{2013} {} {unit}", compact(lo), compact(hi)), 13.0, TEXT) }),
+        ("7-day range", if e.sparkline.is_empty() { dash() } else { bold(format!("{} \u{2013} {}", compact(lo), money(hi, unit)), 13.0, TEXT) }),
         if e.kind == Kind::Unique {
             ("Listed", e.listings.map_or_else(dash, |n| bold(compact(n as f64), 13.0, TEXT)))
         } else {
@@ -921,10 +926,10 @@ mod tests {
         assert!((d[0].unwrap() - 10.0).abs() < 1e-9);
         assert_eq!(d[1], None);
         assert!((d[2].unwrap() - (0.5 / 1.1 - 1.0) * 100.0).abs() < 1e-9);
-        assert_eq!(compact(1840.0), "1.8k");
+        assert_eq!(compact(1840.0), "1.84k");
+        assert_eq!(money(2350.0, "div"), "2.35k div");
+        assert_eq!(money(38.4, "ex"), "38.4 ex");
         assert_eq!(compact(384_000.0), "384k");
-        assert_eq!(grouped(376_000.0), "376,000");
-        assert_eq!(grouped(67.2), "67.2");
     }
 
     #[test]

@@ -261,6 +261,22 @@ pub fn price_lines(lines: &[OcrLine], snap: &PriceSnapshot) -> Vec<Hit> {
         .collect()
 }
 
+/// Exalted value under which a price fades back.
+const CHEAP_EX: f64 = 1.0;
+
+/// Price colour by worth: a divine or more stands out, under one exalted fades back.
+fn worth(h: &Hit) -> Color32 {
+    if h.fallback {
+        AMBER
+    } else if h.cur == "div" {
+        theme::GOLD_LIGHT
+    } else if h.value < CHEAP_EX {
+        theme::FAINT
+    } else {
+        theme::TEXT
+    }
+}
+
 pub fn priced(e: &PriceEntry, qty: u32, snap: &PriceSnapshot) -> (f64, &'static str) {
     let n = qty as f64;
     let rate = snap.divine_in_exalted;
@@ -302,16 +318,16 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(BG.gamma_multiply(0.94))
-                    .stroke(Stroke::new(1.0, theme::FRAME.lerp_to_gamma(theme::BRONZE, 0.4)))
+                    .stroke(Stroke::new(1.0, if h.cur == "div" && !h.fallback { ACCENT } else { theme::FRAME.lerp_to_gamma(theme::BRONZE, 0.4) }))
                     .corner_radius(2)
                     .inner_margin(Margin::symmetric(8, 4))
                     .show(ui, |ui| {
                         let mut tip = if h.qty > 1 { format!("{} \u{d7} {}", h.qty, h.name) } else { h.name.clone() };
-                        let (text, color) = if h.fallback { (format!("~{}", theme::num(h.value)), AMBER) } else { (theme::num(h.value), ACCENT) };
+                        let text = if h.fallback { format!("~{}", theme::num(h.value)) } else { theme::num(h.value) };
                         if h.fallback {
                             tip = format!("{tip}\n{FALLBACK_TIP}");
                         }
-                        theme::amount(ui, theme::bold(text, 13.5, color), h.cur, 16.0).on_hover_text(tip);
+                        theme::amount(ui, theme::bold(text, 13.5, worth(h)), h.cur, 16.0).on_hover_text(tip);
                     });
             });
         hot.push(chip.response.rect);
@@ -419,7 +435,7 @@ fn favours(ctx: &egui::Context, view: &View, screen: Rect, origin: Pos2, scale: 
                         p.galley(pos2(r.left() + 38.0, y - name.size().y / 2.0), name, theme::TEXT);
                         let right = r.right() - 4.0;
                         if h.value > 0.0 {
-                            price_cell(p, right, y, (h.value, h.cur), theme::semi(13.5), if h.fallback { AMBER } else { ACCENT });
+                            price_cell(p, right, y, (h.value, h.cur), theme::semi(13.5), worth(h));
                         } else {
                             p.text(pos2(right - 8.0, y), Align2::CENTER_CENTER, "\u{2014}", egui::FontId::proportional(13.0), theme::FAINT);
                         }
@@ -616,6 +632,15 @@ mod ocr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prices_stand_out_by_worth() {
+        let h = |value: f64, cur: &'static str, fallback: bool| Hit { rect: Rect::NOTHING, name: String::new(), qty: 1, value, cur, fallback, is_unique: false };
+        assert_eq!(worth(&h(2.0, "div", false)), theme::GOLD_LIGHT);
+        assert_eq!(worth(&h(37.0, "ex", false)), theme::TEXT);
+        assert_eq!(worth(&h(0.31, "ex", false)), theme::FAINT);
+        assert_eq!(worth(&h(2.0, "div", true)), AMBER);
+    }
 
     #[test]
     fn unrotate_undoes_the_straightening() {

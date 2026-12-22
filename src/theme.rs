@@ -33,7 +33,7 @@ pub const BRONZE: Color32 = Color32::from_rgb(0x9A, 0x75, 0x36);
 /// Parchment text, then three quieter steps.
 pub const TEXT: Color32 = Color32::from_rgb(0xE8, 0xDF, 0xC9);
 pub const MUTED: Color32 = Color32::from_rgb(0xA3, 0x97, 0x82);
-pub const FAINT: Color32 = Color32::from_rgb(0x6E, 0x64, 0x55);
+pub const FAINT: Color32 = Color32::from_rgb(0x8E, 0x82, 0x70);
 pub const GREEN: Color32 = Color32::from_rgb(0x8F, 0xBE, 0x6E);
 /// Falling prices and errors: Blood Red lifted for legibility as text.
 pub const RED: Color32 = Color32::from_rgb(0xD4, 0x5E, 0x4A);
@@ -559,21 +559,22 @@ pub(crate) fn amount(ui: &mut egui::Ui, value: RichText, cur: &str, px: f32) -> 
     let (full, short) = currency(cur);
     let tex = icon_tex(full);
     let g = galley(ui, value);
-    let tail = if tex.is_some() { None } else { Some(galley(ui, txt(short, (px * 0.6).max(11.0), MUTED))) };
+    let tail = tex.is_none().then(|| galley(ui, txt(short, (px * 0.6).max(11.0), MUTED)));
     let gap = 3.0;
-    let tail_w = tail.as_ref().map_or(px, |t| t.size().x);
-    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + gap + tail_w, g.size().y.max(px)), Sense::hover());
+    let tail_w = tail.as_ref().map_or(0.0, |t| t.size().x + gap);
+    let icon_w = if tex.is_some() { px + gap } else { 0.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + tail_w + icon_w, g.size().y.max(px)), Sense::hover());
     let p = ui.painter();
     let y = rect.center().y;
-    let gw = g.size().x;
+    let mut x = rect.left() + g.size().x + gap;
     p.galley(pos2(rect.left(), y - g.size().y / 2.0), g, TEXT);
-    let x = rect.left() + gw + gap;
-    match (tex, tail) {
-        (Some(t), _) => {
-            p.image(t.id(), Rect::from_min_size(pos2(x, y - px / 2.0), vec2(px, px)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        }
-        (None, Some(t)) => p.galley(pos2(x, y - t.size().y / 2.0), t, MUTED),
-        (None, None) => {}
+    if let Some(t) = tail {
+        let w = t.size().x;
+        p.galley(pos2(x, y - t.size().y / 2.0), t, MUTED);
+        x += w + gap;
+    }
+    if let Some(t) = tex {
+        p.image(t.id(), Rect::from_min_size(pos2(x, y - px / 2.0), vec2(px, px)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     resp.on_hover_text(full)
 }
@@ -709,7 +710,8 @@ pub(crate) fn value_chip(ui: &mut egui::Ui, s: &mut String, id: Id, hint: &str, 
     } else if hovered {
         LINE_HI
     } else {
-        Color32::TRANSPARENT
+        // Off: outlined, so it still reads as an input to type in, not a disabled one.
+        LINE.lerp_to_gamma(Color32::TRANSPARENT, on)
     };
     let frame = egui::Frame::new()
         .fill(WELL.gamma_multiply(0.55 + 0.45 * on.max(focused as u8 as f32)))
@@ -721,7 +723,7 @@ pub(crate) fn value_chip(ui: &mut egui::Ui, s: &mut String, id: Id, hint: &str, 
             .id(id)
             .frame(frame)
             .font(semi(13.0))
-            .text_color(FAINT.lerp_to_gamma(TEXT, on))
+            .text_color(MUTED.lerp_to_gamma(TEXT, on))
             .hint_text(txt(hint, 12.0, FAINT))
             .desired_width(CHIP_W)
             .align(Align2::RIGHT_CENTER),

@@ -1,6 +1,6 @@
 //! Invest page: which items held or gained value over the last 7 days, to park currency in
 //! against inflation. Everything comes from the price snapshot's daily sparkline.
-use crate::market::{DETAIL_MIN, DETAIL_W, FOOT_H, GAP, HEAD_H, PAD, ROW_H, caption, category_label, change_color, chart, compact, cumulative, empty, exalted, grouped, icon, pct, price_cell, row_bg, shown_price, sort_head};
+use crate::market::{DETAIL_MIN, DETAIL_W, FOOT_H, GAP, HEAD_H, PAD, ROW_H, caption, category_label, change_color, chart, compact, cumulative, empty, exalted, icon, money, pct, price_cell, row_bg, shown_price, sort_head};
 use crate::theme::{self, ACCENT, AMBER, Btn, ENGRAVE, FAINT, LINE_HI, MUTED, SP_L, SP_M, TEXT, amount, bold, caps_galley, cinzel_b, row_hover, semi, spark, txt, value_chip};
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 use poex2_types::{Kind, PriceEntry, PriceSnapshot};
@@ -204,6 +204,7 @@ impl Invest {
         match all.iter().find(|r| Some(r.idx) == self.selected) {
             Some(r) => {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(detail.shrink(2.0)), |ui| {
+                    ui.spacing_mut().scroll = egui::style::ScrollStyle { bar_width: 4.0, ..egui::style::ScrollStyle::solid() };
                     egui::ScrollArea::vertical().id_salt("invest_detail").auto_shrink([false, false]).show(ui, |ui| {
                         egui::Frame::new().inner_margin(Margin { left: 18, right: 18, top: 18, bottom: 16 }).show(ui, |ui| self.detail_pane(ui, snap, r));
                     });
@@ -263,7 +264,7 @@ impl Invest {
         let n = |k: Kind| all.iter().filter(|r| snap.entries[r.idx].kind == k).count();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            for (k, label) in [(Some(Kind::Currency), "Currency"), (Some(Kind::Unique), "Uniques"), (None, "All")] {
+            for (k, label) in [(None, "All"), (Some(Kind::Currency), "Currency"), (Some(Kind::Unique), "Uniques")] {
                 let count = k.map_or(all.len(), n);
                 if theme::chip(ui, label, Some(count), self.kind == k).clicked() && self.kind != k {
                     self.kind = k;
@@ -317,7 +318,7 @@ impl Invest {
             p.galley(pos2(x, r.top() + 34.0 - name.size().y / 2.0), name, name_c);
             let y = r.top() + 56.0;
             let (v, unit) = shown_price(snap, e);
-            let end = p.text(pos2(x, y), Align2::LEFT_CENTER, format!("{} {unit}", compact(v)), FontId::proportional(12.0), MUTED);
+            let end = p.text(pos2(x, y), Align2::LEFT_CENTER, money(v, unit), FontId::proportional(12.0), MUTED);
             let c = change_color(row.s.ret);
             p.text(pos2(end.right() + 10.0, y), Align2::LEFT_CENTER, pct(row.s.ret), semi(12.0), c);
             spark(&p, Rect::from_min_size(pos2(r.right() - 14.0 - 56.0, y - 8.0), vec2(56.0, 16.0)), &row.levels, c.gamma_multiply(0.8));
@@ -336,7 +337,7 @@ impl Invest {
         let (head, _) = ui.allocate_exact_size(vec2(w, HEAD_H), Sense::hover());
         let name_x = head.left() + 42.0;
         // Display order; narrow tables drop the first of these until the name has room.
-        let mut cols: Vec<(Col, f32)> = vec![(Col::Price, 84.0), (Col::Ret, 64.0), (Col::Drawdown, 76.0), (Col::Up, 68.0), (Col::Liquidity, 76.0), (Col::Score, 58.0), (Col::Spark, 58.0)];
+        let mut cols: Vec<(Col, f32)> = vec![(Col::Price, 112.0), (Col::Ret, 64.0), (Col::Drawdown, 76.0), (Col::Up, 68.0), (Col::Liquidity, 76.0), (Col::Score, 58.0), (Col::Spark, 58.0)];
         for drop in [Col::Spark, Col::Up, Col::Liquidity, Col::Drawdown] {
             if head.right() - 10.0 - cols.iter().map(|c| c.1).sum::<f32>() - name_x >= NAME_MIN {
                 break;
@@ -515,7 +516,7 @@ impl Invest {
         let (unit, c) = (self.measure.unit(), change_color(row.s.ret));
         let now = price(snap, e, self.measure);
         ui.horizontal(|ui| {
-            amount(ui, bold(grouped(now), theme::T_HERO, ACCENT), unit, 26.0);
+            amount(ui, bold(money(now, unit), theme::T_HERO, ACCENT), unit, 26.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 egui::Frame::new().fill(c.gamma_multiply(0.10)).stroke(Stroke::new(1.0, c.gamma_multiply(0.3))).corner_radius(2).inner_margin(Margin::symmetric(7, 3)).show(ui, |ui| {
                     ui.horizontal(|ui| {

@@ -79,6 +79,10 @@ struct Settings {
     asked: bool,
     /// Filter of the waystone checker's mod list.
     waystone_query: String,
+    /// When the draft first differed from the saved config (input time), for autosave.
+    edited: Option<f64>,
+    /// The draft as of the last frame, to restart the autosave wait on each edit.
+    last_draft: Config,
 }
 
 pub fn pretty(hotkey: &str) -> String {
@@ -113,7 +117,7 @@ impl MainUi {
             leveling: Default::default(),
             snapshot: None,
             exchange: None,
-            settings: Settings { draft: config.clone(), capturing: None, note: None, leagues: Leagues::default(), asked: false, waystone_query: String::new() },
+            settings: Settings { draft: config.clone(), capturing: None, note: None, leagues: Leagues::default(), asked: false, waystone_query: String::new(), edited: None, last_draft: config.clone() },
             mock_leagues: None,
             notice: None,
             tray: false,
@@ -471,7 +475,7 @@ impl MainUi {
     }
 
     fn settings(&mut self, ui: &mut egui::Ui) {
-        title(ui, "Settings", "Saved to config.toml. Changes apply as soon as you save.");
+        title(ui, "Settings", "Changes save to config.toml and apply on their own.");
         egui::Panel::bottom("settings_bar")
             .resizable(false)
             .show_separator_line(false)
@@ -533,45 +537,54 @@ impl MainUi {
         }
     }
 
-    /// Save / Revert and the unsaved state; always visible at the foot of the page.
+    /// Autosave: the draft is written a moment after the last edit (not while a hotkey is being
+    /// captured); the bar shows the outcome.
     fn settings_bar(&mut self, ui: &mut egui::Ui) {
+        const QUIET: f64 = 0.8;
         let s = &mut self.settings;
-        let r = ui.available_rect_before_wrap();
-        ui.painter().hline(r.x_range(), r.top() - 5.0, Stroke::new(1.0, LINE));
-        ui.horizontal(|ui| {
-            ui.set_min_height(30.0);
-            let dirty = s.draft != self.config;
-            if button(ui, "Save", Btn::Primary, dirty, 96.0).clicked() {
-                for v in [&mut s.draft.league, &mut s.draft.price_service_url, &mut s.draft.contact] {
-                    *v = v.trim().to_string();
-                }
-                match config::save(&s.draft) {
+        let mut want = s.draft.clone();
+        for v in [&mut want.league, &mut want.price_service_url, &mut want.contact] {
+            *v = v.trim().to_string();
+        }
+        let now = ui.input(|i| i.time);
+        let pending = want != self.config && s.capturing.is_none();
+        if !pending {
+            s.edited = None;
+        } else {
+            let since = *s.edited.get_or_insert(now);
+            if s.draft != s.last_draft {
+                s.edited = Some(now);
+            }
+            if now - since >= QUIET && s.draft == s.last_draft {
+                match config::save(&want) {
                     Ok(path) => {
-                        self.config = s.draft.clone();
+                        self.config = want;
                         s.note = Some((format!("Saved to {}", path.display()), false));
                     }
                     Err(e) => s.note = Some((format!("Could not save: {e}"), true)),
                 }
+                s.edited = None;
+            } else {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(QUIET / 2.0));
             }
-            let dirty = s.draft != self.config;
-            if dirty && button(ui, "Revert", Btn::Ghost, true, 0.0).clicked() {
-                s.draft = self.config.clone();
-                s.capturing = None;
-                s.note = None;
-            }
-            ui.add_space(SP_S);
+        }
+        s.last_draft = s.draft.clone();
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.x_range(), r.top() - 5.0, Stroke::new(1.0, LINE));
+        ui.horizontal(|ui| {
+            ui.set_min_height(26.0);
             match &s.note {
                 Some((n, true)) => {
                     ui.add(egui::Label::new(txt(n, 11.5, RED)).truncate());
                 }
-                _ if dirty => {
-                    ui.label(txt("Unsaved changes", 11.5, AMBER));
+                _ if s.edited.is_some() => {
+                    ui.label(txt("Saving\u{2026}", 11.5, AMBER));
                 }
                 Some((n, false)) => {
                     ui.add(egui::Label::new(txt(n, 11.5, MUTED)).truncate());
                 }
                 None => {
-                    ui.label(txt("No unsaved changes", 11.5, FAINT));
+                    ui.label(txt("All changes saved", 11.5, FAINT));
                 }
             }
         });
@@ -857,20 +870,17 @@ fn rule(ui: &mut egui::Ui) {
 }
 
 fn form_row(ui: &mut egui::Ui, name: &str, help: &str, control: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(54.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = SP_S;
-            control(ui);
-            let w = ui.available_width().max(60.0);
-            ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
-                ui.set_max_width(w);
-                ui.add_space(9.0);
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(egui::Label::new(txt(name, 13.0, TEXT)).wrap());
-                ui.add(egui::Label::new(txt(help, 11.5, FAINT)).wrap());
-                ui.add_space(9.0);
-            });
+    // A fixed-height row, so the control and the label block centre on the same line.
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 46.0), Layout::right_to_left(Align::Center), |ui| {
+        ui.set_min_height(46.0);
+        ui.spacing_mut().item_spacing.x = SP_S;
+        control(ui);
+        let w = ui.available_width().max(60.0);
+        ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_max_width(w);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add(egui::Label::new(txt(name, 13.0, TEXT)).wrap());
+            ui.add(egui::Label::new(txt(help, 11.5, FAINT)).wrap());
         });
     });
 }

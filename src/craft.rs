@@ -6,6 +6,8 @@ use crate::theme::{self, ACCENT, BRONZE, FAINT, GOLD_LIGHT, LINE, MUTED, SP_L, S
 use eframe::egui::{self, Align, Color32, FontId, Id, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
+use crate::craftsim::{cost, price};
+use poex2_types::PriceSnapshot;
 use std::sync::{Arc, OnceLock};
 
 const GROUPS: [(&str, &[&str]); 4] = [
@@ -186,10 +188,16 @@ fn lord_omen(lord: &str) -> Option<&'static str> {
 
 const KINDS: [&str; 5] = ["Rune", "Soul Core", "Idol", "Abyssal Eye", "Congealed Mist"];
 
-/// Augments that fit a base class with their effect there, in KINDS order, then level and name.
+/// Named runes (Thrud's Might, Breath of Aldur...) and ones that destroy sockets: niche, listed last.
+fn special(a: &Augment, e: &Effect) -> bool {
+    a.kind == "Rune" && (a.name.contains('\'') || a.name.contains(" of Aldur") || e.text.iter().any(|t| t.starts_with("Destroys")))
+}
+
+/// Augments that fit a base class with their effect there, in KINDS order, special runes last,
+/// then level and name.
 pub fn augments_for<'a>(all: &'a [Augment], class: &str) -> Vec<(&'a Augment, &'a Effect)> {
     let mut out: Vec<_> = all.iter().filter_map(|a| Some((a, a.fx.iter().find(|e| e.classes.iter().any(|c| c == class))?))).collect();
-    out.sort_by_key(|(a, _)| (KINDS.iter().position(|k| *k == a.kind).unwrap_or(KINDS.len()), a.level.unwrap_or(0), a.name.clone()));
+    out.sort_by_key(|(a, e)| (KINDS.iter().position(|k| *k == a.kind).unwrap_or(KINDS.len()), special(a, e), a.level.unwrap_or(0), a.name.clone()));
     out
 }
 
@@ -397,24 +405,8 @@ impl Craft {
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new("Pick a base").font(cinzel(theme::T_TITLE + 2.0)).color(MUTED));
                 ui.add_space(SP_S);
-                ui.label(txt("Choose an item class, then a base, to see every prefix and suffix it can roll.", 12.5, FAINT));
+                ui.label(txt("Open an item class on the left and pick a base, or search for one, to see every mod it can roll.", 12.5, FAINT));
             });
-            ui.add_space(SP_L * 2.0);
-            for (group, classes) in GROUPS {
-                theme::subheading(ui, group, 2.0);
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                    for class in classes {
-                        let n = db.bases.values().filter(|b| b.class == *class).count();
-                        if n > 0 && theme::chip(ui, class_name(class), Some(n), false).clicked() {
-                            self.class = Some(class.to_string());
-                            self.reveal = true;
-                        }
-                    }
-                });
-                ui.add_space(SP_M);
-            }
             return;
         };
         if self.view.as_ref().is_none_or(|v| v.base != *name) {
@@ -429,19 +421,15 @@ impl Craft {
         header(ui, name, base);
         ui.add_space(SP_M);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = SP_S;
+            ui.spacing_mut().item_spacing.x = 2.0;
             for t in Tab::ALL {
                 let n = view.count(t);
-                if n > 0 && theme::tab(ui, t.label(), Some(n), !self.simulate && self.tab == t, 12.5).on_hover_text(t.hint()).clicked() && (self.simulate || self.tab != t) {
+                if n > 0 && theme::tab(ui, t.label(), Some(n), !self.simulate && self.tab == t, 11.5).on_hover_text(t.hint()).clicked() && (self.simulate || self.tab != t) {
                     self.tab = t;
                     self.tag = None;
                     self.open.clear();
                     self.simulate = false;
                 }
-            }
-            ui.add_space(SP_S);
-            if theme::tab(ui, "Simulate", None, self.simulate, 12.5).on_hover_text("Craft a virtual item with currency, essences, bones and omens").clicked() {
-                self.simulate = true;
             }
         });
         ui.add_space(SP_S);
@@ -458,10 +446,15 @@ impl Craft {
                 }
                 ui.add_space(SP_L);
             }
-            if self.simulate {
-                return;
-            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = if self.simulate { "Back to mods" } else { "Simulate" };
+                if theme::button(ui, label, if self.simulate { theme::Btn::Ghost } else { theme::Btn::Secondary }, true, 0.0).on_hover_text("Craft a virtual item with currency, essences, bones and omens").clicked() {
+                    self.simulate = !self.simulate;
+                }
+                if self.simulate {
+                    return;
+                }
+                ui.add_space(SP_S);
                 theme::input(ui, &mut self.filter, Id::unique("craft_mod_filter"), match self.tab {
                     Tab::Augments => "Filter augments",
                     Tab::Essence => "Filter essences",
@@ -481,11 +474,11 @@ impl Craft {
         let tab = self.tab;
         if tab == Tab::Augments {
             ui.add_space(SP_S);
-            return augment_list(ui, &view.augs, &needle, class_name(&base.class));
+            return augment_list(ui, &view.augs, &needle, class_name(&base.class), self.prices.as_deref());
         }
         if tab == Tab::Essence {
             ui.add_space(SP_S);
-            return essence_list(ui, &view.ess, &needle, &mut self.tag);
+            return essence_list(ui, &view.ess, &needle, &mut self.tag, self.prices.as_deref());
         }
         let Some(k) = tab.fams() else { return };
         // The mods the tag chips and filters look at: each family's top tier.
@@ -499,6 +492,12 @@ impl Craft {
                 }
             }
         }
+        // Tags naming the same mods ("Chaos" and "Chaos Resistance") show once, by the clearer name.
+        let set = |t: &str| tops.iter().filter(|i| db.mods[**i].tags.iter().any(|x| x == t)).collect::<Vec<_>>();
+        let sets: Vec<_> = counts.iter().map(|(t, _)| set(t)).collect();
+        let keep: Vec<bool> = (0..counts.len()).map(|a| !(0..counts.len()).any(|b| b != a && sets[b] == sets[a] && (counts[b].0.len(), counts[b].0) > (counts[a].0.len(), counts[a].0))).collect();
+        let mut at = 0;
+        counts.retain(|_| (keep[at], at += 1).0);
         counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
         ui.add_space(SP_S);
         ui.horizontal_wrapped(|ui| {
@@ -506,7 +505,7 @@ impl Craft {
             if theme::chip(ui, "All", Some(tops.len()), self.tag.is_none()).clicked() {
                 self.tag = None;
             }
-            const FEW: usize = 8;
+            const FEW: usize = 5;
             let more = counts.len().saturating_sub(FEW);
             for (k, (t, n)) in counts.iter().enumerate() {
                 let on = self.tag.as_deref() == Some(t);
@@ -540,27 +539,41 @@ impl Craft {
         for c in &mut cols {
             c.sort_by(|a, b| shares[*b].total_cmp(&shares[*a]).then(db.mods[fams[*a].tiers.last().unwrap().0].level.cmp(&db.mods[fams[*b].tiers.last().unwrap().0].level)));
         }
+        // One pool fills both columns, continuing from the left one.
+        if sides.len() == 1 {
+            let half = cols[0].len().div_ceil(2);
+            let rest = cols[0].split_off(half);
+            cols.push(rest);
+        }
         let open = &mut self.open;
+        let snap = self.prices.as_deref();
         egui::ScrollArea::vertical().id_salt("craft_mods").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = SP_L * 1.5;
             ui.columns(2, |uis| {
-                for (k, (label, prefix)) in sides.iter().enumerate() {
+                for (k, col) in cols.iter().enumerate() {
                     let ui = &mut uis[k];
-                    let n = fams.iter().filter(|f| f.prefix == *prefix && f.best(db, ilvl).is_some()).count();
-                    column_head(ui, label, &format!("{n} can roll"), "Share");
-                    let max = cols[k].iter().map(|i| shares[*i]).fold(0.0, f64::max);
-                    if cols[k].is_empty() {
-                        ui.add_space(SP_S);
-                        ui.label(txt(if fams.iter().any(|f| f.prefix == *prefix) { "Nothing matches the filter." } else { "None on this base." }, 12.0, FAINT));
+                    let (label, prefix) = sides[k.min(sides.len() - 1)];
+                    let prefix = &prefix;
+                    if k < sides.len() {
+                        let n = fams.iter().filter(|f| (sides.len() == 1 || f.prefix == *prefix) && f.best(db, ilvl).is_some()).count();
+                        column_head(ui, label, &format!("{n} can roll"), "Share");
+                    } else {
+                        column_head(ui, "", "", "Share");
                     }
-                    for i in &cols[k] {
+                    let pool: Vec<&usize> = if sides.len() == 1 { cols.iter().flatten().collect() } else { col.iter().collect() };
+                    let max = pool.iter().map(|i| shares[**i]).fold(0.0, f64::max);
+                    if col.is_empty() && k < sides.len() {
+                        ui.add_space(SP_S);
+                        ui.label(txt(if sides.len() == 1 || fams.iter().any(|f| f.prefix == *prefix) { "Nothing matches the filter." } else { "None on this base." }, 12.0, FAINT));
+                    }
+                    for i in col {
                         if family_row(ui, db, &fams[*i], shares[*i], max, ilvl, open.contains(i)) && !open.remove(i) {
                             open.insert(*i);
                         }
                         if open.contains(i) {
                             ladder(ui, db, &fams[*i], fams, ilvl);
                             if tab == Tab::Desecrated {
-                                omen_odds(ui, db, base, ilvl, &fams[*i]);
+                                omen_odds(ui, db, base, ilvl, &fams[*i], snap);
                             }
                         }
                     }
@@ -579,12 +592,13 @@ impl Craft {
 }
 
 fn header(ui: &mut egui::Ui, name: &str, b: &Base) {
-    plated(ui, Margin { left: 16, right: 16, top: 12, bottom: 12 }, |ui| {
+    plated(ui, Margin { left: 16, right: 16, top: 10, bottom: 10 }, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 4.0;
-        ui.label(egui::RichText::new(name).font(cinzel(theme::T_TITLE + 2.0)).color(GOLD_LIGHT)).on_hover_text(format!("Tags: {}", b.tags.iter().map(|t| pretty_tag(t)).collect::<Vec<_>>().join(", ")));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(egui::RichText::new(name).font(cinzel(theme::T_TITLE)).color(GOLD_LIGHT)).on_hover_text(format!("Tags: {}", b.tags.iter().map(|t| pretty_tag(t)).collect::<Vec<_>>().join(", ")));
+            ui.add_space(4.0);
             ui.label(txt(class_name(&b.class), 12.0, MUTED));
             ui.label(txt("\u{b7}", 12.0, FAINT));
             ui.label(txt(format!("Drop level {}", b.level), 12.0, MUTED));
@@ -752,7 +766,7 @@ fn family_row(ui: &mut egui::Ui, db: &Db, f: &Family, share: f64, max: f64, ilvl
 }
 
 /// Essences for the base, filterable by tier, each with its icon and what it adds here.
-fn essence_list(ui: &mut egui::Ui, ess: &[(&Essence, &Effect)], needle: &str, tier: &mut Option<String>) {
+fn essence_list(ui: &mut egui::Ui, ess: &[(&Essence, &Effect)], needle: &str, tier: &mut Option<String>, snap: Option<&PriceSnapshot>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         if theme::chip(ui, "All", Some(ess.len()), tier.is_none()).clicked() {
@@ -778,7 +792,7 @@ fn essence_list(ui: &mut egui::Ui, ess: &[(&Essence, &Effect)], needle: &str, ti
                 "Alloy" => "Alloys".to_string(),
                 _ => format!("{label} essences"),
             };
-            column_head(ui, &head, &format!("{} fit", ess.iter().filter(|(e, _)| e.tier == key).count()), "");
+            column_head(ui, &head, &format!("{} fit", ess.iter().filter(|(e, _)| e.tier == key).count()), "Price");
             ui.add(egui::Label::new(txt(&first.0.action, 11.0, FAINT)).wrap());
             ui.add_space(2.0);
             ui.spacing_mut().item_spacing.x = SP_L * 1.5;
@@ -786,7 +800,7 @@ fn essence_list(ui: &mut egui::Ui, ess: &[(&Essence, &Effect)], needle: &str, ti
             ui.columns(2, |uis| {
                 for (c, ui) in uis.iter_mut().enumerate() {
                     for (e, f) in rows.iter().skip(c * half).take(half) {
-                        essence_row(ui, e, f);
+                        essence_row(ui, e, f, snap);
                     }
                 }
             });
@@ -802,11 +816,22 @@ fn essence_list(ui: &mut egui::Ui, ess: &[(&Essence, &Effect)], needle: &str, ti
 
 const ICON: f32 = 30.0;
 
-fn essence_row(ui: &mut egui::Ui, e: &Essence, f: &Effect) {
+const NO_PRICE: &str = "No price data for this league yet";
+
+/// The price of `name` as text, a faint "no price" when unknown.
+fn price_galley(p: &egui::Painter, name: &str, snap: Option<&PriceSnapshot>) -> Arc<egui::Galley> {
+    match price(snap, name) {
+        Some(v) => p.layout_no_wrap(cost(Some(v), snap), semi(12.0), GOLD_LIGHT),
+        None => p.layout_no_wrap("no price".into(), FontId::proportional(11.0), FAINT),
+    }
+}
+
+fn essence_row(ui: &mut egui::Ui, e: &Essence, f: &Effect, snap: Option<&PriceSnapshot>) {
     let w = ui.available_width();
     let left = 8.0 + ICON + 10.0;
     let p = ui.painter();
-    let name = fit(p, &e.name, semi(12.5), GOLD_LIGHT, w - left - 6.0);
+    let pg = price_galley(p, &e.name, snap);
+    let name = fit(p, &e.name, semi(12.5), GOLD_LIGHT, w - left - pg.size().x - 14.0);
     let lines: Vec<Arc<egui::Galley>> = f.text.iter().map(|t| p.layout(t.clone(), FontId::proportional(12.0), TEXT, w - left - 6.0)).collect();
     let body = name.size().y + 3.0 + lines.iter().map(|g| g.size().y + 2.0).sum::<f32>();
     let (r, resp) = ui.allocate_exact_size(vec2(w, body.max(ICON) + 16.0), Sense::hover());
@@ -817,6 +842,7 @@ fn essence_row(ui: &mut egui::Ui, e: &Essence, f: &Effect) {
     crate::market::icon(p, pos2(r.left() + 8.0 + ICON / 2.0, r.top() + 8.0 + ICON / 2.0), ICON, &e.name);
     let mut y = r.top() + 8.0;
     p.galley(pos2(r.left() + left, y), name.clone(), GOLD_LIGHT);
+    p.galley(pos2(r.right() - 6.0 - pg.size().x, y), pg, GOLD_LIGHT);
     y += name.size().y + 3.0;
     for g in lines {
         let gh = g.size().y;
@@ -824,47 +850,69 @@ fn essence_row(ui: &mut egui::Ui, e: &Essence, f: &Effect) {
         y += gh + 2.0;
     }
     p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, LINE));
-    resp.on_hover_text(&e.action);
+    match price(snap, &e.name) {
+        Some(_) => resp.on_hover_text(&e.action),
+        None => resp.on_hover_text(format!("{}\n{NO_PRICE}", e.action)),
+    };
 }
 
 /// Under an open desecrated family: its reveal odds now and with each omen that helps it.
-fn omen_odds(ui: &mut egui::Ui, db: &Db, base: &Base, ilvl: u32, f: &Family) {
+/// Expected spend per hit: the summed cost of one try over the chance it hits; None when a price
+/// is missing or it never hits.
+pub fn per_hit(costs: &[Option<f64>], p: f64) -> Option<f64> {
+    let c: Option<f64> = costs.iter().copied().sum();
+    c.filter(|_| p > 0.0).map(|c| c / p)
+}
+
+type OddsRow<'a> = (Option<&'a str>, String, String, String, Option<f64>);
+
+fn omen_odds(ui: &mut egui::Ui, db: &Db, base: &Base, ilvl: u32, f: &Family, snap: Option<&PriceSnapshot>) {
     let m = &db.mods[f.tiers[0].0];
     let (bone, lords_work) = bone(&base.class);
+    let bone_name = crate::craftsim::bone_name(&base.class);
+    let bone_cost = price(snap, &bone_name);
     let none = reveal::Omens::default();
     let p0 = reveal_odds(db, &base.tags, ilvl, f, &none);
     let echo = |p: f64| 1.0 - (1.0 - p) * (1.0 - p);
     let side = if m.affix == "prefix" { "Omen of Sinistral Necromancy" } else { "Omen of Dextral Necromancy" };
     let to = |p: f64| format!("{}% \u{2192} {}%", pct(p0), pct(p));
-    // Icon, label, the odds or a note, and the hover text.
-    let mut rows: Vec<(Option<&str>, String, String, String)> = Vec::new();
+    // Icon, label, the odds or a note, the hover text, and the cost per hit with the omens it uses.
+    let mut rows: Vec<OddsRow> = Vec::new();
+    let each = |omens: &[&str], p: f64| per_hit(&std::iter::once(bone_cost).chain(omens.iter().map(|o| price(snap, o))).collect::<Vec<_>>(), p);
     if p0 <= 0.0 {
-        rows.push((None, format!("Not offered at item level {ilvl}"), String::new(), format!("Needs item level {}.", db.mods[*f.tiers.last().map(|(i, _)| i).unwrap_or(&0)].level)));
+        rows.push((None, format!("Not offered at item level {ilvl}"), String::new(), format!("Needs item level {}.", db.mods[*f.tiers.last().map(|(i, _)| i).unwrap_or(&0)].level), None));
     } else {
-        rows.push((None, "Without omens".into(), format!("{}%", pct(p0)), format!("Chance this mod is among the {} options a reveal offers.", reveal::OFFERED)));
+        rows.push((None, "Without omens".into(), format!("{}%", pct(p0)), format!("Chance this mod is among the {} options a reveal offers.", reveal::OFFERED), each(&[], p0)));
         match m.lord.as_deref().and_then(|l| Some((l, lord_omen(l)?))) {
             Some((l, omen)) if lords_work => {
                 let mut o = none;
                 o.lords[reveal::LORDS.iter().position(|x| *x == l).unwrap_or(0)] = true;
                 let p1 = reveal_odds(db, &base.tags, ilvl, f, &o);
-                rows.push((Some(omen), omen.into(), to(p1), format!("Only {l} mods are offered.")));
-                rows.push((Some("Omen of Abyssal Echoes"), format!("{} + Abyssal Echoes", omen.trim_start_matches("Omen of the ")), to(echo(p1)), format!("{omen} and Omen of Abyssal Echoes together.")));
+                rows.push((Some(omen), omen.into(), to(p1), format!("Only {l} mods are offered."), each(&[omen], p1)));
+                rows.push((Some("Omen of Abyssal Echoes"), format!("{} + Abyssal Echoes", omen.trim_start_matches("Omen of the ")), to(echo(p1)), format!("{omen} and Omen of Abyssal Echoes together."), each(&[omen, "Omen of Abyssal Echoes"], echo(p1))));
             }
-            Some((l, omen)) => rows.push((Some(omen), omen.into(), "weapons, jewellery".into(), format!("{omen} adds a {l} mod only on weapon or jewellery desecration."))),
+            Some((l, omen)) => rows.push((Some(omen), omen.into(), "weapons, jewellery".into(), format!("{omen} adds a {l} mod only on weapon or jewellery desecration."), None)),
             None => {}
         }
-        rows.push((Some("Omen of Abyssal Echoes"), "Omen of Abyssal Echoes".into(), to(echo(p0)), "Reroll the offered options once.".into()));
-        rows.push((Some(side), side.into(), format!("{} only", m.affix), format!("The desecrated mod is a {}; helps when the item has room on both sides.", m.affix)));
+        rows.push((Some("Omen of Abyssal Echoes"), "Omen of Abyssal Echoes".into(), to(echo(p0)), "Reroll the offered options once.".into(), each(&["Omen of Abyssal Echoes"], echo(p0))));
+        rows.push((Some(side), side.into(), format!("{} only", m.affix), format!("The desecrated mod is a {}; helps when the item has room on both sides.", m.affix), None));
     }
+    let best = rows.iter().filter_map(|r| r.4.map(|c| (c, r.1.clone()))).min_by(|a, b| a.0.total_cmp(&b.0));
     const ROW: f32 = 24.0;
     let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 22.0 + ROW * rows.len() as f32 + 6.0), Sense::hover());
+    let extra = if best.is_some() { ROW } else { 0.0 };
+    let (r, _) = ui.allocate_exact_size(vec2(w, 22.0 + ROW * rows.len() as f32 + extra + 6.0), Sense::hover());
     let p = ui.painter();
     p.rect_filled(r, 2, WELL);
     let (x0, xr) = (r.left() + 8.0, r.right() - 8.0);
     p.text(pos2(x0, r.top() + 12.0), egui::Align2::LEFT_CENTER, "Reveal odds", FontId::proportional(10.5), FAINT);
-    p.text(pos2(xr, r.top() + 12.0), egui::Align2::RIGHT_CENTER, format!("Desecrate with a {bone}"), FontId::proportional(10.5), FAINT);
-    for (k, (icon, label, right, tip)) in rows.iter().enumerate() {
+    let head = match bone_cost {
+        Some(_) => format!("{bone} \u{b7} {}", cost(bone_cost, snap)),
+        None => bone.to_string(),
+    };
+    let hg = fit(p, &head, FontId::proportional(10.5), FAINT, xr - x0 - 90.0);
+    p.galley(pos2(xr - hg.size().x, r.top() + 12.0 - hg.size().y / 2.0), hg, FAINT);
+    for (k, (icon, label, right, tip, hit)) in rows.iter().enumerate() {
         let y = r.top() + 22.0 + ROW * k as f32 + ROW / 2.0;
         p.hline(r.left() + 6.0..=r.right() - 6.0, y - ROW / 2.0, Stroke::new(1.0, LINE));
         let mut x = x0;
@@ -874,10 +922,31 @@ fn omen_odds(ui: &mut egui::Ui, db: &Db, base: &Base, ilvl: u32, f: &Family) {
         }
         let odds = right.contains('%');
         let rg = p.layout_no_wrap(right.clone(), if odds { semi(12.0) } else { FontId::proportional(11.5) }, if k == 0 { TEXT } else if odds { ACCENT } else { MUTED });
-        let lg = fit(p, label, FontId::proportional(12.0), TEXT, xr - x - rg.size().x - 12.0);
+        let og = icon.and_then(|n| price(snap, n)).map(|v| p.layout_no_wrap(cost(Some(v), snap), FontId::proportional(11.0), FAINT));
+        let ow = og.as_ref().map_or(0.0, |g| g.size().x + 8.0);
+        let lg = fit(p, label, FontId::proportional(12.0), TEXT, xr - x - rg.size().x - ow - 12.0);
+        let lw = lg.size().x;
         p.galley(pos2(x, y - lg.size().y / 2.0), lg, TEXT);
+        if let Some(g) = og {
+            p.galley(pos2(x + lw + 8.0, y - g.size().y / 2.0), g, FAINT);
+        }
         p.galley(pos2(xr - rg.size().x, y - rg.size().y / 2.0), rg, TEXT);
+        let tip = match hit {
+            Some(c) => format!("{tip}\nEstimated cost per hit: {}", cost(Some(*c), snap)),
+            None => tip.clone(),
+        };
         ui.interact(Rect::from_min_max(pos2(r.left(), y - ROW / 2.0), pos2(r.right(), y + ROW / 2.0)), Id::unique(("omen_row", f.tiers[0].0, k)), Sense::hover()).on_hover_text(tip);
+    }
+    if let Some((c, how)) = best {
+        let y = r.top() + 22.0 + ROW * rows.len() as f32 + ROW / 2.0;
+        p.hline(r.left() + 6.0..=r.right() - 6.0, y - ROW / 2.0, Stroke::new(1.0, theme::LINE_HI));
+        p.text(pos2(x0, y), egui::Align2::LEFT_CENTER, "Est. cost per hit", FontId::proportional(12.0), MUTED);
+        let rg = p.layout_no_wrap(cost(Some(c), snap), semi(12.5), GOLD_LIGHT);
+        let hg = fit(p, &how, FontId::proportional(11.0), FAINT, (xr - x0 - rg.size().x - 130.0).max(0.0));
+        p.galley(pos2(xr - rg.size().x - 10.0 - hg.size().x, y - hg.size().y / 2.0), hg, FAINT);
+        p.galley(pos2(xr - rg.size().x, y - rg.size().y / 2.0), rg, GOLD_LIGHT);
+        ui.interact(Rect::from_min_max(pos2(r.left(), y - ROW / 2.0), pos2(r.right(), y + ROW / 2.0)), Id::unique(("omen_best", f.tiers[0].0)), Sense::hover())
+            .on_hover_text("Estimate: the bone and omens of one try divided by the chance it offers this mod, for the cheapest way above. Prices from poe.ninja; ways with a missing price are left out.");
     }
     ui.add_space(4.0);
 }
@@ -885,7 +954,7 @@ fn omen_odds(ui: &mut egui::Ui, db: &Db, base: &Base, ilvl: u32, f: &Family) {
 const AUGMENT: Color32 = Color32::from_rgb(0x88, 0x88, 0xFF);
 
 /// Augments for the base, grouped by kind, each with its effect (and bonded effect) here.
-fn augment_list(ui: &mut egui::Ui, augs: &[(&Augment, &Effect)], needle: &str, class: &str) {
+fn augment_list(ui: &mut egui::Ui, augs: &[(&Augment, &Effect)], needle: &str, class: &str, snap: Option<&PriceSnapshot>) {
     let hit = |a: &Augment, e: &Effect| needle.is_empty() || a.name.to_lowercase().contains(needle) || e.text.iter().chain(&e.bonded).any(|t| t.to_lowercase().contains(needle));
     egui::ScrollArea::vertical().id_salt("craft_augments").auto_shrink([false, false]).show(ui, |ui| {
         let mut any = false;
@@ -896,13 +965,13 @@ fn augment_list(ui: &mut egui::Ui, augs: &[(&Augment, &Effect)], needle: &str, c
                 continue;
             }
             any = true;
-            column_head(ui, &format!("{kind}s"), &format!("{} fit", all.len()), "Level");
+            column_head(ui, &format!("{kind}s"), &format!("{} fit", all.len()), "Level \u{b7} Price");
             ui.spacing_mut().item_spacing.x = SP_L * 1.5;
             let half = rows.len().div_ceil(2);
             ui.columns(2, |uis| {
                 for (c, ui) in uis.iter_mut().enumerate() {
                     for (a, e) in rows.iter().skip(c * half).take(half) {
-                        augment_row(ui, a, e);
+                        augment_row(ui, a, e, snap);
                     }
                 }
             });
@@ -916,10 +985,13 @@ fn augment_list(ui: &mut egui::Ui, augs: &[(&Augment, &Effect)], needle: &str, c
     });
 }
 
-fn augment_row(ui: &mut egui::Ui, a: &Augment, e: &Effect) {
+fn augment_row(ui: &mut egui::Ui, a: &Augment, e: &Effect, snap: Option<&PriceSnapshot>) {
     let w = ui.available_width();
     let p = ui.painter();
-    let name = fit(p, &a.name, semi(12.5), GOLD_LIGHT, w - 48.0);
+    let pg = price_galley(p, &a.name, snap);
+    let lv = a.level.map(|l| p.layout_no_wrap(format!("Lv {l}"), FontId::proportional(11.5), MUTED));
+    let right = pg.size().x + lv.as_ref().map_or(0.0, |g| g.size().x + 10.0);
+    let name = fit(p, &a.name, semi(12.5), GOLD_LIGHT, w - 22.0 - right);
     let lines: Vec<Arc<egui::Galley>> = e.text.iter().map(|t| p.layout(t.clone(), FontId::proportional(12.0), AUGMENT, w - 16.0)).chain(e.bonded.iter().map(|t| p.layout(format!("Bonded: {t}"), FontId::proportional(11.5), MUTED, w - 16.0))).collect();
     let h = 8.0 + name.size().y + 3.0 + lines.iter().map(|g| g.size().y + 2.0).sum::<f32>() + 8.0;
     let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
@@ -929,9 +1001,11 @@ fn augment_row(ui: &mut egui::Ui, a: &Augment, e: &Effect) {
     }
     let mut y = r.top() + 8.0;
     p.galley(pos2(r.left() + 8.0, y), name.clone(), GOLD_LIGHT);
-    if let Some(l) = a.level {
-        p.text(pos2(r.right() - 6.0, y), egui::Align2::RIGHT_TOP, l.to_string(), semi(12.5), MUTED);
+    let px = r.right() - 6.0 - pg.size().x;
+    if let Some(g) = lv {
+        p.galley(pos2(px - 10.0 - g.size().x, y + 1.0), g, MUTED);
     }
+    p.galley(pos2(px, y), pg, GOLD_LIGHT);
     y += name.size().y + 3.0;
     for g in lines {
         let gh = g.size().y;
@@ -939,6 +1013,9 @@ fn augment_row(ui: &mut egui::Ui, a: &Augment, e: &Effect) {
         y += gh + 2.0;
     }
     p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, LINE));
+    if price(snap, &a.name).is_none() {
+        resp.on_hover_text(NO_PRICE);
+    }
 }
 
 fn pct(v: f64) -> String {
@@ -998,6 +1075,13 @@ fn ladder(ui: &mut egui::Ui, db: &Db, f: &Family, fams: &[Family], ilvl: u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cost_per_hit() {
+        assert_eq!(super::per_hit(&[Some(2.0), Some(3.0)], 0.25), Some(20.0));
+        assert_eq!(super::per_hit(&[Some(2.0), None], 0.5), None);
+        assert_eq!(super::per_hit(&[Some(2.0)], 0.0), None);
+    }
+
     use super::*;
     use crate::reveal::ModRec;
 
@@ -1040,6 +1124,11 @@ mod tests {
         assert!(sword.len() > 50 && sword.iter().any(|(a, e)| a.name == "Thrud's Might" && !e.text.is_empty()));
         assert!(!ring.is_empty() && ring.len() < sword.len());
         assert!(sword.windows(2).all(|w| KINDS.iter().position(|k| *k == w[0].0.kind) <= KINDS.iter().position(|k| *k == w[1].0.kind)));
+        // Named and socket-destroying runes come after the plain ones.
+        let runes: Vec<&str> = sword.iter().filter(|(a, _)| a.kind == "Rune").map(|(a, _)| a.name.as_str()).collect();
+        let first_special = runes.iter().position(|n| n.contains('\'') || n.contains(" of Aldur")).unwrap();
+        assert!(runes[first_special..].iter().all(|n| n.contains('\'') || n.contains(" of Aldur")), "{runes:?}");
+        assert!(runes.iter().position(|n| *n == "Aldur's Legacy").unwrap() > runes.iter().position(|n| *n == "Lesser Adept Rune").unwrap());
     }
 
     #[test]
@@ -1094,7 +1183,13 @@ mod tests {
                     o.textures_delta.clear();
                     out = Some(o);
                 }
-                let texts: Vec<Rect> = out.unwrap().shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t) if !t.galley.text().is_empty())).map(|s| s.shape.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive()).collect();
+                let shapes = out.unwrap().shapes;
+                let text_shapes = || shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t) if !t.galley.text().is_empty()));
+                // Nothing runs off the window sideways (rows below the fold scroll, so only x counts).
+                for r in text_shapes().map(|s| s.shape.visual_bounding_rect()) {
+                    assert!(r.left() >= -0.5 && r.right() <= size.x + 0.5, "{base} {size:?} {tab:?}: text at {r:?} is outside the window");
+                }
+                let texts: Vec<Rect> = text_shapes().map(|s| s.shape.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive()).collect();
                 assert_eq!(c.tab, tab, "{base}: {tab:?} has nothing");
                 assert!(texts.len() > 20, "{base} {tab:?}: {}", texts.len());
                 for (i, a) in texts.iter().enumerate() {

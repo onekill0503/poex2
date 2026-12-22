@@ -1082,12 +1082,14 @@ fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search
             if priced {
                 price_block(ui, it, snap, entry, lookup.rates.is_empty());
                 ui.add_space(10.0);
-            } else if let Some((first, mid)) = spread(search) {
+            } else if let Some((first, mid)) = spread(search, snap.and_then(|s| s.divine_in_exalted)) {
                 // No reference price for rares: the trade result is the price.
                 ui.with_layout(Layout::top_down(Align::Max), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    amount(ui, bold(num(mid), 26.0, ACCENT), "ex", 24.0).on_hover_text("Median of the cheapest listings");
-                    amount(ui, txt(format!("from {}", num(first)), 12.0, MUTED), "ex", 15.0);
+                    let rate = snap.and_then(|s| s.divine_in_exalted);
+                    let ((mid, mu), (first, fu)) = (ex_or_div(mid, rate), ex_or_div(first, rate));
+                    amount(ui, bold(num(mid), 26.0, ACCENT), mu, 24.0).on_hover_text("Typical price: the median of the cheapest listings");
+                    amount(ui, txt(format!("typical \u{b7} from {}", num(first)), 12.0, MUTED), fu, 15.0).on_hover_text("The cheapest listing");
                 });
                 ui.add_space(10.0);
             }
@@ -1117,10 +1119,10 @@ fn hero(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>, search
         ui.add_space(6.0);
         exchange(ui, it, snap.zip(entry).and_then(|(s, e)| crate::market::exalted(s, e)), lookup);
     }
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     let r = ui.available_rect_before_wrap();
     ornament_rule(ui.painter(), r.x_range(), r.top(), color.lerp_to_gamma(BRONZE, 0.5).gamma_multiply(0.85));
-    ui.add_space(6.0);
+    ui.add_space(2.0);
 }
 
 /// (physical, elemental, total) damage per second from average hits and attack speed.
@@ -1286,15 +1288,15 @@ fn price_block(ui: &mut egui::Ui, it: &ParsedItem, snap: Option<&PriceSnapshot>,
         // Worth a divine or more: lead with divines, as the market quotes it.
         match exalted {
             Some(x) if divine || e.value_divine < 1.0 => {
-                amount(ui, bold(num(x), 26.0, ACCENT), "ex", 24.0);
+                amount(ui, bold(num(x), 26.0, ACCENT), "ex", 24.0).on_hover_text("poe.ninja price for one");
                 if !divine {
-                    amount(ui, txt(num(e.value_divine), 12.0, MUTED), "div", 15.0);
+                    amount(ui, txt(format!("\u{2248} {}", num(e.value_divine)), 12.0, MUTED), "div", 15.0).on_hover_text("The same price in divines");
                 }
             }
             x => {
-                amount(ui, bold(num(e.value_divine), 26.0, ACCENT), "div", 24.0);
+                amount(ui, bold(num(e.value_divine), 26.0, ACCENT), "div", 24.0).on_hover_text("poe.ninja price for one");
                 if let Some(x) = x {
-                    amount(ui, txt(num(x), 12.0, MUTED), "ex", 15.0);
+                    amount(ui, txt(format!("\u{2248} {}", num(x)), 12.0, MUTED), "ex", 15.0).on_hover_text("The same price in exalted");
                 }
             }
         }
@@ -1323,7 +1325,7 @@ fn market(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
         }
         let depth = match (e.listings, e.volume) {
             (Some(n), _) => Some(format!("{n} listed")),
-            (None, Some(v)) => Some(format!("vol {v:.0}")),
+            (None, Some(v)) => Some(format!("vol {}", compact(v))),
             _ => None,
         };
         if let Some(d) = depth {
@@ -1350,48 +1352,65 @@ fn market(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     });
 }
 
-/// Hourly exchange rates against the base currencies and, for a stack, what it comes to.
+/// Hourly exchange rates against the base currencies and, for a stack, what it comes to. Every
+/// line reads "N item = price", the price in the icon's currency.
 fn exchange(ui: &mut egui::Ui, it: &ParsedItem, mid: Option<f64>, lookup: &Lookup) {
     egui::Frame::new().fill(WELL).stroke(Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(Margin::symmetric(10, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 3.0;
-        ui.label(caps("Exchange", 10.0));
+        ui.horizontal(|ui| {
+            ui.label(caps("Exchange", 10.0));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(txt("traded this hour", 10.5, FAINT)));
+        });
+        let line = |ui: &mut egui::Ui, n: &str, price: egui::RichText, cur: &str, approx: bool| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            amount(ui, txt(n, 12.0, MUTED), &it.name, 15.0);
+            ui.label(txt(if approx { "\u{2248}" } else { "=" }, 12.0, FAINT));
+            amount(ui, price, cur, 15.0)
+        };
+        let item = currency(&it.name).0;
         for r in &lookup.rates {
+            let pay = currency(&r.pay).0;
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(txt("Buy", 11.5, FAINT));
-                ui.label(bold(flip::rate(r.buy), 12.5, TEXT));
-                ui.label(txt("\u{2013}", 11.5, FAINT));
-                ui.label(txt("Sell", 11.5, FAINT));
-                amount(ui, bold(flip::rate(r.sell), 12.5, TEXT), &r.pay, 15.0);
-                ui.label(txt("each", 11.5, FAINT));
+                line(ui, "1", bold(format!("{}\u{2013}{}", flip::rate(r.buy), flip::rate(r.sell)), 12.5, TEXT), &r.pay, false)
+                    .on_hover_text(format!("1 {item} = {}\u{2013}{} {pay}: bought at {} and sold at {} this hour", flip::rate(r.buy), flip::rate(r.sell), flip::rate(r.buy), flip::rate(r.sell)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    amount(ui, txt(compact(r.volume as f64), 11.5, MUTED), &r.pay, 13.0).on_hover_text(format!("{} traded during the hour", r.pay));
-                    ui.label(txt("vol", 11.0, FAINT));
+                    amount(ui, txt(compact(r.volume as f64), 11.5, MUTED), &r.pay, 13.0).on_hover_text(format!("{pay} traded during the hour"));
                 });
             });
+        }
+        if let Some((m, r)) = mid.zip(lookup.rates.iter().find(|r| currency(&r.pay).1 == "ex")).filter(|(m, r)| rates_differ(*m, r.buy, r.sell)) {
+            ui.label(txt("Rates differ from poe.ninja", 10.5, AMBER)).on_hover_text(format!(
+                "poe.ninja: 1 {item} \u{2248} {} Exalted Orb. Currency Exchange this hour: {}\u{2013}{} Exalted Orb. The exchange is the live market; poe.ninja is a smoothed reference.",
+                num(m),
+                flip::rate(r.buy),
+                flip::rate(r.sell)
+            ));
         }
         if let Some(n) = it.stack_size.map(|s| s.value).filter(|n| *n > 1) {
             let first = lookup.rates.first();
             let (total, range) = stack_total(n, mid, first);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(txt(format!("{n} \u{d7}"), 12.0, MUTED));
-                if let (Some(m), Some(t)) = (mid, total) {
-                    amount(ui, txt(num(m), 12.0, MUTED), "ex", 14.0);
-                    ui.label(txt("\u{2248}", 12.0, FAINT));
-                    amount(ui, bold(num(t), 13.0, ACCENT), "ex", 15.0).on_hover_text("At the reference price");
-                }
-                if let (Some((lo, hi)), Some(r)) = (range, first) {
-                    ui.label(txt(if total.is_some() { "\u{b7} exchange" } else { "exchange" }, 11.5, FAINT));
-                    amount(ui, txt(format!("{}\u{2013}{}", compact(lo), compact(hi)), 12.0, TEXT), &r.pay, 14.0);
-                }
-            });
+            let n = n.to_string();
+            if let (Some(m), Some(t)) = (mid, total) {
+                ui.horizontal(|ui| {
+                    line(ui, &n, bold(num(t), 13.0, ACCENT), "ex", true).on_hover_text(format!("At the reference price, {} each", num(m)));
+                });
+            }
+            if let (Some((lo, hi)), Some(r)) = (range, first) {
+                ui.horizontal(|ui| {
+                    line(ui, &n, txt(format!("{}\u{2013}{}", compact(lo), compact(hi)), 12.0, TEXT), &r.pay, false).on_hover_text("The whole stack at this hour's exchange range");
+                });
+            }
         }
         let age = now().saturating_sub(lookup.hour);
         let c = if age > flip::STALE_SECS { AMBER } else { FAINT };
         ui.label(txt(format!("Currency Exchange \u{b7} hourly range \u{b7} ~{} old", ago(age)), 10.5, c));
     });
+}
+
+/// The exchange's middle rate is more than 20% away from the reference price.
+fn rates_differ(reference: f64, buy: f64, sell: f64) -> bool {
+    reference > 0.0 && ((buy + sell) / 2.0 - reference).abs() / reference > 0.2
 }
 
 /// Priced uniques an unidentified item could be. Returns the one clicked, to search by name.
@@ -1644,18 +1663,29 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
         if group.is_empty() {
             continue;
         }
-        section(ui, label, group.iter().filter(|&&i| st.filters[i].enabled).count(), group.len());
+        let enabled = group.iter().filter(|&&i| st.filters[i].enabled).count();
         // As EE2: rows off by default fold away, one click from being added.
         let (shown, folded): (Vec<usize>, Vec<usize>) = group.iter().partition(|&&i| unique || st.default_on(i));
+        let more = |st: &PanelState| {
+            let on = folded.iter().filter(|&&i| st.filters[i].enabled).count();
+            if on > 0 { format!("{} more \u{b7} {on} on", folded.len()) } else { format!("{} more", folded.len()) }
+        };
+        if shown.is_empty() {
+            let mut cs = CollapsingState::load_with_default_open(ui.ctx(), base.with(("more", s, st.base_mode)), false);
+            if section(ui, label, enabled, group.len(), Some((&more(st), cs.openness(ui.ctx())))).clicked() {
+                cs.toggle(ui);
+            }
+            cs.show_body_unindented(ui, |ui| hit = hit.or(mod_rows(ui, &mut st.filters, &folded, base)));
+            continue;
+        }
+        section(ui, label, enabled, group.len(), None);
         hit = hit.or(mod_rows(ui, &mut st.filters, &shown, base));
         if !folded.is_empty() {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    let n = folded.len();
-                    let on = folded.iter().filter(|&&i| st.filters[i].enabled).count();
-                    let label = if on > 0 { format!("{n} more \u{b7} {on} on") } else { format!("{n} more") };
+                    let label = more(st);
                     disclosure(ui, base.with(("more", s, st.base_mode)), &label, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         hit = hit.or(mod_rows(ui, &mut st.filters, &folded, base));
@@ -1727,8 +1757,8 @@ fn mods(ui: &mut egui::Ui, st: &mut PanelState, searchable: bool, unique: bool) 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let busy = matches!(st.search, Search::Searching);
             let n = st.filters.iter().filter(|f| f.enabled).count();
-            let label = if busy { "Searching\u{2026}".to_string() } else { format!("Search {n}") };
-            clicked = button(ui, &label, Btn::Primary, searchable && !busy, 112.0)
+            let label = if busy { "Searching\u{2026}" } else { "Search trade" };
+            clicked = button(ui, label, Btn::Primary, searchable && !busy, 112.0)
                 .on_hover_text(format!("Search trade with {n} filter{}", plural(n)))
                 .clicked();
         });
@@ -1750,21 +1780,40 @@ fn section_of(f: &StatFilter) -> usize {
     }
 }
 
-fn section(ui: &mut egui::Ui, label: &str, on: usize, n: usize) {
+/// A section heading with its "on/total" count. With `more` (label, openness) the heading also
+/// opens the section's folded rows, so a section with nothing shown takes one line.
+fn section(ui: &mut egui::Ui, label: &str, on: usize, n: usize, more: Option<(&str, f32)>) -> egui::Response {
     ui.add_space(6.0);
     let r = ui.available_rect_before_wrap();
     subheading(ui, label, 10.0);
+    let head = Rect::from_min_max(r.min, pos2(r.right(), ui.cursor().top()));
+    let resp = ui.interact(head, ui.make_persistent_id(("section", label)), if more.is_some() { Sense::click() } else { Sense::hover() });
     let c = if on > 0 { MUTED } else { FAINT };
-    ui.painter().text(pos2(r.right() - 6.0, r.top() + 9.0), Align2::RIGHT_CENTER, format!("{on}/{n}"), FontId::proportional(T_CAPTION), c);
+    let p = ui.painter();
+    let count = p.text(pos2(r.right() - 6.0, r.top() + 9.0), Align2::RIGHT_CENTER, format!("{on}/{n}"), FontId::proportional(T_CAPTION), c);
+    if let Some((m, open)) = more {
+        let col = if resp.hovered() { TEXT } else { MUTED };
+        let t = p.text(pos2(count.left() - 14.0, count.center().y), Align2::RIGHT_CENTER, m, FontId::proportional(11.5), col);
+        let c = pos2(t.left() - 8.0, t.center().y);
+        let rot = egui::emath::Rot2::from_angle(open * std::f32::consts::FRAC_PI_2);
+        let pts = [vec2(-1.5, -3.5), vec2(2.0, 0.0), vec2(-1.5, 3.5)].map(|v| c + rot * v);
+        p.add(Shape::line(pts.to_vec(), Stroke::new(1.3, col)));
+    }
     ui.add_space(2.0);
+    resp.on_hover_cursor(if more.is_some() { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default })
 }
 
-/// "3 of 9 on" with the all / none / reset quick actions.
+/// "3 filters on" with the all / none / reset quick actions.
 fn filter_head(ui: &mut egui::Ui, st: &mut PanelState, n: usize) {
     let on = st.filters.iter().filter(|f| f.enabled).count();
     ui.horizontal(|ui| {
         ui.add_space(10.0);
-        ui.label(txt(format!("{on} of {n} on"), 11.0, if on == 0 { AMBER } else { FAINT }));
+        let label = match on {
+            0 => "No filters on".to_string(),
+            1 => "1 filter on".to_string(),
+            _ => format!("{on} filters on"),
+        };
+        ui.label(txt(label, 11.0, FAINT)).on_hover_text(format!("{on} of {n} filters are used in the search"));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             if button(ui, "reset", Btn::Ghost, true, 0.0).on_hover_text("Back to the default filters").clicked() {
@@ -1799,10 +1848,29 @@ fn unknown_lines(ui: &mut egui::Ui, st: &PanelState) {
     });
 }
 
+/// A listing's value in exalted: the trade site's, else its own price when listed in ex or div.
+fn value_ex(r: &Listing, div_rate: Option<f64>) -> Option<f64> {
+    r.value_exalted.or_else(|| match currency(&r.currency).1 {
+        "ex" => Some(r.amount),
+        "div" => div_rate.map(|d| r.amount * d),
+        _ => None,
+    })
+}
+
+/// Listing order: cheapest by exalted value, those without one last, ties as listed.
+fn cheapest_first(rows: &[Listing], div_rate: Option<f64>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by(|&a, &b| {
+        let v = |i: usize| value_ex(&rows[i], div_rate).unwrap_or(f64::INFINITY);
+        v(a).total_cmp(&v(b))
+    });
+    order
+}
+
 /// Cheapest and median listing value, in exalted.
-fn spread(search: &Search) -> Option<(f64, f64)> {
+fn spread(search: &Search, div_rate: Option<f64>) -> Option<(f64, f64)> {
     let Search::Done { rows, .. } = search else { return None };
-    let mut vals: Vec<f64> = rows.iter().filter_map(|r| r.value_exalted).collect();
+    let mut vals: Vec<f64> = rows.iter().filter_map(|r| value_ex(r, div_rate)).collect();
     vals.sort_by(f64::total_cmp);
     Some((*vals.first()?, vals[vals.len() / 2]))
 }
@@ -1836,12 +1904,12 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
-                if let Some((first, mid)) = spread(search) {
+                if let Some((first, mid)) = spread(search, div_rate) {
                     ui.label(caps(&format!("{total} listed"), 11.5));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if !summary {
                             ui.add_space(6.0);
-                            ui.label(txt("cheapest first", 11.5, FAINT));
+                            ui.label(txt(format!("{league} \u{b7} cheapest first"), 11.5, FAINT));
                             return;
                         }
                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -1861,10 +1929,10 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f
             ui.spacing_mut().item_spacing.y = 0.0;
             let base = ui.make_persistent_id("listings");
             // Only the listings scroll; they take what is left of the screen above the footer.
-            let h = (ui.ctx().content_rect().bottom() - ui.cursor().top() - 96.0).max(120.0);
+            let h = (ui.ctx().content_rect().bottom() - ui.cursor().top() - 72.0).max(120.0);
             egui::ScrollArea::vertical().id_salt("listings").max_height(h).auto_shrink([false, true]).show(ui, |ui| {
-                for (i, r) in rows.iter().enumerate() {
-                    listing(ui, r, base.with(i), st.pinned_listing == Some(i), &wanted);
+                for i in cheapest_first(rows, div_rate) {
+                    listing(ui, &rows[i], base.with(i), st.pinned_listing == Some(i), &wanted, div_rate);
                 }
             });
             ui.add_space(6.0);
@@ -1879,7 +1947,7 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f
 }
 
 /// One listing: price right-aligned in its own column so amounts line up.
-fn listing(ui: &mut egui::Ui, r: &Listing, id: Id, pinned: bool, wanted: &[(ModKind, String)]) {
+fn listing(ui: &mut egui::Ui, r: &Listing, id: Id, pinned: bool, wanted: &[(ModKind, String)], div_rate: Option<f64>) {
     let hov = row_hover(ui, id);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     ui.ctx().data_mut(|d| d.insert_temp(id, rect));
@@ -1903,22 +1971,42 @@ fn listing(ui: &mut egui::Ui, r: &Listing, id: Id, pinned: bool, wanted: &[(ModK
         p.rect_filled(rect, 0, Color32::from_rgba_unmultiplied(255, 230, 180, (hov * 7.0) as u8));
     }
     let y = rect.center().y;
-    let col = rect.left() + 46.0;
-    p.text(pos2(col, y), Align2::RIGHT_CENTER, num(r.amount), semi(13.0), TEXT);
+    let icon = |p: &egui::Painter, cur: &str, x: f32, px: f32| -> Option<Rect> {
+        let t = icon_tex(currency(cur).0)?;
+        let ir = Rect::from_center_size(pos2(x + px / 2.0, y), vec2(px, px));
+        p.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        Some(ir)
+    };
+    // Lead with the comparable value in ex or div; a price in another currency follows, small.
+    let col = rect.left() + 52.0;
     let (full, short) = currency(&r.currency);
-    match icon_tex(full) {
-        Some(t) => {
-            let ir = Rect::from_center_size(pos2(col + 12.0, y), vec2(18.0, 18.0));
-            p.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            ui.interact(ir, id.with("cur"), Sense::hover()).on_hover_text(full);
+    let (lead, lead_cur, native) = match value_ex(r, div_rate) {
+        Some(v) => {
+            let (v, u) = ex_or_div(v, div_rate);
+            (v, u, !matches!(short, "ex" | "div"))
         }
-        None => {
-            p.text(pos2(col + 4.0, y), Align2::LEFT_CENTER, short, FontId::proportional(11.5), MUTED);
-        }
+        None => (r.amount, short, false),
+    };
+    let p = ui.painter();
+    p.text(pos2(col, y), Align2::RIGHT_CENTER, num(lead), semi(13.0), TEXT);
+    let lead_full = currency(lead_cur).0.to_string();
+    let lead_r = icon(p, lead_cur, col + 4.0, 18.0).unwrap_or_else(|| p.text(pos2(col + 4.0, y), Align2::LEFT_CENTER, lead_cur, FontId::proportional(11.5), MUTED));
+    let mut left = lead_r.right() + 10.0;
+    ui.interact(Rect::from_min_max(pos2(rect.left(), rect.top()), pos2(lead_r.right(), rect.bottom())), id.with("cur"), Sense::hover())
+        .on_hover_text(if native { format!("\u{2248} {} {lead_full}", num(lead)) } else { lead_full });
+    if native {
+        let p = ui.painter();
+        let t = p.text(pos2(left, y), Align2::LEFT_CENTER, num(r.amount), FontId::proportional(11.5), MUTED);
+        let end = icon(p, &r.currency, t.right() + 3.0, 14.0).unwrap_or_else(|| p.text(pos2(t.right() + 3.0, y), Align2::LEFT_CENTER, short, FontId::proportional(11.5), FAINT));
+        ui.interact(t.union(end), id.with("native"), Sense::hover()).on_hover_text(format!("Listed at {} {full}", num(r.amount)));
+        left = end.right() + 10.0;
     }
     let p = ui.painter();
-    p.text(pos2(col + 34.0, y), Align2::LEFT_CENTER, &r.account, FontId::proportional(12.0), MUTED);
-    p.text(pos2(rect.right() - 10.0, y), Align2::RIGHT_CENTER, ago(r.listed_secs_ago), FontId::proportional(11.5), FAINT);
+    let age = p.text(pos2(rect.right() - 10.0, y), Align2::RIGHT_CENTER, ago(r.listed_secs_ago), FontId::proportional(11.5), FAINT);
+    let mut job = egui::text::LayoutJob::simple_singleline(r.account.clone(), FontId::proportional(12.0), MUTED);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(age.left() - 10.0 - left);
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    ui.painter().galley(pos2(left, y - g.size().y / 2.0), g, MUTED);
 }
 
 /// Mod text with every number replaced by `#`, to match a listed line against a filter.
@@ -2184,19 +2272,20 @@ pub fn show(
     } else {
         unknown_lines(ui, st);
     }
-    ui.add_space(if gear { 10.0 } else { 2.0 });
+    ui.add_space(if gear { 8.0 } else { 2.0 });
     if gear {
         let rr = ui.available_rect_before_wrap();
         ui.painter().hline(rr.x_range(), rr.top(), Stroke::new(1.0, LINE));
-        ui.add_space(6.0);
+        ui.add_space(4.0);
     }
+    // One footer line: the notice GGG requires, and the raw item text behind a link.
     let raw_id = ui.make_persistent_id("raw");
     let mut cs = CollapsingState::load_with_default_open(ui.ctx(), raw_id, false);
     ui.horizontal(|ui| {
-        ui.label(txt(league, 11.0, MUTED));
+        ui.add(egui::Label::new(txt(ABOUT, 9.5, FAINT)).truncate()).on_hover_text(format!("{ABOUT}\nLeague: {league}"));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let b = egui::Button::new(txt(if cs.is_open() { "hide raw" } else { "raw text" }, 11.0, FAINT)).frame(false);
-            if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            let b = egui::Button::new(txt(if cs.is_open() { "hide" } else { "raw" }, 10.5, FAINT)).frame(false);
+            if ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("The item text as copied from the game").clicked() {
                 cs.toggle(ui);
             }
         });
@@ -2209,7 +2298,6 @@ pub fn show(
             });
         });
     });
-    ui.add(egui::Label::new(txt(ABOUT, 9.5, FAINT)).wrap());
     search
 }
 
@@ -2278,6 +2366,21 @@ fn compare_card(ctx: &egui::Context, panel: Rect, st: &mut PanelState) -> Rect {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn listings_sort_by_exalted_value() {
+        let row = |amount: f64, cur: &str, ex: Option<f64>| poex2_net::Listing { amount, currency: cur.into(), account: String::new(), listed_secs_ago: 0, item_level: 0, value_exalted: ex, item: None };
+        let rows = [row(8.0, "divine", None), row(60.0, "annul", Some(60.0)), row(16.0, "regal", Some(3.2)), row(4.0, "exalted", None), row(2.0, "mystery", None)];
+        assert_eq!(super::cheapest_first(&rows, Some(100.0)), [2, 3, 1, 0, 4]);
+        assert_eq!(super::spread(&super::Search::Done { total: 5, rows: rows.to_vec(), id: String::new() }, Some(100.0)), Some((3.2, 60.0)));
+    }
+
+    #[test]
+    fn rates_differ_past_a_fifth() {
+        assert!(!super::rates_differ(160.0, 150.0, 180.0));
+        assert!(super::rates_differ(160.0, 471.0, 643.0));
+        assert!(!super::rates_differ(0.0, 1.0, 2.0));
+    }
+
     #[test]
     fn ex_or_div_switches_at_one_divine() {
         assert_eq!(super::ex_or_div(50.0, Some(100.0)), (50.0, "ex"));
@@ -2466,6 +2569,32 @@ mod tests {
         st.toggle(0);
         st.toggle(0);
         assert!(st.filters[0].enabled && !st.filters[1].enabled);
+    }
+
+    #[test]
+    fn card_is_compact_with_one_footer_line() {
+        use eframe::egui;
+        let data = crate::load_data().unwrap();
+        // Default (folded) view of a rare weapon: was 472 points before folded sections took one line each.
+        let mut st = super::PanelState::from_text(fixtures::HIGH_DAMAGE_RARE_ITEM.into(), &data);
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(super::PANEL_W + 24.0, 1600.0));
+        let mut h = 0.0;
+        for _ in 0..3 {
+            let mut o = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
+                ui.set_width(super::PANEL_W);
+                super::show(ui, &mut st, None, None, "Standard", true);
+                h = ui.min_rect().height();
+            });
+            o.textures_delta.clear();
+        }
+        assert!(h <= 390.0, "card height {h}");
+        // The GGG notice is shown whole, on one line, beside the raw-text link.
+        let texts = panel_texts(&mut super::PanelState::from_text(fixtures::HIGH_DAMAGE_RARE_ITEM.into(), &data));
+        let about = texts.iter().find(|t| t.1 == super::ABOUT).expect("full notice");
+        assert!(about.0.height() < 16.0, "{:?}", about.0);
+        let raw = texts.iter().find(|t| t.1 == "raw").expect("raw link");
+        assert!((raw.0.center().y - about.0.center().y).abs() < 4.0 && raw.0.left() > about.0.right());
     }
 
     /// Text shapes of the panel after a few frames at overlay-like width.

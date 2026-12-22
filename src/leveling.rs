@@ -59,12 +59,13 @@ pub struct Saved {
     pub overlay: bool,
     /// The character last seen levelling up ("" before any).
     pub character: String,
+    pub class: String,
     pub characters: BTreeMap<String, Progress>,
 }
 
 impl Default for Saved {
     fn default() -> Self {
-        Self { client_log: String::new(), pill: true, overlay: false, character: String::new(), characters: BTreeMap::new() }
+        Self { client_log: String::new(), pill: true, overlay: false, character: String::new(), class: String::new(), characters: BTreeMap::new() }
     }
 }
 
@@ -149,8 +150,9 @@ impl Guide {
                 }
                 self.now = Some(Now { id, level, area, since: at });
             }
-            Event::Level { name, level, .. } => {
+            Event::Level { name, class, level } => {
                 self.saved.character = name;
+                self.saved.class = class;
                 self.progress_mut().level = level;
                 self.save();
             }
@@ -174,6 +176,15 @@ impl Guide {
         let zones = act.zones[at + 1..].iter().filter(|z| !self.done(&zone_key(z))).take(n).filter_map(|z| zone::areas().get(z)).map(|a| a.name.clone()).collect();
         let rewards = act.rewards.iter().filter(|r| !self.done(&r.key(act.act))).take(n).collect();
         Some((act.act, zones, rewards))
+    }
+
+    /// The next zone not yet entered and the next reward not yet ticked in `act`, after where the
+    /// player is when they are in that act.
+    fn next_up(&self, act: &'static Act) -> (Option<&'static str>, Option<&'static Reward>) {
+        let from = self.here().and_then(|h| act.zones.iter().position(|z| z == h)).map_or(0, |i| i + 1);
+        let zone = act.zones[from..].iter().chain(&act.zones[..from]).find(|z| !self.done(&zone_key(z))).map(String::as_str);
+        let reward = act.rewards.iter().find(|r| !self.done(&r.key(act.act)));
+        (zone, reward)
     }
 
     /// Over the game: the zone pill after a zone change and, if on, the next-steps card.
@@ -223,7 +234,11 @@ impl Guide {
                     self.progress_mut().done.clear();
                     self.save();
                 }
-                let who = if self.saved.character.is_empty() { "Character: seen at the next level-up".to_string() } else { format!("{} · level {}", self.saved.character, self.char_level()) };
+                let who = match (self.saved.character.as_str(), self.saved.class.as_str()) {
+                    ("", _) => "Character: seen at the next level-up".to_string(),
+                    (n, "") => format!("Character: {n} · Level {}", self.char_level()),
+                    (n, c) => format!("Character: {n} ({c}) · Level {}", self.char_level()),
+                };
                 ui.label(txt(who, 12.5, MUTED));
             });
         });
@@ -232,6 +247,8 @@ impl Guide {
             theme::status(ui, theme::RED, "Leveling data could not be read.");
             return;
         };
+        self.next_strip(ui, act);
+        ui.add_space(SP_M);
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             let wide = ui.available_width() >= 760.0;
             if wide {
@@ -249,8 +266,37 @@ impl Guide {
         });
     }
 
+    fn next_strip(&self, ui: &mut egui::Ui, act: &'static Act) {
+        let (zone, reward) = self.next_up(act);
+        egui::Frame::new().fill(theme::WELL).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(2).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(theme::caps("Next", 10.5));
+                ui.add_space(6.0);
+                match zone.and_then(|z| zone::areas().get(z)) {
+                    Some(a) => {
+                        ui.label(txt(format!("Go to {}", a.name), 13.0, GOLD_LIGHT));
+                        ui.label(txt(format!("Lv {}", a.level), 11.5, FAINT));
+                    }
+                    None => {
+                        ui.label(txt(format!("Every zone of act {} visited", act.act), 13.0, MUTED));
+                    }
+                }
+            });
+            if let Some(r) = reward {
+                let place = r.area.as_deref().and_then(|a| zone::areas().get(a)).map_or(String::new(), |a| format!(" in {}", a.name));
+                ui.add(egui::Label::new(txt(format!("Then get {}{place}", short(r)), 12.5, kind_color(&r.kind))).wrap());
+            }
+        });
+    }
+
     fn route(&mut self, ui: &mut egui::Ui, act: &'static Act) {
         theme::subheading(ui, "Route", 0.0);
+        ui.horizontal(|ui| {
+            let (d, _) = ui.allocate_exact_size(vec2(8.0, 12.0), Sense::hover());
+            theme::diamond(ui.painter(), d.center(), 3.0, theme::BRONZE);
+            ui.label(txt("waypoint  \u{b7}  Lv = area level  \u{b7}  zones tick when you enter them", 11.0, FAINT));
+        });
         ui.add_space(SP_S);
         let here = self.here();
         for z in &act.zones {
@@ -280,18 +326,23 @@ impl Guide {
             }
             let g = p.layout_no_wrap(name, egui::FontId::proportional(13.0), color);
             p.galley(pos2(r.left() + 24.0, r.center().y - g.size().y / 2.0), g, color);
-            let lvl = p.layout_no_wrap(format!("{}", a.level), egui::FontId::proportional(11.5), FAINT);
+            let lvl = p.layout_no_wrap(format!("Lv {}", a.level), egui::FontId::proportional(11.5), FAINT);
             p.galley(pos2(r.right() - 6.0 - lvl.size().x, r.center().y - lvl.size().y / 2.0), lvl.clone(), FAINT);
             let mut x = r.right() - 14.0 - lvl.size().x;
             if a.waypoint {
                 theme::diamond(p, pos2(x - 3.0, r.center().y), 3.0, theme::BRONZE);
                 x -= 12.0;
             }
+            let tip = match (a.waypoint, current) {
+                (true, true) => "Waypoint. You are here. Click to tick or untick.",
+                (true, false) => "Waypoint. Click to tick or untick. Zones you enter are ticked.",
+                (false, true) => "You are here. Click to tick or untick.",
+                (false, false) => "Click to tick or untick. Zones you enter are ticked.",
+            };
             if rewards > 0 {
                 let g = p.layout_no_wrap(format!("{rewards} reward{}", if rewards > 1 { "s" } else { "" }), egui::FontId::proportional(11.0), AMBER);
                 p.galley(pos2(x - g.size().x, r.center().y - g.size().y / 2.0), g, AMBER);
             }
-            let tip = if current { "You are here. Click to tick or untick." } else { "Click to tick or untick. Zones you enter are ticked." };
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
                 self.toggle(key);
             }
@@ -420,12 +471,16 @@ mod tests {
         // A variant id of a zone ticks the guide's zone of that name.
         g.on_event(area("G2_3a"));
         assert!(g.done(&zone_key("G2_3")));
+        let (z, r) = g.next_up(&acts()[1]);
+        assert!(z.is_some_and(|z| z != "G2_3") && r.is_some());
         g.on_event(area("MapAzmerianRanges"));
         assert_eq!(g.current_act(), None);
         assert!(g.next_steps(3).is_none());
         // Progress is per character.
         g.on_event(Event::Level { name: "Runner".into(), class: "Monk".into(), level: 5 });
-        assert_eq!(g.char_level(), 5);
+        assert_eq!((g.char_level(), g.saved.class.as_str()), (5, "Monk"));
+        let (z, _) = g.next_up(&acts()[0]);
+        assert_eq!(z, Some("G1_1"));
         assert!(!g.done(&zone_key("G1_1")));
         let key = acts()[0].rewards[0].key(1);
         g.toggle(key.clone());

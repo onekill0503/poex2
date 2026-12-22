@@ -102,6 +102,8 @@ fn shape(text: &str) -> String {
 pub struct Line {
     pub text: String,
     pub severity: Severity,
+    /// Not in the mod list, so no rating applies (a new or misread mod).
+    pub unrated: bool,
 }
 
 pub struct Card {
@@ -166,7 +168,7 @@ pub fn read(text: &str, rules: &Rules) -> Option<Card> {
                     }
                 }
             }
-            _ => card.lines.extend(sec.iter().map(|l| Line { text: l.to_string(), severity: find(l).map_or(Severity::Neutral, |m| severity(m, rules)) })),
+            _ => card.lines.extend(sec.iter().map(|l| Line { text: l.to_string(), severity: find(l).map_or(Severity::Neutral, |m| severity(m, rules)), unrated: find(l).is_none() })),
         }
     }
     Some(card)
@@ -230,8 +232,10 @@ pub fn overlay(ctx: &egui::Context, pos: egui::Pos2, card: &Card) -> Rect {
 fn mod_line(ui: &mut egui::Ui, l: &Line) {
     let c = l.severity.color();
     let w = ui.available_width();
-    let g = ui.painter().layout(l.text.clone(), egui::FontId::proportional(12.5), if l.severity == Severity::Neutral { TEXT.gamma_multiply(0.85) } else { c }, w - 14.0);
-    let (r, _) = ui.allocate_exact_size(vec2(w, g.size().y + 6.0), Sense::hover());
+    let tag = l.unrated.then(|| ui.painter().layout_no_wrap("unrated".into(), egui::FontId::proportional(10.5), FAINT));
+    let tw = tag.as_ref().map_or(0.0, |t| t.size().x + 8.0);
+    let g = ui.painter().layout(l.text.clone(), egui::FontId::proportional(12.5), if l.severity == Severity::Neutral { TEXT.gamma_multiply(0.85) } else { c }, w - 14.0 - tw);
+    let (r, resp) = ui.allocate_exact_size(vec2(w, g.size().y + 6.0), Sense::hover());
     let p = ui.painter();
     match l.severity {
         Severity::Danger => theme::wash(p, r, BLOOD.gamma_multiply(0.28)),
@@ -241,6 +245,10 @@ fn mod_line(ui: &mut egui::Ui, l: &Line) {
     let bar = Rect::from_min_max(pos2(r.left(), r.top() + 2.0), pos2(r.left() + 2.0, r.bottom() - 2.0));
     p.rect_filled(bar, 0, if l.severity == Severity::Neutral { LINE } else { c });
     p.galley(pos2(r.left() + 10.0, r.top() + 3.0), g, c);
+    if let Some(t) = tag {
+        p.galley(pos2(r.right() - t.size().x, r.top() + 3.0 + (12.5 - t.size().y) / 2.0 + 2.0), t, FAINT);
+        resp.on_hover_text("Not in the waystone mod list, so it has no rating. Rate it on the Waystones page once it's added.");
+    }
 }
 
 pub fn rules_editor(ui: &mut egui::Ui, rules: &mut Rules, query: &mut String) {
@@ -301,6 +309,11 @@ fn pick(ui: &mut egui::Ui, s: Severity, on: bool) -> egui::Response {
     let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
     let p = ui.painter();
     let c = s.color();
+    // Neutral is the default: drawn like an unpicked option, so only real ratings stand out.
+    if on && s == Severity::Neutral {
+        p.text(r.center(), egui::Align2::CENTER_CENTER, s.label().to_uppercase(), theme::semi(9.5), FAINT);
+        return resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
     if on {
         p.rect_filled(r, 2, c.gamma_multiply(0.16));
         p.rect_stroke(r, 2, Stroke::new(1.0, c.gamma_multiply(0.6)), egui::StrokeKind::Inside);
@@ -351,6 +364,7 @@ mod tests {
         let sev: Vec<Severity> = c.lines.iter().map(|l| l.severity).collect();
         use Severity::*;
         assert_eq!(sev, [Danger, Danger, Warn, Warn, Good, Neutral, Neutral]);
+        assert_eq!(c.lines.iter().map(|l| l.unrated).collect::<Vec<_>>(), [false, false, false, false, false, false, true]);
         assert_eq!((c.name.as_str(), c.tier, c.corrupted, c.props.len()), ("Haunted Ground", Some(15), true, 4));
         assert!(read("Item Class: Bows\nRarity: Rare\nX\nY\n", &rules).is_none());
     }
