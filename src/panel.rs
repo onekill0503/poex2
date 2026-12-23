@@ -472,10 +472,21 @@ fn useful_ilvl(it: &ParsedItem) -> u32 {
     it.item_level.unwrap_or(0).min(cap)
 }
 
-/// The roll less 10%, rounded down: EE2's default stat range.
+static TOLERANCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(10);
+
+/// Percent the filled-in minimums sit below the item's roll (Settings); 0 keeps the exact value.
+pub(crate) fn set_tolerance(pct: u8) {
+    TOLERANCE.store(pct.min(100), std::sync::atomic::Ordering::Relaxed);
+}
+
 fn loosen(v: f64, dp: bool) -> String {
+    loosen_by(v, dp, TOLERANCE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// The roll less `pct` percent, rounded down (EE2 defaults to 10).
+fn loosen_by(v: f64, dp: bool, pct: u8) -> String {
     let s = if dp { 10.0 } else { 1.0 };
-    fmt(((v - v.abs() * 0.1) * s + 1e-9).floor() / s, dp)
+    fmt(((v - v.abs() * f64::from(pct) / 100.0) * s + 1e-9).floor() / s, dp)
 }
 
 /// An item property searched through trade2's `equipment_filters` (EE2's item-property.ts).
@@ -2954,5 +2965,13 @@ mod other_league_tests {
         assert_eq!(other_league(Some(&snap), "Fate"), Some("Showing Standard prices while Fate loads".into()));
         assert_eq!(other_league(Some(&snap), "Standard"), None);
         assert_eq!(other_league(None, "Fate"), None);
+    }
+
+    #[test]
+    fn tolerance_lowers_the_minimum() {
+        assert_eq!(super::loosen_by(100.0, false, 0), "100");
+        assert_eq!(super::loosen_by(100.0, false, 10), "90");
+        assert_eq!(super::loosen_by(100.0, false, 25), "75");
+        assert_eq!(super::loosen_by(1.55, true, 0), "1.5");
     }
 }

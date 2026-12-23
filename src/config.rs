@@ -25,6 +25,8 @@ pub struct Config {
     pub check_updates: bool,
     /// Windows: Ctrl + mouse wheel sends one Ctrl + click per tick.
     pub scroll_click: bool,
+    /// Price check: how far below the item's roll a mod's minimum starts, in percent; 0 = exact.
+    pub price_tolerance: u8,
     /// A release whose banner was dismissed.
     pub skipped_version: String,
     pub chat_commands: Vec<ChatCommand>,
@@ -57,6 +59,7 @@ impl Default for Config {
             waystone_rules: Default::default(),
             check_updates: true,
             scroll_click: true,
+            price_tolerance: 10,
             skipped_version: String::new(),
             chat_commands: vec![ChatCommand { hotkey: "f5".into(), text: "/hideout".into(), send: true }],
         }

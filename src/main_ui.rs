@@ -179,6 +179,7 @@ impl MainUi {
         }
         update::lock(&self.update).enabled = self.config.check_updates;
         crate::win::set_scroll_click(self.config.scroll_click);
+        panel::set_tolerance(self.config.price_tolerance);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 24, right: 24, top: 20, bottom: 18 }))
             .show(ui, |ui| {
@@ -663,6 +664,14 @@ fn league_section(ui: &mut egui::Ui, s: &mut Settings, config: &mut Config) {
         if let Some(n) = league_note {
             ui.label(txt(n, 11.5, AMBER));
         }
+        rule(ui);
+        form_row(ui, "Filter tolerance", "Price check fills each mod's minimum this far below your roll. 0% = exact value.", |ui| {
+            let t = &mut s.draft.price_tolerance;
+            ui.add(egui::Slider::new(t, 0..=50).suffix("%").step_by(5.0));
+            if *t == 0 {
+                ui.label(txt("Exact", 12.0, ACCENT));
+            }
+        });
     });
 }
 

@@ -821,6 +821,7 @@ fn main() -> eframe::Result {
         let mut main = main_ui::MainUi::new(cfg, regex_ui::RegexUi::new());
         update::lock(&main.update).enabled = main.config.check_updates;
         crate::win::set_scroll_click(main.config.scroll_click);
+        panel::set_tolerance(main.config.price_tolerance);
         update::start(&main.update, cc.egui_ctx.clone(), ua.clone());
         #[cfg(any(windows, target_os = "macos"))]
         {
