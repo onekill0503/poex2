@@ -1,6 +1,6 @@
 //! Flip tab of the Prices page: the exchange's latest hourly digest, one row per traded pair,
 //! with the hour's lowest and highest rate as buy and sell prices.
-use crate::market::{DETAIL_MIN, DETAIL_W, FOOT_H, GAP, HEAD_H, PAD, ROW_H, caption, compact, empty, icon, money as money_text, unit_short, row_bg, sort_head};
+use crate::market::{DETAIL_MIN, DETAIL_W, FOOT_H, GAP, HEAD_H, PAD, ROW_H, caption, compact, empty, icon, unit_short, row_bg, sort_head};
 use crate::panel;
 use crate::theme::{self, ACCENT, AMBER, Btn, FAINT, GREEN, LINE_HI, MUTED, SP_L, SP_M, TEXT, ago, amount, bold, cinzel_b, icon_tex, row_hover, txt, value_chip};
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
@@ -58,7 +58,7 @@ impl Row {
     fn risk(&self) -> Option<String> {
         let mut why = Vec::new();
         if let Some(v) = self.volume_div.filter(|v| *v < LOW_VOLUME_DIV) {
-            why.push(format!("Low volume: {} traded this hour", money_text(v, "div")));
+            why.push(format!("Low volume: {} Divine Orb traded this hour", compact(v)));
         }
         if self.margin() > WILD_MARGIN {
             why.push("Margin looks unrealistic: likely a stale or outlier listing".to_string());
@@ -257,7 +257,7 @@ impl Flip {
                 value_chip(ui, &mut self.min_margin, Id::unique("flip_min_margin"), "0", 1.0);
                 ui.label(txt("Min margin", 12.0, MUTED));
                 ui.add_space(14.0);
-                ui.label(txt("div", 12.0, FAINT));
+                theme::unit_icon(ui, "div", 14.0);
                 value_chip(ui, &mut self.min_volume, Id::unique("flip_min_volume"), "0", 1.0)
                     .on_hover_text("Hides pairs that traded less than this, in Divine Orbs, during the hour: thin pairs have wild spreads");
                 ui.label(txt("Min volume", 12.0, MUTED));
@@ -336,7 +336,10 @@ impl Flip {
                     job.append(&r.item, 0.0, egui::TextFormat::simple(FontId::proportional(13.0), if on { theme::GOLD_LIGHT } else { TEXT }));
                     let pay_icon = icon_tex(&r.pay);
                     // The quote currency, so pairs of one item in two currencies read apart.
+                    // The quote currency, as its icon after an arrow when there is one.
+                    let quote_icon = pay_icon.as_ref().filter(|_| unit_short(&r.pay).is_some() && twice(&r.item));
                     let quote = match unit_short(&r.pay) {
+                        Some(_) if quote_icon.is_some() => Some("\u{2192}".to_string()),
                         Some(u) if twice(&r.item) => Some(format!("\u{2192} {u}")),
                         Some(_) => None,
                         None => Some(format!("for {}", r.pay)),
@@ -344,10 +347,17 @@ impl Flip {
                     if let Some(q) = quote {
                         job.append(&q, 8.0, egui::TextFormat::simple(FontId::proportional(12.0), FAINT));
                     }
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(name_w - 10.0);
+                    let room = name_w - if quote_icon.is_some() { 28.0 } else { 10.0 };
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
                     let name = ui.fonts_mut(|f| f.layout_job(job));
-                    let truncated = name.rows.first().is_some_and(|r| r.ends_with_newline) || name.size().x >= name_w - 11.0;
+                    let truncated = name.rows.first().is_some_and(|r| r.ends_with_newline) || name.size().x >= room - 1.0;
+                    let name_end = name_x + name.size().x;
                     p.galley(pos2(name_x, y - name.size().y / 2.0), name, TEXT);
+                    if let Some(t) = quote_icon.filter(|_| !truncated) {
+                        let ir = Rect::from_center_size(pos2(name_end + 10.0, y), vec2(14.0, 14.0));
+                        p.image(t.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                        ui.interact(ir, id.with("quote"), Sense::hover()).on_hover_text(format!("Paid in {}", r.pay));
+                    }
                     // Rates and volume are in the pay currency: its icon follows each number.
                     let priced = |x: f32, s: String, font: FontId, c: Color32| {
                         let x = match &pay_icon {
@@ -486,7 +496,18 @@ fn detail_pane(ui: &mut egui::Ui, ex: &ExchangeSnapshot, r: &Row) {
         cell(ui, "Stock", &|ui| money(ui, compact(r.pay_stock as f64), &r.pay));
         ui.end_row();
         cell(ui, "In divines", &|ui| {
-            ui.label(r.volume_div.map_or_else(|| txt("\u{2014}", 13.0, FAINT), |v| bold(format!("{} traded", money_text(v, "div")), 13.0, TEXT)));
+            match r.volume_div {
+                Some(v) => {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        amount(ui, bold(compact(v), 13.0, TEXT), "div", 16.0);
+                        ui.label(txt("traded", 12.0, FAINT));
+                    });
+                }
+                None => {
+                    ui.label(txt("\u{2014}", 13.0, FAINT));
+                }
+            }
         });
         cell(ui, "Hour", &|ui| {
             ui.label(bold(hour_label(ex.hour), 13.0, if stale { AMBER } else { TEXT }));

@@ -579,6 +579,16 @@ pub(crate) fn amount(ui: &mut egui::Ui, value: RichText, cur: &str, px: f32) -> 
     resp.on_hover_text(full)
 }
 
+/// A currency icon alone, `px` square, its full name on hover (short name when there is no icon).
+pub(crate) fn unit_icon(ui: &mut egui::Ui, cur: &str, px: f32) -> egui::Response {
+    let (full, short) = currency(cur);
+    match icon_tex(full) {
+        Some(t) => ui.add(egui::Image::new(&t).fit_to_exact_size(vec2(px, px)).sense(Sense::hover())),
+        None => ui.label(txt(short, (px * 0.7).max(11.0), MUTED)),
+    }
+    .on_hover_text(full)
+}
+
 pub fn apply_theme(ctx: &egui::Context) {
     GRAIN.get_or_init(|| make_grain(ctx));
     init_items(ctx);
@@ -804,4 +814,30 @@ mod icon_tests {
         let (size, _) = super::shrink([64, 64], vec![0; 64 * 64 * 4], 64);
         assert_eq!(size, [64, 64]);
     }
+}
+
+/// Where a price-sorted list crosses one Divine Orb: the first index whose side differs from the
+/// row before, given each row's "worth a divine or more" flag.
+pub(crate) fn div_step(big: &[bool]) -> Option<usize> {
+    (1..big.len()).find(|&i| big[i] != big[i - 1])
+}
+
+/// A labelled rule marking that step: "1+ [div]" above rows worth a divine or more, "<1 [div]"
+/// above rows worth less. `num_right` lines the label up with the price numbers above it.
+pub(crate) fn div_rule(ui: &mut egui::Ui, h: f32, num_right: f32, big: bool) {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let p = ui.painter();
+    let y = r.center().y;
+    let t = p.text(pos2(num_right, y), Align2::RIGHT_CENTER, if big { "1+" } else { "<1" }, semi(11.5), MUTED);
+    let end = match icon_tex("Divine Orb") {
+        Some(tex) => {
+            let ir = Rect::from_center_size(pos2(t.right() + 12.0, y), vec2(16.0, 16.0));
+            p.image(tex.id(), ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            ir.right()
+        }
+        None => p.text(pos2(t.right() + 4.0, y), Align2::LEFT_CENTER, "div", FontId::proportional(11.5), MUTED).right(),
+    };
+    p.hline(r.left() + 10.0..=t.left() - 8.0, y, Stroke::new(1.0, LINE_HI));
+    p.hline(end + 8.0..=r.right() - 10.0, y, Stroke::new(1.0, LINE_HI));
+    resp.on_hover_text(if big { "From here on: worth one Divine Orb or more" } else { "From here on: worth less than one Divine Orb" });
 }

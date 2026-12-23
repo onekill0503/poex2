@@ -199,6 +199,16 @@ pub struct Omens {
 
 pub const LORDS: [&str; 3] = ["Kurgal", "Amanamu", "Ulaman"];
 
+/// The omen a player buys to keep only one lord's mods.
+pub fn lord_omen(lord: &str) -> Option<&'static str> {
+    match lord {
+        "Ulaman" => Some("Omen of the Sovereign"),
+        "Amanamu" => Some("Omen of the Liege"),
+        "Kurgal" => Some("Omen of the Blackblooded"),
+        _ => None,
+    }
+}
+
 /// Chance that `i` is among `k` options drawn without replacement, each draw weighted by
 /// `w` among what is left. Exact; O(n^k).
 pub fn offer_chance(w: &[f64], i: usize, k: usize) -> f64 {
@@ -414,6 +424,7 @@ fn card(ui: &mut egui::Ui, db: &Db, c: &Card) {
             }
         });
     });
+    ui.add(egui::Label::new(theme::txt(mod_text(m, c.roll.map(|(v, _)| v)), 12.5, theme::GOLD_LIGHT)).wrap());
     ui.horizontal(|ui| {
         if let Some((v, [a, b])) = c.roll {
             ui.label(theme::bold(theme::num(v), 12.0, TEXT));
@@ -429,7 +440,7 @@ fn card(ui: &mut egui::Ui, db: &Db, c: &Card) {
             ),
             Chance::NoItem => ("chance: price-check first".into(), FAINT, "The chance depends on the item's base and item level.".into()),
             Chance::UnknownBase => ("chance: unknown base".into(), FAINT, "This base is not in the mod data.".into()),
-            Chance::Regular => ("no desecrated chance".into(), FAINT, "Chances cover the desecrated pool; this is a regular mod.".into()),
+            Chance::Regular => ("not in the reveal pool".into(), FAINT, "Chances cover the desecrated pool; this is a regular mod.".into()),
             Chance::NotEligible => ("not expected here".into(), FAINT, "Its level, the base's tags or the selected omens rule it out.".into()),
         };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -438,9 +449,28 @@ fn card(ui: &mut egui::Ui, db: &Db, c: &Card) {
     });
 }
 
+/// The mod's line(s) with each `#` filled: the first by the read roll when known, the rest by
+/// their tier range.
+fn mod_text(m: &ModRec, roll: Option<f64>) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    for ch in m.text.chars() {
+        if ch != '#' {
+            out.push(ch);
+            continue;
+        }
+        match (i, roll, m.ranges.get(i)) {
+            (0, Some(v), _) => out.push_str(&theme::num(v)),
+            (_, _, Some([a, b])) if a == b => out.push_str(&theme::num(*a)),
+            (_, _, Some([a, b])) => out.push_str(&format!("({}\u{2013}{})", theme::num(*a), theme::num(*b))),
+            _ => out.push('#'),
+        }
+        i += 1;
+    }
+    out
+}
+
 const CARD_W: f32 = 250.0;
-/// Rough card height, to keep cards for close lines from overlapping.
-const CARD_H: f32 = 52.0;
 
 /// One column for all cards: right of the widest line, or left of them when the right side has
 /// no room.
@@ -462,10 +492,11 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
     let mut hot = Vec::new();
     let rects: Vec<Rect> = r.cards.iter().map(|c| screen::to_points(c.rect, origin, scale)).collect();
     let (x, pivot) = column(&rects, screen);
+    // Cards hang from their line's top and stack below the last one, whatever its height.
+    let pivot = Align2([pivot.x(), egui::Align::Min]);
     let mut floor = f32::MIN;
     for (i, (c, rect)) in r.cards.iter().zip(&rects).enumerate() {
-        let y = rect.center().y.max(floor + CARD_H + 6.0);
-        floor = y;
+        let y = (rect.top() - 8.0).max(floor + 6.0);
         let shown = egui::Area::new(Id::unique(("reveal_card", i)))
             .order(egui::Order::Tooltip)
             .fixed_pos(pos2(x, y))
@@ -480,6 +511,7 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
                 });
                 ui.painter().set(shadow, egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(150) }.as_shape(r.response.rect, 2));
             });
+        floor = shown.response.rect.bottom();
         hot.push(shown.response.rect);
     }
     let mut omens = r.omens;
@@ -499,11 +531,12 @@ pub fn draw(ctx: &egui::Context, r: &mut Reveal, screen: Rect, origin: Pos2, sca
                 ui.label(theme::txt("Omens", 12.5, FAINT)).on_hover_text("Omens that narrow the pool; chances update");
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (i, l) in LORDS.iter().enumerate() {
-                    toggle(ui, l, &mut omens.lords[i], lord_tint(l), &format!("Only {l} mods"));
+                    let omen = lord_omen(l).unwrap_or(l);
+                    toggle(ui, omen.trim_start_matches("Omen of the "), &mut omens.lords[i], lord_tint(l), &format!("{omen}: only {l} mods"));
                 }
                 let before = (omens.prefix_only, omens.suffix_only);
-                toggle(ui, "Prefix", &mut omens.prefix_only, TEXT, "Only prefixes");
-                toggle(ui, "Suffix", &mut omens.suffix_only, TEXT, "Only suffixes");
+                toggle(ui, "Sinistral", &mut omens.prefix_only, TEXT, "Omen of Sinistral Necromancy: only prefixes");
+                toggle(ui, "Dextral", &mut omens.suffix_only, TEXT, "Omen of Dextral Necromancy: only suffixes");
                 if omens.prefix_only && omens.suffix_only {
                     if before.0 { omens.prefix_only = false } else { omens.suffix_only = false }
                 }
@@ -570,6 +603,14 @@ mod tests {
 
     fn line(t: &str, y: f32) -> OcrLine {
         OcrLine { text: t.into(), rect: Rect::from_min_size(pos2(300.0, y), vec2(600.0, 36.0)) }
+    }
+
+    #[test]
+    fn cards_show_the_mod_text() {
+        let m = rec("H", "desecrated", "prefix", 1, "H", "#% increased Armour\n#% increased Attack Damage", &[[5.0, 10.0], [4.0, 4.0]], &[], None);
+        assert_eq!(mod_text(&m, Some(7.0)), "7% increased Armour\n4% increased Attack Damage");
+        let m = rec("A", "desecrated", "suffix", 1, "A", "+# to Spirit", &[[20.0, 30.0]], &[], None);
+        assert_eq!(mod_text(&m, None), "+(20\u{2013}30) to Spirit");
     }
 
     #[test]

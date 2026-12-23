@@ -1,6 +1,6 @@
 //! Invest page: which items held or gained value over the last 7 days, to park currency in
 //! against inflation. Everything comes from the price snapshot's daily sparkline.
-use crate::market::{DETAIL_MIN, DETAIL_W, FOOT_H, GAP, HEAD_H, PAD, ROW_H, caption, category_label, change_color, chart, compact, cumulative, empty, exalted, icon, money, pct, price_cell, row_bg, shown_price, sort_head};
+use crate::market::{DETAIL_MIN, DETAIL_W, FOOT_H, GAP, HEAD_H, PAD, ROW_H, caption, category_label, change_color, chart, compact, cumulative, empty, exalted, icon, pct, price_cell, row_bg, sort_head};
 use crate::theme::{self, ACCENT, AMBER, Btn, ENGRAVE, FAINT, LINE_HI, MUTED, SP_L, SP_M, TEXT, amount, bold, caps_galley, cinzel_b, row_hover, semi, spark, txt, value_chip};
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Stroke, pos2, vec2};
 use poex2_types::{Kind, PriceEntry, PriceSnapshot};
@@ -273,14 +273,16 @@ impl Invest {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
-                if theme::chip(ui, &format!("Over {PRICE_FLOOR} div"), None, self.floor).on_hover_text("Hides items worth less than this: too cheap to store wealth in").clicked() {
-                    self.floor = !self.floor;
-                }
+                let tip = format!("Hides items worth less than {PRICE_FLOOR} Divine Orb: too cheap to store wealth in");
+                theme::switch(ui, &mut self.floor).on_hover_text(&tip);
+                theme::unit_icon(ui, "div", 15.0);
+                ui.label(txt(format!("Hide under {PRICE_FLOOR}"), 12.0, MUTED)).on_hover_text(&tip);
                 ui.add_space(10.0);
                 value_chip(ui, &mut self.min_listings, Id::unique("invest_min_listings"), "0", 1.0).on_hover_text("Uniques with fewer listings than this are hidden: you may not find a buyer");
                 ui.label(txt("Min listed", 12.0, MUTED));
                 ui.add_space(10.0);
-                ui.label(txt("div/day", 12.0, FAINT));
+                ui.label(txt("/ day", 12.0, FAINT));
+                theme::unit_icon(ui, "div", 14.0);
                 value_chip(ui, &mut self.min_volume, Id::unique("invest_min_volume"), "0", 1.0).on_hover_text("Currency that trades less than this per day, in Divine Orbs, is hidden: it is hard to get out of");
                 ui.label(txt("Min volume", 12.0, MUTED));
             });
@@ -317,10 +319,13 @@ impl Invest {
             let name = name_galley(ui, &e.name, semi(13.0), name_c, r.right() - x - 14.0);
             p.galley(pos2(x, r.top() + 34.0 - name.size().y / 2.0), name, name_c);
             let y = r.top() + 56.0;
-            let (v, unit) = shown_price(snap, e);
-            let end = p.text(pos2(x, y), Align2::LEFT_CENTER, money(v, unit), FontId::proportional(12.0), MUTED);
+            let (v, unit) = (price(snap, e, self.measure), self.measure.unit());
+            let end = p.text(pos2(x, y), Align2::LEFT_CENTER, compact(v), FontId::proportional(12.0), MUTED);
+            let ir = Rect::from_center_size(pos2(end.right() + 10.0, y), vec2(14.0, 14.0));
+            icon(&p, ir.center(), 14.0, unit);
+            ui.interact(ir, Id::unique(("invest_pick_unit", k)), Sense::hover()).on_hover_text(theme::currency(unit).0);
             let c = change_color(row.s.ret);
-            p.text(pos2(end.right() + 10.0, y), Align2::LEFT_CENTER, pct(row.s.ret), semi(12.0), c);
+            p.text(pos2(ir.right() + 8.0, y), Align2::LEFT_CENTER, pct(row.s.ret), semi(12.0), c);
             spark(&p, Rect::from_min_size(pos2(r.right() - 14.0 - 56.0, y - 8.0), vec2(56.0, 16.0)), &row.levels, c.gamma_multiply(0.8));
             if resp.clicked() {
                 self.kind = self.kind.is_some().then_some(e.kind);
@@ -408,6 +413,7 @@ impl Invest {
                 }
             }
             ui.spacing_mut().item_spacing.y = 0.0;
+            let m = self.measure;
             let out = area.show_rows(ui, ROW_H, order.len(), |ui, range| {
                 for &o in &order[range] {
                     let row = &all[o];
@@ -436,7 +442,9 @@ impl Invest {
                         }
                     };
                     if let Some(x) = place(Col::Price) {
-                        price_cell(&p, x, y, shown_price(snap, e), semi(13.0), TEXT);
+                        let price = (price(snap, e, m), m.unit());
+                        let ir = price_cell(&p, x, y, price, semi(13.0), TEXT);
+                        ui.interact(ir, id.with("unit"), Sense::hover()).on_hover_text(theme::currency(price.1).0);
                     }
                     right(Col::Ret, pct(row.s.ret), small.clone(), change_color(row.s.ret));
                     right(Col::Drawdown, drop_text(row.s.drawdown), small.clone(), if row.s.drawdown > 5.0 { AMBER } else { MUTED });
@@ -516,7 +524,7 @@ impl Invest {
         let (unit, c) = (self.measure.unit(), change_color(row.s.ret));
         let now = price(snap, e, self.measure);
         ui.horizontal(|ui| {
-            amount(ui, bold(money(now, unit), theme::T_HERO, ACCENT), unit, 26.0);
+            amount(ui, bold(compact(now), theme::T_HERO, ACCENT), unit, 26.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 egui::Frame::new().fill(c.gamma_multiply(0.10)).stroke(Stroke::new(1.0, c.gamma_multiply(0.3))).corner_radius(2).inner_margin(Margin::symmetric(7, 3)).show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -538,7 +546,8 @@ impl Invest {
         ui.add_space(20.0);
 
         let dash = || txt("\u{2014}", 13.0, FAINT);
-        let liq = if e.kind == Kind::Unique { ("Listed", e.listings.map_or_else(dash, |n| bold(compact(f64::from(n)), 13.0, TEXT))) } else { ("Volume", e.volume.map_or_else(dash, |v| bold(format!("{} div/day", compact(v)), 13.0, TEXT))) };
+        let liq = if e.kind == Kind::Unique { ("Listed", e.listings.map_or_else(dash, |n| bold(compact(f64::from(n)), 13.0, TEXT))) } else { ("Volume", e.volume.map_or_else(dash, |v| bold(compact(v), 13.0, TEXT))) };
+        let per_day = e.kind != Kind::Unique && e.volume.is_some();
         let cells = [
             ("Max drawdown", bold(drop_text(row.s.drawdown), 13.0, if row.s.drawdown > 5.0 { AMBER } else { TEXT })),
             ("Up days", bold(format!("{} of {}", row.s.up, row.s.days), 13.0, TEXT)),
@@ -553,7 +562,15 @@ impl Invest {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 5.0;
                     ui.label(caption(label));
-                    ui.label(value);
+                    if k == 3 && per_day {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            amount(ui, value, "div", 15.0);
+                            ui.label(txt("/ day", 12.0, FAINT));
+                        });
+                    } else {
+                        ui.label(value);
+                    }
                 });
                 if k % 2 == 1 {
                     ui.end_row();
@@ -569,7 +586,7 @@ impl Invest {
 /// How much can be parked: a rule of thumb from the day's volume, or a warning for one-off items.
 fn park_note(e: &PriceEntry) -> (String, bool) {
     match (e.kind, e.volume, e.listings) {
-        (Kind::Currency, Some(v), _) => (format!("About {v:.0} div changes hands a day. Parking up to ~{:.0} div (a tenth of that) should be easy to sell back without moving the price.", v / 10.0), v < 100.0),
+        (Kind::Currency, Some(v), _) => (format!("About {v:.0} Divine Orbs change hands a day. Parking up to ~{:.0} Divine Orbs (a tenth of that) should be easy to sell back without moving the price.", v / 10.0), v < 100.0),
         (_, _, Some(n)) => (format!("{n} listed: one buyer at a time, so selling can take days. Park only what you can leave alone."), n < 10),
         _ => ("No liquidity data for this item.".to_string(), true),
     }

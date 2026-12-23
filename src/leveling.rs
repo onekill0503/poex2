@@ -306,8 +306,7 @@ impl Guide {
             for r in &here {
                 let place = r.area.as_deref().and_then(|a| zone::areas().get(a)).map_or(String::new(), |a| format!(" \u{2014} {}", a.name));
                 ui.horizontal(|ui| {
-                    ui.label(theme::caps("Now", 10.5));
-                    ui.add_space(6.0);
+                    caption(ui, "Now");
                     let resp = ui.add(egui::Label::new(txt(format!("Get {} here{place}", short(r)), 13.0, kind_color(&r.kind))).wrap().sense(Sense::click()));
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("In the zone you are in. Click to tick it once you have it.").clicked() {
                         tick = Some(r.key(act.act));
@@ -315,8 +314,7 @@ impl Guide {
                 });
             }
             ui.horizontal(|ui| {
-                ui.label(theme::caps("Next", 10.5));
-                ui.add_space(6.0);
+                caption(ui, "Next");
                 match zone.and_then(|z| zone::areas().get(z)) {
                     Some(a) => {
                         ui.label(txt(format!("Go to {}", a.name), 13.0, GOLD_LIGHT));
@@ -334,15 +332,21 @@ impl Guide {
             });
             if let Some(r) = reward {
                 let place = r.area.as_deref().and_then(|a| zone::areas().get(a)).map_or(String::new(), |a| format!(" in {}", a.name));
-                ui.add(egui::Label::new(txt(format!("Then get {}{place}", short(r)), 12.5, kind_color(&r.kind))).wrap());
+                ui.horizontal(|ui| {
+                    caption(ui, "Then");
+                    ui.add(egui::Label::new(txt(format!("Get {}{place}", short(r)), 12.5, kind_color(&r.kind))).wrap());
+                });
             }
-            for (r, back) in self.missed(act) {
+            for (i, (r, back)) in self.missed(act).into_iter().enumerate() {
                 let place = r.area.as_deref().and_then(|a| zone::areas().get(a)).map_or(String::new(), |a| a.name.clone());
-                let text = format!("Missed: {} ({place}, {back} zone{} back)", short(r), if back > 1 { "s" } else { "" });
-                let resp = ui.add(egui::Label::new(txt(text, 12.0, MUTED)).wrap().sense(Sense::click()));
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Behind you and not ticked. Click to tick it if you have it.").clicked() {
-                    tick = Some(r.key(act.act));
-                }
+                let text = format!("{} ({place}, {back} zone{} back)", short(r), if back > 1 { "s" } else { "" });
+                ui.horizontal(|ui| {
+                    caption(ui, if i == 0 { "Missed" } else { "" });
+                    let resp = ui.add(egui::Label::new(txt(text, 12.0, MUTED)).wrap().sense(Sense::click()));
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Behind you and not ticked. Click to tick it if you have it.").clicked() {
+                        tick = Some(r.key(act.act));
+                    }
+                });
             }
         });
         if let Some(k) = tick {
@@ -480,6 +484,14 @@ impl Guide {
             }
         });
     }
+}
+
+/// The fixed-width caption column of the Next strip, so its lines share one indent.
+fn caption(ui: &mut egui::Ui, text: &str) {
+    ui.allocate_ui_with_layout(vec2(58.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(58.0);
+        ui.label(theme::caps(text, 10.5));
+    });
 }
 
 fn short(r: &Reward) -> String {

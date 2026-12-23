@@ -1937,15 +1937,18 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f
             // Only the listings scroll; they take what is left of the screen above the footer.
             let h = (ui.ctx().content_rect().bottom() - ui.cursor().top() - 72.0).max(120.0);
             egui::ScrollArea::vertical().id_salt("listings").max_height(h).auto_shrink([false, true]).show(ui, |ui| {
-                let mut prev = None;
-                for i in cheapest_first(rows, div_rate) {
-                    // A step from ex to div prices gets a marked rule, so the order reads as rising.
-                    let unit = value_ex(&rows[i], div_rate).map(|v| ex_or_div(v, div_rate).1);
-                    if prev == Some("ex") && unit == Some("div") {
-                        div_rule(ui);
+                let order = cheapest_first(rows, div_rate);
+                // A step from ex to div prices gets a marked rule, so the order reads as rising.
+                let big: Vec<bool> = order.iter().map(|&i| value_ex(&rows[i], div_rate).is_some_and(|v| ex_or_div(v, div_rate).1 == "div")).collect();
+                let step = crate::theme::div_step(&big).filter(|&k| big[k]);
+                // Sellers line up: the slot for a second price is kept on every row once any row has one.
+                let slot = if order.iter().any(|&i| extra_cell(&rows[i], div_rate)) { EXTRA_W } else { 0.0 };
+                for (k, &i) in order.iter().enumerate() {
+                    if step == Some(k) {
+                        let x = ui.max_rect().left() + 52.0;
+                        crate::theme::div_rule(ui, 22.0, x, true);
                     }
-                    prev = unit.or(prev);
-                    listing(ui, &rows[i], base.with(i), st.pinned_listing == Some(i), &wanted, div_rate);
+                    listing(ui, &rows[i], base.with(i), st.pinned_listing == Some(i), &wanted, div_rate, slot);
                 }
             });
             ui.add_space(6.0);
@@ -1959,21 +1962,17 @@ fn results(ui: &mut egui::Ui, st: &PanelState, summary: bool, div_rate: Option<f
     }
 }
 
-/// The rule between listings priced in exalted and those worth a divine or more.
-fn div_rule(ui: &mut egui::Ui) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
-    let p = ui.painter();
-    let y = r.center().y;
-    let x = r.left() + 52.0;
-    if let Some(t) = icon_tex("Divine Orb") {
-        p.image(t.id(), Rect::from_center_size(pos2(x + 11.0, y), vec2(12.0, 12.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    }
-    p.hline(r.left() + 10.0..=x, y, Stroke::new(1.0, LINE_HI));
-    p.hline(x + 22.0..=r.right() - 10.0, y, Stroke::new(1.0, LINE_HI));
+/// Room after the lead price for its faint second price (the exalted equivalent or the listed one).
+const EXTRA_W: f32 = 78.0;
+
+/// Whether a listing shows a second, faint price after its lead one.
+fn extra_cell(r: &Listing, div_rate: Option<f64>) -> bool {
+    let native = !matches!(currency(&r.currency).1, "ex" | "div");
+    value_ex(r, div_rate).is_some_and(|v| native || ex_or_div(v, div_rate).1 == "div")
 }
 
 /// One listing: price right-aligned in its own column so amounts line up.
-fn listing(ui: &mut egui::Ui, r: &Listing, id: Id, pinned: bool, wanted: &[(ModKind, String)], div_rate: Option<f64>) {
+fn listing(ui: &mut egui::Ui, r: &Listing, id: Id, pinned: bool, wanted: &[(ModKind, String)], div_rate: Option<f64>, slot: f32) {
     let hov = row_hover(ui, id);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     ui.ctx().data_mut(|d| d.insert_temp(id, rect));
@@ -2017,17 +2016,24 @@ fn listing(ui: &mut egui::Ui, r: &Listing, id: Id, pinned: bool, wanted: &[(ModK
     p.text(pos2(col, y), Align2::RIGHT_CENTER, num(lead), semi(13.0), TEXT);
     let lead_full = currency(lead_cur).0.to_string();
     let lead_r = icon(p, lead_cur, col + 4.0, 18.0).unwrap_or_else(|| p.text(pos2(col + 4.0, y), Align2::LEFT_CENTER, lead_cur, FontId::proportional(11.5), MUTED));
-    let mut left = lead_r.right() + 10.0;
+    let left = lead_r.right() + 10.0;
     ui.interact(Rect::from_min_max(pos2(rect.left(), rect.top()), pos2(lead_r.right(), rect.bottom())), id.with("cur"), Sense::hover())
         .on_hover_text(if native { format!("\u{2248} {} {lead_full}", num(lead)) } else { lead_full });
+    // A divine price also reads in exalted, faint, so it compares with the rows above.
+    if let (Some(ex), "div") = (value_ex(r, div_rate).filter(|_| !native), lead_cur) {
+        let p = ui.painter();
+        let t = p.text(pos2(left - 4.0, y), Align2::LEFT_CENTER, format!("\u{2248} {}", num(ex)), FontId::proportional(11.5), FAINT);
+        let end = icon(p, "ex", t.right() + 3.0, 14.0).unwrap_or_else(|| p.text(pos2(t.right() + 3.0, y), Align2::LEFT_CENTER, "ex", FontId::proportional(11.5), FAINT));
+        ui.interact(t.union(end), id.with("ex"), Sense::hover()).on_hover_text(format!("\u{2248} {} Exalted Orb", num(ex)));
+    }
     if native {
         let p = ui.painter();
         let dot = p.text(pos2(left - 4.0, y), Align2::LEFT_CENTER, "\u{b7}", FontId::proportional(11.5), FAINT);
         let t = p.text(pos2(dot.right() + 4.0, y), Align2::LEFT_CENTER, num(r.amount), FontId::proportional(11.5), FAINT);
         let end = icon(p, &r.currency, t.right() + 3.0, 14.0).unwrap_or_else(|| p.text(pos2(t.right() + 3.0, y), Align2::LEFT_CENTER, short, FontId::proportional(11.5), FAINT));
         ui.interact(dot.union(end), id.with("native"), Sense::hover()).on_hover_text(format!("Listed as {} {full}", num(r.amount)));
-        left = end.right() + 10.0;
     }
+    let left = col + 32.0 + slot;
     let p = ui.painter();
     let age = p.text(pos2(rect.right() - 10.0, y), Align2::RIGHT_CENTER, ago(r.listed_secs_ago), FontId::proportional(11.5), FAINT);
     let mut job = egui::text::LayoutJob::simple_singleline(r.account.clone(), FontId::proportional(12.0), MUTED);

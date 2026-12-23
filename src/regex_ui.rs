@@ -513,6 +513,20 @@ impl RegexUi {
             let len = out.regex.chars().count();
             let over = len > MAX_LEN;
             for w in &out.warnings {
+                if let Warning::UnknownMod(id) = w {
+                    let mut drop = false;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(txt("One saved pick isn't in this mod list any more and was left out of the string.", 11.0, FAINT));
+                        drop = ui.link(txt("Remove it", 11.0, ACCENT)).clicked();
+                    });
+                    if drop {
+                        let p = &mut self.picks[index(self.cat)];
+                        p.choice.remove(id);
+                        p.min.remove(id);
+                        self.changed();
+                    }
+                    continue;
+                }
                 let text = match w {
                     Warning::TooLong { len, limit } => format!("Too long for the search box by {} characters. Drop a few picks.", len - limit),
                     Warning::Ambiguous(id) => {

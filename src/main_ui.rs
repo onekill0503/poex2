@@ -482,7 +482,17 @@ impl MainUi {
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 0, right: 0, top: 10, bottom: 0 }))
             .show(ui, |ui| self.settings_bar(ui));
         let wide = ui.ctx().content_rect().width() >= WIDE_AT;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        let plain = ui.visuals().widgets.clone();
+        let w = &mut ui.visuals_mut().widgets;
+        w.inactive.bg_fill = FRAME;
+        w.hovered.bg_fill = BRONZE;
+        w.active.bg_fill = ACCENT;
+        let out = egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .show(ui, |ui| {
+            ui.visuals_mut().widgets = plain;
             ui.spacing_mut().item_spacing.y = 0.0;
             let s = &mut self.settings;
             if !s.asked {
@@ -518,6 +528,14 @@ impl MainUi {
             about_section(ui, s, &self.update);
             ui.add_space(theme::SP_XL);
         });
+        // A fade over whatever runs under the bar, so a cut row reads as more below, not clipped.
+        let r = out.inner_rect;
+        if out.state.clamped_offset().y + r.height() < out.content_size.y - 1.0 {
+            let x = r.right() - ui.spacing().scroll.allocated_width();
+            let f = Rect::from_min_max(pos2(r.left(), r.bottom() - 56.0), pos2(x, r.bottom() - 18.0));
+            ui.painter().add(theme::gradient(f, [Color32::TRANSPARENT, Color32::TRANSPARENT, BG, BG]));
+            ui.painter().rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - 18.0), pos2(x, r.bottom())), 0.0, BG);
+        }
     }
 
     /// Rule changes apply and save at once; there is nothing else on the page to hold back.

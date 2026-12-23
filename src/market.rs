@@ -4,7 +4,7 @@
 use crate::panel;
 use crate::theme::{
     self, ACCENT, AMBER, BG, Btn, FAINT, GREEN, LINE, LINE_HI, MUTED, RAISED, RED, SP_L, SP_M, TEXT, ago, amount, bold,
-    caps, caps_galley, cinzel_b, currency, icon_tex, num, row_hover, semi, spark, txt,
+    caps, caps_galley, cinzel_b, currency, div_rule, div_step, icon_tex, num, row_hover, semi, spark, txt,
 };
 use eframe::egui::{self, Align, Align2, Color32, FontId, Id, Key, Layout, Margin, Rect, Sense, Shape, Stroke, pos2, vec2};
 use poex2_types::{ExchangeSnapshot, Kind, PriceEntry, PriceSnapshot};
@@ -131,6 +131,12 @@ pub(crate) fn shown_price(snap: &PriceSnapshot, e: &PriceEntry) -> (f64, &'stati
     }
 }
 
+/// Worth one divine or more (the Divine Orb included, though it reads in exalted): the side of the
+/// step a sorted table marks.
+fn big(e: &PriceEntry) -> bool {
+    e.value_divine >= 1.0
+}
+
 /// Short text unit of the base currencies (ex, div, chaos); None for other items.
 pub(crate) fn unit_short(cur: &str) -> Option<&'static str> {
     match currency(cur).0 {
@@ -141,26 +147,18 @@ pub(crate) fn unit_short(cur: &str) -> Option<&'static str> {
     }
 }
 
-/// An amount as text with its unit when it is a base currency: "2.35k div".
-pub(crate) fn money(v: f64, cur: &str) -> String {
-    match unit_short(cur) {
-        Some(u) => format!("{} {u}", compact(v)),
-        None => compact(v),
-    }
-}
-
-/// A price right-aligned at `x`: the amount with its unit, then the unit icon (the unit name alone
-/// when there is no icon).
-pub(crate) fn price_cell(p: &egui::Painter, x: f32, y: f32, (v, unit): (f64, &str), font: FontId, c: Color32) {
+/// A price right-aligned at `x`: the amount, then the unit icon (the short unit name when there is
+/// no icon). Returns the icon's rect, for a hover with the currency's full name.
+pub(crate) fn price_cell(p: &egui::Painter, x: f32, y: f32, (v, unit): (f64, &str), font: FontId, c: Color32) -> Rect {
     match icon_tex(currency(unit).0) {
         Some(t) => {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            p.image(t.id(), theme::icon_rect(&t, pos2(x - 8.0, y), 16.0), uv, Color32::WHITE);
-            p.text(pos2(x - 19.0, y), Align2::RIGHT_CENTER, money(v, unit), font, c);
+            let ir = theme::icon_rect(&t, pos2(x - 8.0, y), 16.0);
+            p.image(t.id(), ir, uv, Color32::WHITE);
+            p.text(pos2(x - 19.0, y), Align2::RIGHT_CENTER, compact(v), font, c);
+            ir
         }
-        None => {
-            p.text(pos2(x, y), Align2::RIGHT_CENTER, format!("{} {}", compact(v), unit_short(unit).unwrap_or(unit)), font, c);
-        }
+        None => p.text(pos2(x, y), Align2::RIGHT_CENTER, format!("{} {}", compact(v), unit_short(unit).unwrap_or(unit)), font, c),
     }
 }
 
@@ -486,8 +484,15 @@ impl Market {
             }
             let selected = self.selected;
             let mut clicked = None;
+            // Sorted by price, a marked rule sits where values cross one divine; it takes a row slot.
+            let step = (self.sort == Col::Value).then(|| div_step(&rows.iter().map(|&i| big(&snap.entries[i])).collect::<Vec<_>>())).flatten();
+            let mut slots: Vec<Option<usize>> = rows.iter().copied().map(Some).collect();
+            if let Some(k) = step {
+                slots.insert(k, None);
+            }
             let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
             if let Some(i) = self.reveal.take() {
+                let i = if step.is_some_and(|k| i >= k) { i + 1 } else { i };
                 let (off, view) = self.scroll;
                 let top = i as f32 * ROW_H;
                 if view == 0.0 {
@@ -501,8 +506,13 @@ impl Market {
             }
             // show_rows spaces rows by the outer item spacing: none, so row i sits at i * ROW_H.
             ui.spacing_mut().item_spacing.y = 0.0;
-            let out = area.show_rows(ui, ROW_H, rows.len(), |ui, range| {
-                for &i in &rows[range] {
+            let out = area.show_rows(ui, ROW_H, slots.len(), |ui, range| {
+                for &slot in &slots[range] {
+                    let Some(i) = slot else {
+                        let k = step.unwrap_or(0);
+                        div_rule(ui, ROW_H, x_price - 20.0, big(&snap.entries[rows[k]]));
+                        continue;
+                    };
                     let e = &snap.entries[i];
                     let id = Id::unique(("market_row", i));
                     let hov = row_hover(ui, id);
@@ -527,7 +537,9 @@ impl Market {
                     let name = ui.fonts_mut(|f| f.layout_job(job));
                     let truncated = name.rows.first().is_some_and(|r| r.ends_with_newline) || name.size().x >= name_w - 11.0;
                     p.galley(pos2(name_x, y - name.size().y / 2.0), name, TEXT);
-                    price_cell(p, x_price, y, shown_price(snap, e), semi(13.0), TEXT);
+                    let price = shown_price(snap, e);
+                    let ir = price_cell(p, x_price, y, price, semi(13.0), TEXT);
+                    ui.interact(ir, id.with("unit"), Sense::hover()).on_hover_text(currency(price.1).0);
                     if let Some(c) = change(e) {
                         let col = change_color(c);
                         p.text(pos2(x_change, y), Align2::RIGHT_CENTER, pct(c), FontId::proportional(12.0), col);
@@ -703,7 +715,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     let c = change(e);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        amount(ui, bold(money(hero, unit), theme::T_HERO, ACCENT), unit, 26.0);
+        amount(ui, bold(compact(hero), theme::T_HERO, ACCENT), unit, 26.0);
         if let Some(c) = c {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 egui::Frame::new().fill(change_color(c).gamma_multiply(0.10)).stroke(Stroke::new(1.0, change_color(c).gamma_multiply(0.3))).corner_radius(2).inner_margin(Margin::symmetric(7, 3)).show(ui, |ui| {
@@ -721,7 +733,7 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.label(txt("\u{2248}", 12.5, FAINT));
-            amount(ui, txt(money(v, u), 12.5, MUTED), u, 16.0);
+            amount(ui, txt(compact(v), 12.5, MUTED), u, 16.0);
         });
     }
     ui.add_space(22.0);
@@ -738,25 +750,28 @@ fn detail_pane(ui: &mut egui::Ui, snap: &PriceSnapshot, e: &PriceEntry) {
     let f = panel::freshness(snap);
     let (age, stale) = (f.changed_age, f.stale);
     let dash = || txt("\u{2014}", 13.0, FAINT);
-    let cells: [(&str, egui::RichText); 4] = [
-        ("Last 24h", day.map_or_else(dash, |d| bold(format!("{d:+.1}%"), 13.0, change_color(d)))),
-        ("7-day range", if e.sparkline.is_empty() { dash() } else { bold(format!("{} \u{2013} {}", compact(lo), money(hi, unit)), 13.0, TEXT) }),
-        if e.kind == Kind::Unique {
-            ("Listed", e.listings.map_or_else(dash, |n| bold(compact(n as f64), 13.0, TEXT)))
-        } else {
-            ("Volume", e.volume.map_or_else(dash, |v| bold(format!("{} div", compact(v)), 13.0, TEXT)))
+    let cells: [(&str, egui::RichText, Option<&str>); 4] = [
+        ("Last 24h", day.map_or_else(dash, |d| bold(format!("{d:+.1}%"), 13.0, change_color(d))), None),
+        if e.sparkline.is_empty() { ("7-day range", dash(), None) } else { ("7-day range", bold(format!("{} \u{2013} {}", compact(lo), compact(hi)), 13.0, TEXT), Some(unit)) },
+        match (e.kind, e.volume) {
+            (Kind::Unique, _) => ("Listed", e.listings.map_or_else(dash, |n| bold(compact(n as f64), 13.0, TEXT)), None),
+            (_, Some(v)) => ("Volume", bold(compact(v), 13.0, TEXT), Some("div")),
+            _ => ("Volume", dash(), None),
         },
-        ("Updated", bold(format!("{} ago", ago(age)), 13.0, if stale { AMBER } else { TEXT })),
+        ("Updated", bold(format!("{} ago", ago(age)), 13.0, if stale { AMBER } else { TEXT }), None),
     ];
     let r = ui.available_rect_before_wrap();
     theme::ornament_rule(ui.painter(), r.x_range(), r.top(), theme::BRONZE.gamma_multiply(0.55));
     ui.add_space(SP_L);
     egui::Grid::new("detail_stats").num_columns(2).min_col_width((w - 16.0) / 2.0).spacing(vec2(16.0, 14.0)).show(ui, |ui| {
-        for (k, (label, value)) in cells.into_iter().enumerate() {
+        for (k, (label, value, cur)) in cells.into_iter().enumerate() {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 5.0;
                 ui.label(caption(label));
-                ui.label(value);
+                match cur {
+                    Some(c) => amount(ui, value, c, 15.0),
+                    None => ui.label(value),
+                };
             });
             if k % 2 == 1 {
                 ui.end_row();
@@ -893,6 +908,15 @@ pub(crate) fn chart(ui: &mut egui::Ui, e: &PriceEntry, now_value: f64, unit: &st
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn div_step_marks_the_crossing_both_ways() {
+        use crate::theme::div_step;
+        assert_eq!(div_step(&[false, false, true, true]), Some(2));
+        assert_eq!(div_step(&[true, true, false]), Some(2));
+        assert_eq!(div_step(&[true, true]), None);
+        assert_eq!(div_step(&[]), None);
+    }
+
     use super::*;
 
     #[test]
@@ -927,8 +951,6 @@ mod tests {
         assert_eq!(d[1], None);
         assert!((d[2].unwrap() - (0.5 / 1.1 - 1.0) * 100.0).abs() < 1e-9);
         assert_eq!(compact(1840.0), "1.84k");
-        assert_eq!(money(2350.0, "div"), "2.35k div");
-        assert_eq!(money(38.4, "ex"), "38.4 ex");
         assert_eq!(compact(384_000.0), "384k");
     }
 

@@ -337,12 +337,12 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
                 egui::Frame::new()
                     .fill(match rank {
                         Some(0) => BG.lerp_to_gamma(ACCENT, 0.42),
-                        Some(_) => BG.lerp_to_gamma(ACCENT, 0.16),
+                        Some(_) => BG.lerp_to_gamma(ACCENT, 0.28),
                         None => BG.gamma_multiply(0.94),
                     })
                     .stroke(match () {
                         _ if rank == Some(0) => Stroke::new(2.0, theme::GOLD_LIGHT),
-                        _ if rank.is_some() => Stroke::new(1.0, theme::GOLD_LIGHT.gamma_multiply(0.7)),
+                        _ if rank.is_some() => Stroke::new(1.5, theme::GOLD_LIGHT.gamma_multiply(0.85)),
                         _ if h.cur == "div" && !h.fallback => Stroke::new(1.0, ACCENT),
                         _ => Stroke::new(1.0, theme::FRAME.lerp_to_gamma(theme::BRONZE, 0.4)),
                     })
@@ -361,10 +361,20 @@ pub fn draw(ctx: &egui::Context, view: &mut View, screen: Rect, origin: Pos2, sc
                         }
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            if rank == Some(0) {
-                                egui::Frame::new().fill(theme::GOLD_LIGHT).corner_radius(2).inner_margin(Margin::symmetric(4, 1)).show(ui, |ui| ui.label(theme::bold("BEST", 9.5, BG)));
+                            match rank {
+                                Some(0) => {
+                                    egui::Frame::new().fill(theme::GOLD_LIGHT).corner_radius(2).inner_margin(Margin::symmetric(4, 1)).show(ui, |ui| ui.label(theme::bold("BEST", 9.5, BG)));
+                                }
+                                Some(r) => {
+                                    egui::Frame::new().fill(theme::GOLD_LIGHT.gamma_multiply(0.55)).corner_radius(2).inner_margin(Margin::symmetric(4, 1)).show(ui, |ui| ui.label(theme::bold((r + 1).to_string(), 9.5, BG)));
+                                }
+                                None => {}
                             }
-                            let color = if rank == Some(0) { theme::GOLD_LIGHT.lerp_to_gamma(Color32::WHITE, 0.35) } else { worth(h) };
+                            let color = match rank {
+                                Some(0) => theme::GOLD_LIGHT.lerp_to_gamma(Color32::WHITE, 0.35),
+                                Some(_) => theme::GOLD_LIGHT,
+                                None => worth(h),
+                            };
                             theme::amount(ui, theme::bold(text, 13.5, color), h.cur, 16.0).on_hover_text(tip);
                         });
                     });

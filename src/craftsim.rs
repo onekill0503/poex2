@@ -6,6 +6,7 @@ use crate::theme::{self, ACCENT, Btn, FAINT, GOLD_LIGHT, LINE, MUTED, RED, SP_L,
 use eframe::egui::{self, Color32, FontId, Sense, Stroke, pos2, vec2};
 use poex2_types::PriceSnapshot;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 const MAGIC: Color32 = Color32::from_rgb(0x88, 0x88, 0xFF);
 const RARE: Color32 = Color32::from_rgb(0xFF, 0xFF, 0x77);
@@ -713,7 +714,7 @@ impl Sim {
                 }
                 if !self.log.is_empty() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new(cost(total, snap)).font(semi(13.0)).color(GOLD_LIGHT));
+                        cost_label(ui, total, snap, 13.0, GOLD_LIGHT);
                         ui.label(txt(format!("Spent \u{b7} {} uses", self.log.len()), 11.0, FAINT));
                     });
                 }
@@ -779,6 +780,7 @@ impl Sim {
         theme::subheading(ui, "Currency", 0.0);
         ui.add_space(4.0);
         let mut pick = None;
+        let mut off: Vec<(_, Vec<String>)> = Vec::new();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
             for (c, _) in ORBS {
@@ -788,8 +790,20 @@ impl Sim {
                 if cur_button(ui, &name, why, price(snap, &name), snap, hit).clicked() {
                     pick = Some(c);
                 }
+                if let Some(w) = why {
+                    let short = short_name(&name).to_string();
+                    match off.iter_mut().find(|(r, _)| *r == w) {
+                        Some((_, n)) => n.push(short),
+                        None => off.push((w, vec![short])),
+                    }
+                }
             }
         });
+        if !off.is_empty() {
+            ui.add_space(4.0);
+            let line = off.iter().map(|(w, n)| format!("{}: {w}", n.join(", "))).collect::<Vec<_>>().join(" \u{b7} ");
+            ui.label(txt(format!("Greyed out \u{2014} {line}"), 11.5, FAINT));
+        }
         ui.add_space(SP_S);
         ui.horizontal(|ui| {
             if theme::chip(ui, "Essences", Some(ctx.essences.len()), self.show_ess).clicked() {
@@ -861,7 +875,7 @@ impl Sim {
                 if !e.note.is_empty() {
                     ui.label(txt(&e.note, 11.0, FAINT));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(txt(cost(e.cost, snap), 11.5, TEXT)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| cost_label(ui, e.cost, snap, 11.5, TEXT));
             });
         }
         if self.log.is_empty() {
@@ -869,7 +883,7 @@ impl Sim {
         } else {
             ui.horizontal(|ui| {
                 ui.label(txt(format!("{} uses", self.log.len()), 12.0, MUTED));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(egui::RichText::new(cost(total, snap)).font(semi(13.0)).color(GOLD_LIGHT)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| cost_label(ui, total, snap, 13.0, GOLD_LIGHT));
             });
         }
     }
@@ -939,14 +953,33 @@ impl Sim {
             let per: Option<f64> = o.used.iter().map(|(c, n)| price(snap, &cur_name(ctx, *c)).map(|p| p * n)).sum();
             let each = per.map(|p| if o.rate > 0.0 { p / o.rate } else { f64::INFINITY });
             ui.add_space(4.0);
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
+            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
+            let used = o.used.iter().map(|(c, n)| format!("{n:.1} {}", cur_name(ctx, *c))).collect::<Vec<_>>().join("\n");
+            resp.on_hover_text(format!("Used per base on average:\n{used}\n~{} per hit", cost(each.filter(|v| v.is_finite()), snap)));
             let p = ui.painter();
             p.rect_filled(r, 2, WELL);
             p.text(pos2(r.left() + 10.0, r.top() + 15.0), egui::Align2::LEFT_CENTER, format!("Estimate \u{b7} {} \u{b7} 10,000 bases", STRATEGIES[*s]), FontId::proportional(11.0), FAINT);
             p.text(pos2(r.left() + 10.0, r.top() + 36.0), egui::Align2::LEFT_CENTER, format!("{}% of bases hit", pct(o.rate)), semi(14.0), ACCENT);
-            let used = o.used.iter().map(|(c, n)| format!("{:.1} {}", n, cur_name(ctx, *c).trim_start_matches("Orb of "))).collect::<Vec<_>>().join(" \u{b7} ");
-            p.text(pos2(r.right() - 10.0, r.top() + 15.0), egui::Align2::RIGHT_CENTER, used, FontId::proportional(11.0), MUTED);
-            p.text(pos2(r.right() - 10.0, r.top() + 36.0), egui::Align2::RIGHT_CENTER, format!("~{} per hit", cost(each.filter(|v| v.is_finite()), snap)), semi(13.0), GOLD_LIGHT);
+            let mut x = r.right() - 10.0;
+            for (c, n) in o.used.iter().rev() {
+                let a = Amount::new(p, format!("{n:.1}"), &cur_name(ctx, *c), FontId::proportional(11.0), MUTED);
+                x -= a.width();
+                a.paint(p, x, r.top() + 15.0);
+                x -= 10.0;
+            }
+            let y = r.top() + 36.0;
+            let tail = p.text(pos2(r.right() - 10.0, y), egui::Align2::RIGHT_CENTER, " per hit", semi(13.0), GOLD_LIGHT);
+            match each.filter(|v| v.is_finite()) {
+                Some(v) => {
+                    let a = Amount::cost(p, v, snap, semi(13.0), GOLD_LIGHT);
+                    let x = tail.left() - a.width();
+                    a.paint(p, x, y);
+                    p.text(pos2(x, y), egui::Align2::RIGHT_CENTER, "~", semi(13.0), GOLD_LIGHT);
+                }
+                None => {
+                    p.text(pos2(tail.left(), y), egui::Align2::RIGHT_CENTER, "\u{2014}", semi(13.0), FAINT);
+                }
+            }
         }
     }
 }
@@ -955,21 +988,78 @@ fn pct(v: f64) -> String {
     if v > 0.0 && v < 0.001 { "<0.1".into() } else { format!("{:.1}", v * 100.0) }
 }
 
-/// A cost in exalted orbs, as divines from one divine up.
-pub(crate) fn cost(ex: Option<f64>, snap: Option<&PriceSnapshot>) -> String {
-    match (ex, snap.and_then(|s| s.divine_in_exalted)) {
-        (None, _) => "\u{2014}".into(),
-        (Some(v), Some(r)) if r > 0.0 && v >= r => format!("{} div", theme::num((v / r * 10.0).round() / 10.0)),
-        (Some(v), _) => format!("{} ex", theme::num((v * 10.0).round() / 10.0)),
+/// A cost in exalted orbs as its number and currency: divines from one divine up.
+pub(crate) fn cost_parts(ex: f64, snap: Option<&PriceSnapshot>) -> (String, &'static str) {
+    match snap.and_then(|s| s.divine_in_exalted) {
+        Some(r) if r > 0.0 && ex >= r => (theme::num((ex / r * 10.0).round() / 10.0), "Divine Orb"),
+        _ => (theme::num((ex * 10.0).round() / 10.0), "Exalted Orb"),
     }
+}
+
+/// A cost in words, for hover text.
+pub(crate) fn cost(ex: Option<f64>, snap: Option<&PriceSnapshot>) -> String {
+    ex.map_or("\u{2014}".into(), |v| {
+        let (n, c) = cost_parts(v, snap);
+        format!("{n} {c}")
+    })
+}
+
+/// A cost as a label: the number and the currency icon, its name on hover.
+pub(crate) fn cost_label(ui: &mut egui::Ui, ex: Option<f64>, snap: Option<&PriceSnapshot>, px: f32, color: Color32) -> egui::Response {
+    match ex {
+        Some(v) => {
+            let (n, c) = cost_parts(v, snap);
+            theme::amount(ui, egui::RichText::new(n).font(semi(px)).color(color), c, px + 3.0)
+        }
+        None => ui.label(txt("\u{2014}", px, FAINT)),
+    }
+}
+
+/// A number and its currency icon laid out for a painter; the short unit stands in when the
+/// icon is missing.
+pub(crate) struct Amount {
+    num: Arc<egui::Galley>,
+    cur: String,
+    tail: Option<Arc<egui::Galley>>,
+    px: f32,
+}
+
+impl Amount {
+    pub(crate) fn new(p: &egui::Painter, num: String, cur: &str, font: FontId, color: Color32) -> Self {
+        let (full, short) = theme::currency(cur);
+        let px = font.size + 4.0;
+        let tail = theme::icon_tex(full).is_none().then(|| p.layout_no_wrap(short.to_string(), FontId::proportional((font.size - 1.0).max(10.0)), FAINT));
+        Self { num: p.layout_no_wrap(num, font, color), cur: full.to_string(), tail, px }
+    }
+
+    pub(crate) fn cost(p: &egui::Painter, ex: f64, snap: Option<&PriceSnapshot>, font: FontId, color: Color32) -> Self {
+        let (n, c) = cost_parts(ex, snap);
+        Self::new(p, n, c, font, color)
+    }
+
+    pub(crate) fn width(&self) -> f32 {
+        self.num.size().x + 3.0 + self.tail.as_ref().map_or(self.px, |t| t.size().x)
+    }
+
+    pub(crate) fn paint(&self, p: &egui::Painter, left: f32, cy: f32) {
+        p.galley(pos2(left, cy - self.num.size().y / 2.0), self.num.clone(), TEXT);
+        let x = left + self.num.size().x + 3.0;
+        match &self.tail {
+            Some(t) => p.galley(pos2(x, cy - t.size().y / 2.0), t.clone(), FAINT),
+            None => crate::market::icon(p, pos2(x + self.px / 2.0, cy), self.px, &self.cur),
+        }
+    }
+}
+
+fn short_name(name: &str) -> &str {
+    name.trim_start_matches("Orb of ").trim_end_matches(" Orb")
 }
 
 /// A currency button; the hover shows its price and, when targets are picked, the chance the mod it
 /// adds is one of them.
 fn cur_button(ui: &mut egui::Ui, name: &str, why: Option<&str>, price: Option<f64>, snap: Option<&PriceSnapshot>, hit: Option<f64>) -> egui::Response {
     let ok = why.is_none();
-    let label = name.trim_start_matches("Orb of ").trim_end_matches(" Orb");
-    let g = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.0), if ok { TEXT } else { FAINT });
+    let g = ui.painter().layout_no_wrap(short_name(name).to_string(), FontId::proportional(12.0), if ok { TEXT } else { FAINT });
     let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 40.0, 30.0), if ok { Sense::click() } else { Sense::hover() });
     let p = ui.painter();
     let hov = ok && resp.hovered();
