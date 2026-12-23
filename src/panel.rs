@@ -131,7 +131,7 @@ pub struct PanelState {
     ilvl_min: String,
     pub corrupted: Tri,
     pub search: Search,
-    /// Magic and rare items: search the exact base instead of the category.
+    /// Magic and rare items: search the exact base (default) instead of the whole category.
     by_base: bool,
     /// Listing row whose details are shown regardless of hover (screenshots).
     pub pinned_listing: Option<usize>,
@@ -391,7 +391,7 @@ impl PanelState {
             ilvl_min,
             corrupted,
             search: Search::Idle,
-            by_base: false,
+            by_base: true,
             pinned_listing: None,
             guess: None,
             lookup: Lookup::default(),
@@ -700,7 +700,7 @@ impl PanelState {
             f.min.clone_from(min);
             f.max.clone_from(max);
         }
-        self.by_base = self.base_mode;
+        self.by_base = true;
         self.ilvl_on = self.base_mode;
         if let Ok(it) = &self.item {
             let l = if self.base_mode { Some(useful_ilvl(it)) } else { it.item_level };
@@ -746,7 +746,7 @@ pub(crate) fn trade_category(c: &str) -> Option<&'static str> {
     })
 }
 
-/// The trade category a magic or rare item searches by default (as EE2; normal items keep their base).
+/// The trade category a magic or rare item can widen to (normal items keep their base).
 fn relaxed_category(it: &ParsedItem) -> Option<&'static str> {
     if !matches!(it.rarity, Rarity::Magic | Rarity::Rare) || it.unidentified {
         return None;
@@ -2503,7 +2503,7 @@ mod tests {
         assert_eq!(q["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "magic");
         assert!(st.filters.iter().all(|f| !f.enabled || (f.prop.is_none() && !f.pseudo)));
         st.set_mode(false);
-        assert!(!st.by_base && !st.ilvl_on);
+        assert!(st.by_base && !st.ilvl_on);
         assert!(super::PanelState::from_text(fixtures::RARE_ITEM.into(), &data).base_on.is_none());
     }
 
@@ -2531,12 +2531,12 @@ mod tests {
     }
 
     #[test]
-    fn rare_defaults_search_category_with_res_and_life() {
-        // As EE2: any helmet, not this base; only total elemental resistance and life on, 10% under the roll.
+    fn rare_defaults_search_base_with_res_and_life() {
+        // This base by default; only total elemental resistance and life on, 10% under the roll.
         let helm = "Item Class: Helmets\nRarity: Rare\nGrim Visage\nHeavy Crown\n--------\nItem Level: 81\n--------\n+45 to Armour\n+80 to maximum Life\n+30% to Fire Resistance\n+25% to Cold Resistance\n+15 to Strength\n";
-        let q = query(helm, |_| {});
+        let q = query(helm, |st| st.by_base = false);
         assert_eq!(q, r#"{"query":{"filters":{"misc_filters":{"filters":{"corrupted":{"option":"false"},"mirrored":{"option":"false"},"sanctified":{"option":"false"}}},"type_filters":{"filters":{"category":{"option":"armour.helmet"},"rarity":{"option":"nonunique"}}}},"stats":[{"filters":[{"id":"explicit.stat_3299347043","value":{"min":72.0}},{"id":"pseudo.pseudo_total_elemental_resistance","value":{"min":49.0}}],"type":"and"}],"status":{"option":"securable"}},"sort":{"price":"asc"}}"#);
-        let q = query(helm, |st| st.by_base = true);
+        let q = query(helm, |_| {});
         assert!(q.contains(r#""type":"Heavy Crown""#) && !q.contains("category"), "{q}");
         // A single resistance still searches as total elemental.
         let q = query("Item Class: Rings\nRarity: Rare\nGale Loop\nRuby Ring\n--------\nItem Level: 75\n--------\n+30% to Cold Resistance\n", |_| {});
